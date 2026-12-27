@@ -1,0 +1,21 @@
+#include "nodes/nodes.h"
+
+namespace ff {
+
+const Registry& Registry::builtin() {
+    static const Registry registry = [] {
+        Registry r;
+        nodes::registerPrimitives(r);
+        nodes::registerTransform(r);
+        nodes::registerNoise(r);
+        nodes::registerScatter(r);
+        nodes::registerFracture(r);
+        nodes::registerExplode(r);
+        nodes::registerMerge(r);
+        nodes::registerObj(r);
+        return r;
+    }();
+    return registry;
+}
+
+}  // namespace ff

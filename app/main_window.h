@@ -1,0 +1,72 @@
+#pragma once
+
+#include "cook_controller.h"
+#include "ff/render/scene_renderer.h"
+#include "node_scene.h"
+
+#include <QMainWindow>
+#include <QTimer>
+
+class QLabel;
+
+namespace ff {
+
+class PropertiesPanel;
+class Viewport;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    MainWindow();
+    ~MainWindow() override;
+
+    void newProject();
+    bool openFile(const std::filesystem::path& path);
+    bool saveFile(const std::filesystem::path& path);
+
+    Editor& editor() { return editor_; }
+    NodeScene& scene() { return *scene_; }
+    NodeView& nodeView() { return *nodeView_; }
+    PropertiesPanel& properties() { return *properties_; }
+    Viewport& viewport() { return *viewport_; }
+    CookController& cooking() { return cooking_; }
+
+protected:
+    void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void buildMenus();
+    void requestCook(bool force = false);
+    void onCooked(const CookOutput& output);
+    void showReport();
+    void showBusy();
+    /// Aplica lo que se esté escribiendo en el panel de propiedades.
+    void commitTyping();
+    void updateTitle();
+    /// Pregunta qué hacer con los cambios sin guardar. Falso si se cancela.
+    bool confirmDiscard();
+    bool save();
+    bool saveAs();
+    void open();
+    void openExample(const QString& resource);
+    void exportNode(NodeId node, bool askPath);
+    void showProblem(const QString& title, const QString& text);
+
+    Editor editor_;
+    CookController cooking_;
+    NodeScene* scene_;
+    NodeView* nodeView_;
+    PropertiesPanel* properties_;
+    Viewport* viewport_;
+    QLabel *status_, *busyLabel_;
+    QAction *undo_, *redo_;
+    QTimer busyTimer_;
+    ColorMode color_ = ColorMode::Material;
+    ViewOptions view_;
+    bool frameNext_ = true;
+    bool shown_ = false;
+    bool cookNext_ = false;
+};
+
+}  // namespace ff

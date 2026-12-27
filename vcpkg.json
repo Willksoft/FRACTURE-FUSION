@@ -1,0 +1,13 @@
+{
+  "name": "fracture-fusion",
+  "version": "0.1.0",
+  "dependencies": [
+    "catch2",
+    "eigen3",
+    { "name": "glslang", "host": true, "features": ["tools"] },
+    "nlohmann-json",
+    "stb",
+    "tbb",
+    "vulkan-headers"
+  ]
+}

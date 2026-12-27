@@ -1,0 +1,126 @@
+{
+  "format": "fracture-fusion",
+  "version": 1,
+  "display": 7,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "muro",
+      "position": [
+        -120,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          6,
+          3,
+          0.35
+        ],
+        "center": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "box",
+      "name": "zona de impacto",
+      "position": [
+        270,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          1.4,
+          1.4,
+          0.35
+        ],
+        "center": [
+          0.6,
+          1.7,
+          0
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "scatter",
+      "name": "puntos del impacto",
+      "position": [
+        270,
+        100
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {
+        "count": 110,
+        "seed": 5
+      }
+    },
+    {
+      "id": 4,
+      "type": "scatter",
+      "name": "puntos lejanos",
+      "position": [
+        60,
+        100
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "count": 35,
+        "seed": 8
+      }
+    },
+    {
+      "id": 5,
+      "type": "merge",
+      "name": "todos los puntos",
+      "position": [
+        165,
+        200
+      ],
+      "inputs": [
+        3,
+        4
+      ],
+      "params": {}
+    },
+    {
+      "id": 6,
+      "type": "voronoi_fracture",
+      "name": "fractura",
+      "position": [
+        0,
+        300
+      ],
+      "inputs": [
+        1,
+        5
+      ],
+      "params": {}
+    },
+    {
+      "id": 7,
+      "type": "explode",
+      "name": "separar",
+      "position": [
+        0,
+        400
+      ],
+      "inputs": [
+        6
+      ],
+      "params": {
+        "amount": 0.12
+      }
+    }
+  ]
+}

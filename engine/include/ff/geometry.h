@@ -1,0 +1,59 @@
+#pragma once
+
+#include "ff/attributes.h"
+
+namespace ff {
+
+/// Nombres de atributos con significado para el motor.
+namespace attr {
+inline constexpr std::string_view position = "P";     ///< Vec3 por punto
+inline constexpr std::string_view piece = "piece";    ///< int por punto y por cara
+inline constexpr std::string_view inside = "inside";  ///< int por cara: 1 si la creó un corte
+}  // namespace attr
+
+/// Geometría que viaja entre nodos: puntos, caras poligonales y sus atributos.
+///
+/// Es un valor. Copiarla comparte los datos hasta que una copia los edita.
+class Geometry {
+public:
+    AttributeTable points;
+    AttributeTable prims;   ///< Una fila por cara.
+    AttributeTable detail;  ///< Una sola fila, para el objeto completo.
+
+    Geometry();
+
+    /// Cada cara ocupa `vertices[starts[i] .. starts[i+1])`, con índices de punto
+    /// en sentido antihorario vista desde fuera.
+    static Geometry fromPolygons(std::vector<Vec3> positions, std::vector<int32_t> starts,
+                                 std::vector<int32_t> vertices);
+    static Geometry fromPoints(std::vector<Vec3> positions);
+
+    size_t pointCount() const { return points.size(); }
+    size_t primCount() const { return topology_->starts.size() - 1; }
+    size_t vertexCount() const { return topology_->vertices.size(); }
+
+    const std::vector<Vec3>& positions() const;
+    std::vector<Vec3>& editPositions();
+
+    std::span<const int32_t> prim(size_t index) const;
+    const std::vector<int32_t>& primStarts() const { return topology_->starts; }
+    const std::vector<int32_t>& vertices() const { return topology_->vertices; }
+
+    /// Cambia las caras. Lanza std::invalid_argument si algún índice no existe.
+    void setTopology(std::vector<int32_t> starts, std::vector<int32_t> vertices);
+
+    /// Añade otra geometría a continuación, sin fusionar puntos.
+    void append(const Geometry& other);
+
+    Bounds bounds() const;
+    size_t byteSize() const;
+
+private:
+    struct Topology {
+        std::vector<int32_t> starts{0};
+        std::vector<int32_t> vertices;
+    };
+    std::shared_ptr<const Topology> topology_;
+};
+
+}  // namespace ff

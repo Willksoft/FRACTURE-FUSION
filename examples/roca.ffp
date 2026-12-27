@@ -1,0 +1,76 @@
+{
+  "format": "fracture-fusion",
+  "version": 1,
+  "display": 4,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "sphere",
+      "name": "esfera",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 1.2,
+        "center": [
+          0,
+          1.2,
+          0
+        ],
+        "segments": 96,
+        "rings": 48
+      }
+    },
+    {
+      "id": 2,
+      "type": "noise",
+      "name": "relieve",
+      "position": [
+        0,
+        110
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "amplitude": 0.35,
+        "frequency": 1.1,
+        "octaves": 5,
+        "seed": 4
+      }
+    },
+    {
+      "id": 3,
+      "type": "voronoi_fracture",
+      "name": "fractura",
+      "position": [
+        0,
+        220
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {
+        "pieces": 60,
+        "seed": 2
+      }
+    },
+    {
+      "id": 4,
+      "type": "explode",
+      "name": "separar",
+      "position": [
+        0,
+        330
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "amount": 0.18
+      }
+    }
+  ]
+}

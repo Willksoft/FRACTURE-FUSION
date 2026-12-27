@@ -1,0 +1,168 @@
+#include "ff/mesh_ops.h"
+
+#include <algorithm>
+#include <numeric>
+
+namespace ff {
+namespace {
+
+Vec3d polygonNormal(const std::vector<Vec3d>& points, std::span<const int32_t> prim) {
+    Vec3d normal = Vec3d::Zero();
+    const Vec3d& origin = points[size_t(prim[0])];
+    for (size_t k = 1; k + 1 < prim.size(); ++k)
+        normal += (points[size_t(prim[k])] - origin).cross(points[size_t(prim[k + 1])] - origin);
+    return normal;
+}
+
+void addPolygon(TriMesh& mesh, std::span<const int32_t> prim, int32_t source) {
+    const auto emit = [&](int a, int b, int c) {
+        mesh.tris.push_back({a, b, c});
+        mesh.sourcePrim.push_back(source);
+    };
+    if (prim.size() < 3) return;
+    if (prim.size() == 3) return emit(prim[0], prim[1], prim[2]);
+
+    const auto& p = mesh.points;
+    if (prim.size() == 4) {
+        // Se elige la diagonal que da los triángulos menos alargados. El signo
+        // descarta la que se saldría de un cuadrilátero cóncavo.
+        const Vec3d &a = p[size_t(prim[0])], &b = p[size_t(prim[1])], &c = p[size_t(prim[2])], &d = p[size_t(prim[3])];
+        const Vec3d normal = (c - a).cross(d - b);
+        const auto quality = [&](const Vec3d& p0, const Vec3d& p1, const Vec3d& p2, const Vec3d& p3) {
+            const double diagonal = (p2 - p0).squaredNorm();
+            const double worst = std::min((p1 - p0).cross(p2 - p0).dot(normal), (p2 - p0).cross(p3 - p0).dot(normal));
+            return diagonal > 0 ? worst / diagonal : 0.0;
+        };
+        if (quality(a, b, c, d) >= quality(b, c, d, a)) {
+            emit(prim[0], prim[1], prim[2]);
+            emit(prim[0], prim[2], prim[3]);
+        } else {
+            emit(prim[0], prim[1], prim[3]);
+            emit(prim[1], prim[2], prim[3]);
+        }
+        return;
+    }
+    const Vec3d normal = polygonNormal(p, prim);
+    if (normal.squaredNorm() == 0) {
+        for (size_t k = 1; k + 1 < prim.size(); ++k) emit(prim[0], prim[k], prim[k + 1]);
+        return;
+    }
+    Vec3d u, v;
+    planeBasis(normal.normalized(), u, v);
+    std::vector<Vec2d> flat;
+    for (int32_t i : prim) flat.emplace_back(p[size_t(i)].dot(u), p[size_t(i)].dot(v));
+    std::vector<int> loop(prim.size());
+    std::iota(loop.begin(), loop.end(), 0);
+    for (const auto& t : triangulateLoops(flat, {loop}))
+        emit(prim[size_t(t[0])], prim[size_t(t[1])], prim[size_t(t[2])]);
+}
+
+}  // namespace
+
+TriMesh triangulate(const Geometry& geometry) {
+    TriMesh mesh;
+    mesh.points.reserve(geometry.pointCount());
+    for (const Vec3& p : geometry.positions()) mesh.points.push_back(p.cast<double>());
+    mesh.tris.reserve(geometry.primCount() * 2);
+    mesh.sourcePrim.reserve(geometry.primCount() * 2);
+    for (size_t i = 0; i < geometry.primCount(); ++i) addPolygon(mesh, geometry.prim(i), int32_t(i));
+    return mesh;
+}
+
+bool isClosed(std::span<const Triangle> tris) {
+    if (tris.empty()) return false;
+    struct Edge {
+        int a, b, direction;
+        bool operator<(const Edge& o) const { return a != o.a ? a < o.a : b < o.b; }
+    };
+    std::vector<Edge> edges;
+    edges.reserve(tris.size() * 3);
+    for (const auto& t : tris)
+        for (size_t k = 0; k < 3; ++k) {
+            const int a = t[k], b = t[(k + 1) % 3];
+            if (a != b) edges.push_back(a < b ? Edge{a, b, 1} : Edge{b, a, -1});
+        }
+    std::sort(edges.begin(), edges.end());
+    for (size_t i = 0; i < edges.size();) {
+        int balance = 0;
+        size_t j = i;
+        for (; j < edges.size() && edges[j].a == edges[i].a && edges[j].b == edges[i].b; ++j)
+            balance += edges[j].direction;
+        if (balance != 0) return false;
+        i = j;
+    }
+    return true;
+}
+
+bool isClosed(const Geometry& geometry) { return isClosed(triangulate(geometry).tris); }
+
+double signedVolume(std::span<const Vec3d> points, std::span<const Triangle> tris) {
+    if (tris.empty()) return 0;
+    // Medir desde un punto de la propia malla conserva precisión lejos del origen.
+    const Vec3d origin = points[size_t(tris[0][0])];
+    double sum = 0;
+    for (const auto& t : tris) {
+        const Vec3d a = points[size_t(t[0])] - origin, b = points[size_t(t[1])] - origin,
+                    c = points[size_t(t[2])] - origin;
+        sum += a.dot(b.cross(c));
+    }
+    return sum / 6.0;
+}
+
+double signedVolume(const Geometry& geometry) {
+    const TriMesh mesh = triangulate(geometry);
+    return signedVolume(mesh.points, mesh.tris);
+}
+
+std::vector<Vec3> pointNormals(const Geometry& geometry) {
+    std::vector<Vec3d> points;
+    points.reserve(geometry.pointCount());
+    for (const Vec3& p : geometry.positions()) points.push_back(p.cast<double>());
+
+    std::vector<Vec3d> sums(points.size(), Vec3d::Zero());
+    for (size_t i = 0; i < geometry.primCount(); ++i) {
+        const auto prim = geometry.prim(i);
+        if (prim.size() < 3) continue;
+        const Vec3d normal = polygonNormal(points, prim);
+        for (int32_t v : prim) sums[size_t(v)] += normal;
+    }
+    std::vector<Vec3> normals;
+    normals.reserve(sums.size());
+    for (const Vec3d& s : sums) {
+        const double length = s.norm();
+        normals.push_back(length > 0 ? Vec3((s / length).cast<float>()) : Vec3(Vec3::Zero()));
+    }
+    return normals;
+}
+
+Pieces connectedPieces(const Geometry& geometry) {
+    std::vector<int32_t> parent(geometry.pointCount());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&](int32_t i) {
+        while (parent[size_t(i)] != i) i = parent[size_t(i)] = parent[size_t(parent[size_t(i)])];
+        return i;
+    };
+    for (size_t i = 0; i < geometry.primCount(); ++i) {
+        const auto prim = geometry.prim(i);
+        for (size_t k = 1; k < prim.size(); ++k) {
+            const int32_t a = root(prim[0]), b = root(prim[k]);
+            parent[size_t(std::max(a, b))] = std::min(a, b);
+        }
+    }
+    Pieces pieces;
+    pieces.ofPoint.resize(parent.size());
+    std::vector<int32_t> number(parent.size(), -1);
+    for (size_t i = 0; i < parent.size(); ++i) {
+        auto& n = number[size_t(root(int32_t(i)))];
+        if (n < 0) n = pieces.count++;
+        pieces.ofPoint[i] = n;
+    }
+    pieces.ofPrim.reserve(geometry.primCount());
+    for (size_t i = 0; i < geometry.primCount(); ++i) {
+        const auto prim = geometry.prim(i);
+        pieces.ofPrim.push_back(prim.empty() ? 0 : pieces.ofPoint[size_t(prim[0])]);
+    }
+    return pieces;
+}
+
+}  // namespace ff

@@ -1,0 +1,138 @@
+#pragma once
+
+#include "ff/geometry.h"
+
+#include <filesystem>
+#include <functional>
+#include <stdexcept>
+#include <stop_token>
+
+namespace ff {
+
+using ParamValue = std::variant<bool, int, double, Vec3, std::string>;
+using ParamMap = std::map<std::string, ParamValue, std::less<>>;
+
+enum class ParamType { Bool, Int, Float, Vector, Choice, FileOpen, FileSave };
+
+/// Describe un valor editable de un nodo. La interfaz crea sus controles a
+/// partir de esta descripción, así que un nodo nuevo no necesita código de ventana.
+struct ParamSpec {
+    std::string name;
+    std::string label;
+    ParamType type = ParamType::Float;
+    ParamValue defaultValue = 0.0;
+
+    // Recorrido cómodo del control deslizante; se puede escribir un valor mayor.
+    double softMin = 0, softMax = 1;
+    // Límites que nunca se superan.
+    double hardMin = std::numeric_limits<double>::lowest();
+    double hardMax = std::numeric_limits<double>::max();
+
+    std::vector<std::pair<std::string, std::string>> choices;  ///< (identificador, texto)
+    std::string help;
+
+    static ParamSpec boolean(std::string name, std::string label, bool value);
+    static ParamSpec integer(std::string name, std::string label, int value, int softMin, int softMax);
+    static ParamSpec real(std::string name, std::string label, double value, double softMin, double softMax);
+    static ParamSpec vector(std::string name, std::string label, Vec3 value, double softMin, double softMax);
+    static ParamSpec choice(std::string name, std::string label,
+                            std::vector<std::pair<std::string, std::string>> choices);
+    static ParamSpec file(std::string name, std::string label, ParamType openOrSave);
+
+    ParamSpec&& limits(double min, double max) &&;
+    ParamSpec&& tip(std::string text) &&;
+
+    /// Devuelve el valor ajustado a los límites, o lanza std::invalid_argument
+    /// si el tipo no corresponde o no es un número válido.
+    ParamValue sanitize(ParamValue value) const;
+};
+
+struct InputSpec {
+    std::string label;
+    bool optional = false;
+};
+
+/// Problema que el usuario puede entender y corregir. Se muestra en el nodo.
+struct CookError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+/// El cálculo se ha interrumpido porque ya no hace falta su resultado.
+struct Cancelled {};
+
+struct NodeType;
+
+/// Lo que ve un nodo mientras calcula: sus valores y sus entradas, solo de lectura.
+class CookContext {
+public:
+    CookContext(const ParamMap& params, std::vector<std::shared_ptr<const Geometry>> inputs,
+                std::filesystem::path baseDir, std::stop_token stop)
+        : params_(params), inputs_(std::move(inputs)), baseDir_(std::move(baseDir)), stop_(std::move(stop)) {}
+
+    size_t inputCount() const { return inputs_.size(); }
+    bool hasInput(size_t index) const { return index < inputs_.size() && inputs_[index]; }
+    const Geometry& input(size_t index) const;
+
+    bool getBool(std::string_view name) const { return get<bool>(name); }
+    int getInt(std::string_view name) const { return get<int>(name); }
+    double getFloat(std::string_view name) const { return get<double>(name); }
+    Vec3 getVec3(std::string_view name) const { return get<Vec3>(name); }
+    const std::string& getString(std::string_view name) const { return get<std::string>(name); }
+    /// Ruta de un archivo; las relativas parten de la carpeta del proyecto.
+    std::filesystem::path getPath(std::string_view name) const;
+
+    void warn(std::string text);
+    const std::string& warnings() const { return warnings_; }
+
+    std::stop_token stopToken() const { return stop_; }
+    void checkCancelled() const {
+        if (stop_.stop_requested()) throw Cancelled{};
+    }
+
+private:
+    template <class T>
+    const T& get(std::string_view name) const {
+        auto it = params_.find(name);
+        if (it == params_.end()) throw std::logic_error("Parámetro desconocido: " + std::string(name));
+        return std::get<T>(it->second);
+    }
+
+    const ParamMap& params_;
+    std::vector<std::shared_ptr<const Geometry>> inputs_;
+    std::filesystem::path baseDir_;
+    std::stop_token stop_;
+    std::string warnings_;
+};
+
+/// Definición de una clase de nodo.
+struct NodeType {
+    std::string id;           ///< Identificador estable; se guarda en los proyectos.
+    std::string label;        ///< Nombre visible.
+    std::string category;
+    std::string description;
+    std::vector<InputSpec> inputs;
+    bool variadic = false;    ///< Admite cualquier número de entradas.
+    std::vector<ParamSpec> params;
+    std::function<Geometry(CookContext&)> cook;
+    /// Para nodos que dependen de algo externo, como un archivo: si este valor
+    /// cambia, el resultado guardado en caché deja de servir.
+    std::function<uint64_t(const CookContext&)> externalKey;
+    bool exportsFile = false;  ///< Escribe un archivo cuando el usuario lo pide.
+
+    const ParamSpec* findParam(std::string_view name) const;
+};
+
+class Registry {
+public:
+    /// Todos los nodos incluidos en el programa.
+    static const Registry& builtin();
+
+    void add(NodeType type);
+    const NodeType* find(std::string_view id) const;
+    const std::vector<std::unique_ptr<const NodeType>>& types() const { return types_; }
+
+private:
+    std::vector<std::unique_ptr<const NodeType>> types_;
+};
+
+}  // namespace ff

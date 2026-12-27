@@ -1,0 +1,280 @@
+#include "ff/render/scene_renderer.h"
+
+#include "gpu_buffer.h"
+
+#include "background_frag.h"
+#include "background_vert.h"
+#include "line_frag.h"
+#include "line_vert.h"
+#include "mesh_frag.h"
+#include "mesh_vert.h"
+#include "point_frag.h"
+#include "point_vert.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstring>
+
+namespace ff {
+namespace {
+
+/// Mismo contenido que el bloque Scene de shaders/scene.glsl.
+struct PushConstants {
+    float viewProjection[16];
+    float cameraPosition[4];
+    float cameraRight[4];
+    float cameraUp[4];
+};
+static_assert(sizeof(PushConstants) <= 128, "Vulkan solo garantiza 128 bytes");
+
+constexpr float kLinePull = 0.0012f;
+constexpr float kPointPixels = 7;
+
+template <size_t N>
+std::span<const uint32_t> code(const uint32_t (&words)[N]) {
+    return {words, N};
+}
+
+std::vector<RenderVertex> gridLines() {
+    std::vector<RenderVertex> lines;
+    const auto add = [&](float x0, float z0, float x1, float z1, std::array<uint8_t, 4> color) {
+        // Tramos cortos, para que el desvanecido por distancia sea continuo.
+        constexpr int steps = 10;
+        for (int i = 0; i < steps; ++i)
+            for (int k : {i, i + 1}) {
+                const float t = float(k) / steps;
+                RenderVertex v{{x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t}, {}, {}};
+                std::copy(color.begin(), color.end(), v.color);
+                lines.push_back(v);
+            }
+    };
+    constexpr int half = 10;
+    for (int i = -half; i <= half; ++i) {
+        const auto p = float(i);
+        const uint8_t alpha = i % 5 == 0 ? 90 : 38;
+        add(p, -half, p, half, i == 0 ? std::array<uint8_t, 4>{84, 138, 247, 190} : std::array<uint8_t, 4>{190, 200, 215, alpha});
+        add(-half, p, half, p, i == 0 ? std::array<uint8_t, 4>{235, 87, 87, 190} : std::array<uint8_t, 4>{190, 200, 215, alpha});
+    }
+    return lines;
+}
+
+}  // namespace
+
+struct SceneRenderer::Impl {
+    VulkanDevice device;
+    ImmediateCommands commands;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline background = VK_NULL_HANDLE, mesh = VK_NULL_HANDLE, lines = VK_NULL_HANDLE, points = VK_NULL_HANDLE;
+    GpuBuffer gridBuffer, meshBuffer;
+    uint32_t gridCount = 0, triangleVertices = 0, lineVertices = 0, pointVertices = 0;
+    float pointSize = 1;
+
+    explicit Impl(const VulkanDevice& d) : device(d), commands(device) {}
+    ~Impl() {
+        for (VkPipeline p : {background, mesh, lines, points}) device.api.vkDestroyPipeline(device.device, p, nullptr);
+        device.api.vkDestroyPipelineLayout(device.device, layout, nullptr);
+    }
+
+    GpuBuffer upload(std::initializer_list<std::span<const RenderVertex>> parts) {
+        VkDeviceSize size = 0;
+        for (const auto& part : parts) size += part.size_bytes();
+        if (size == 0) return {};
+        GpuBuffer staging(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        void* mapped = nullptr;
+        checkVulkan(device.api.vkMapMemory(device.device, staging.memory, 0, size, 0, &mapped), "copiar la geometría");
+        auto* at = static_cast<std::byte*>(mapped);
+        for (const auto& part : parts) {
+            if (!part.empty()) std::memcpy(at, part.data(), part.size_bytes());
+            at += part.size_bytes();
+        }
+        device.api.vkUnmapMemory(device.device, staging.memory);
+
+        GpuBuffer result(device, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        commands.run([&](VkCommandBuffer cmd) {
+            const VkBufferCopy region{0, 0, size};
+            device.api.vkCmdCopyBuffer(cmd, staging.buffer, result.buffer, 1, &region);
+            VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+            ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            ready.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            ready.srcQueueFamilyIndex = ready.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            ready.buffer = result.buffer;
+            ready.size = VK_WHOLE_SIZE;
+            device.api.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0,
+                                            0, nullptr, 1, &ready, 0, nullptr);
+        });
+        return result;
+    }
+
+    VkPipeline makePipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, std::span<const uint32_t> vertexCode,
+                            std::span<const uint32_t> fragmentCode, VkPrimitiveTopology topology, bool usesVertices,
+                            bool writesDepth, bool blends) {
+        const auto& vk = device.api;
+        std::array<VkShaderModule, 2> modules{};
+        const auto cleanUp = [&] {
+            for (VkShaderModule m : modules) vk.vkDestroyShaderModule(device.device, m, nullptr);
+        };
+        std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
+        for (size_t i = 0; i < 2; ++i) {
+            const auto words = i == 0 ? vertexCode : fragmentCode;
+            VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            info.codeSize = words.size_bytes();
+            info.pCode = words.data();
+            const VkResult result = vk.vkCreateShaderModule(device.device, &info, nullptr, &modules[i]);
+            if (result != VK_SUCCESS) cleanUp();
+            checkVulkan(result, "cargar un shader");
+            stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            stages[i].stage = i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[i].module = modules[i];
+            stages[i].pName = "main";
+        }
+
+        const VkVertexInputBindingDescription binding{0, sizeof(RenderVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        const std::array<VkVertexInputAttributeDescription, 3> attributes{{
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RenderVertex, position)},
+            {1, 0, VK_FORMAT_R16G16B16A16_SNORM, offsetof(RenderVertex, normal)},
+            {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(RenderVertex, color)},
+        }};
+        VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        if (usesVertices) {
+            vertexInput.vertexBindingDescriptionCount = 1;
+            vertexInput.pVertexBindingDescriptions = &binding;
+            vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
+            vertexInput.pVertexAttributeDescriptions = attributes.data();
+        }
+        VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        assembly.topology = topology;
+        VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        viewport.viewportCount = viewport.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = VK_CULL_MODE_NONE;  // las superficies abiertas se ven por ambos lados
+        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        raster.lineWidth = 1;
+        VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        multisample.rasterizationSamples = samples;
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depth.depthTestEnable = usesVertices;
+        depth.depthWriteEnable = writesDepth;
+        depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        blend.blendEnable = blends;
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        blending.attachmentCount = 1;
+        blending.pAttachments = &blend;
+        const std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount = uint32_t(dynamicStates.size());
+        dynamic.pDynamicStates = dynamicStates.data();
+
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.stageCount = uint32_t(stages.size());
+        info.pStages = stages.data();
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depth;
+        info.pColorBlendState = &blending;
+        info.pDynamicState = &dynamic;
+        info.layout = layout;
+        info.renderPass = renderPass;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        const VkResult result = vk.vkCreateGraphicsPipelines(device.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+        cleanUp();
+        checkVulkan(result, "preparar el dibujo");
+        return pipeline;
+    }
+};
+
+SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass, VkSampleCountFlagBits samples)
+    : impl_(std::make_unique<Impl>(device)) {
+    Impl& s = *impl_;
+    const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
+    VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.pushConstantRangeCount = 1;
+    info.pPushConstantRanges = &range;
+    checkVulkan(device.api.vkCreatePipelineLayout(device.device, &info, nullptr, &s.layout), "preparar el dibujo");
+
+    s.background = s.makePipeline(renderPass, samples, code(background_vert), code(background_frag),
+                                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, false);
+    s.mesh = s.makePipeline(renderPass, samples, code(mesh_vert), code(mesh_frag),
+                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true, true, false);
+    s.lines = s.makePipeline(renderPass, samples, code(line_vert), code(line_frag),
+                             VK_PRIMITIVE_TOPOLOGY_LINE_LIST, true, false, true);
+    s.points = s.makePipeline(renderPass, samples, code(point_vert), code(point_frag),
+                              VK_PRIMITIVE_TOPOLOGY_POINT_LIST, true, true, false);
+    if (device.largePoints) {
+        VkPhysicalDeviceProperties properties;
+        device.api.vkGetPhysicalDeviceProperties(device.physical, &properties);
+        s.pointSize = std::min(kPointPixels, properties.limits.pointSizeRange[1]);
+    }
+    const auto grid = gridLines();
+    s.gridBuffer = s.upload({grid});
+    s.gridCount = uint32_t(grid.size());
+}
+
+SceneRenderer::~SceneRenderer() = default;
+
+void SceneRenderer::setMesh(const RenderMesh& mesh) {
+    Impl& s = *impl_;
+    // Primero se libera la anterior: así dos mallas grandes no ocupan memoria a la
+    // vez. Hay que esperar, porque la tarjeta puede estar dibujándola todavía.
+    checkVulkan(s.device.api.vkQueueWaitIdle(s.device.queue), "esperar a la tarjeta gráfica");
+    s.triangleVertices = s.lineVertices = s.pointVertices = 0;
+    s.meshBuffer = {};
+    s.meshBuffer = s.upload({mesh.triangles, mesh.lines, mesh.points});
+    s.triangleVertices = uint32_t(mesh.triangles.size());
+    s.lineVertices = uint32_t(mesh.lines.size());
+    s.pointVertices = uint32_t(mesh.points.size());
+}
+
+void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCamera& camera, const ViewOptions& options) {
+    Impl& s = *impl_;
+    const auto& vk = s.device.api;
+    const VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, extent};
+    vk.vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vk.vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+    const Mat4 view = camera.view();
+    const Mat4 viewProjection = camera.projection(float(extent.width) / float(extent.height)) * view;
+    const Vec3 eye = camera.position();
+    PushConstants push{};
+    std::copy(viewProjection.data(), viewProjection.data() + 16, push.viewProjection);  // Eigen también guarda por columnas
+    for (int k = 0; k < 3; ++k) {
+        push.cameraPosition[k] = eye[k];
+        push.cameraRight[k] = view(0, k);
+        push.cameraUp[k] = view(1, k);
+    }
+    push.cameraRight[3] = s.pointSize;
+    const auto draw = [&](VkPipeline pipeline, VkBuffer buffer, uint32_t count, uint32_t first, float pull) {
+        push.cameraUp[3] = pull;
+        vk.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vk.vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+        if (buffer) {
+            const VkDeviceSize offset = 0;
+            vk.vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &offset);
+        }
+        vk.vkCmdDraw(cmd, count, 1, first, 0);
+    };
+
+    draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
+    if (s.triangleVertices) draw(s.mesh, s.meshBuffer.buffer, s.triangleVertices, 0, 0);
+    if (s.pointVertices)
+        draw(s.points, s.meshBuffer.buffer, s.pointVertices, s.triangleVertices + s.lineVertices, 0);
+    // Lo transparente va al final.
+    if (options.grid) draw(s.lines, s.gridBuffer.buffer, s.gridCount, 0, 0);
+    if (options.wireframe && s.lineVertices)
+        draw(s.lines, s.meshBuffer.buffer, s.lineVertices, s.triangleVertices, kLinePull);
+}
+
+}  // namespace ff

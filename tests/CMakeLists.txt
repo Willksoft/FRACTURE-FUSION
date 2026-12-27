@@ -1,0 +1,32 @@
+find_package(Catch2 3 REQUIRED)
+
+file(GLOB FF_ENGINE_TESTS CONFIGURE_DEPENDS
+  test_geometry.cpp test_graph.cpp test_cooker.cpp test_nodes.cpp
+  test_obj.cpp test_fracture.cpp test_document.cpp)
+add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
+target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
+# Una prueba de CTest por archivo: ctest -R fracture. Los nombres de cada caso
+# llevan tildes, que en Windows no llegan bien por la línea de comandos.
+foreach(source ${FF_ENGINE_TESTS})
+  get_filename_component(name ${source} NAME_WE)
+  string(REPLACE "test_" "" short ${name})
+  add_test(NAME ${short} COMMAND ff_engine_tests --filenames-as-tags "[#${name}]")
+endforeach()
+
+add_executable(ff_render_tests test_render.cpp)
+target_link_libraries(ff_render_tests PRIVATE ff_render Catch2::Catch2WithMain)
+# Un solo proceso: crear el dispositivo de Vulkan es lo más lento de la prueba.
+add_test(NAME render COMMAND ff_render_tests)
+
+add_test(NAME cli COMMAND ${CMAKE_COMMAND}
+  -DCLI=$<TARGET_FILE:ffusion-cli> -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)
+
+if(FF_BUILD_APP)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+  add_executable(ff_app_tests test_app.cpp)
+  set_target_properties(ff_app_tests PROPERTIES AUTOMOC ON)
+  target_link_libraries(ff_app_tests PRIVATE ff_app Qt6::Test)
+  add_test(NAME app COMMAND ff_app_tests)
+  set_tests_properties(app PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen TIMEOUT 60)
+endif()
