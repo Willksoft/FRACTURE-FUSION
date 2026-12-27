@@ -186,3 +186,17 @@ TEST_CASE("geometry: triangular no pierde vértices en lazos degenerados", "[geo
     CHECK_THAT(polygonArea(pts, tris), WithinAbs(1.0, 1e-9));
     requireBoundaryMatches(loops, tris);
 }
+
+TEST_CASE("geometry: un cuadrilátero cóncavo o con puntos alineados se parte bien", "[geometry]") {
+    const auto smallest = [](std::vector<Vec3> p) {
+        const TriMesh m = triangulate(Geometry::fromPolygons(std::move(p), {0, 4}, {0, 1, 2, 3}));
+        double area = 1e9;
+        for (const auto& t : m.tris)
+            area = std::min(area, (m.points[size_t(t[1])] - m.points[size_t(t[0])])
+                                      .cross(m.points[size_t(t[2])] - m.points[size_t(t[0])]).z() / 2);
+        return area;
+    };
+    CHECK(smallest({Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(2, 0, 0), Vec3(1, 3, 0)}) > 0.5);    // tres alineados
+    CHECK(smallest({Vec3(0, 0, 0), Vec3(4, 0, 0), Vec3(1, 1, 0), Vec3(0, 4, 0)}) > 0.5);    // punta de flecha
+    CHECK(smallest({Vec3(4, 0, 0), Vec3(1, 1, 0), Vec3(0, 4, 0), Vec3(0, 0, 0)}) > 0.5);
+}

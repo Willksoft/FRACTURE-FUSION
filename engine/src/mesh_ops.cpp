@@ -24,10 +24,16 @@ void addPolygon(TriMesh& mesh, std::span<const int32_t> prim, int32_t source) {
 
     const auto& p = mesh.points;
     if (prim.size() == 4) {
-        // Se parte por la diagonal más corta para evitar triángulos muy alargados.
-        const double d02 = (p[size_t(prim[0])] - p[size_t(prim[2])]).squaredNorm();
-        const double d13 = (p[size_t(prim[1])] - p[size_t(prim[3])]).squaredNorm();
-        if (d02 <= d13) {
+        // Se elige la diagonal que da los triángulos menos alargados. El signo
+        // descarta la que se saldría de un cuadrilátero cóncavo.
+        const Vec3d &a = p[size_t(prim[0])], &b = p[size_t(prim[1])], &c = p[size_t(prim[2])], &d = p[size_t(prim[3])];
+        const Vec3d normal = (c - a).cross(d - b);
+        const auto quality = [&](const Vec3d& p0, const Vec3d& p1, const Vec3d& p2, const Vec3d& p3) {
+            const double diagonal = (p2 - p0).squaredNorm();
+            const double worst = std::min((p1 - p0).cross(p2 - p0).dot(normal), (p2 - p0).cross(p3 - p0).dot(normal));
+            return diagonal > 0 ? worst / diagonal : 0.0;
+        };
+        if (quality(a, b, c, d) >= quality(b, c, d, a)) {
             emit(prim[0], prim[1], prim[2]);
             emit(prim[0], prim[2], prim[3]);
         } else {

@@ -13,9 +13,8 @@ double cross(const Vec2d& a, const Vec2d& b, const Vec2d& c) {
 
 class Triangulator {
 public:
-    Triangulator(std::span<const Vec2d> points) : pts_(points) {}
-
-    std::vector<Triangle> run(const std::vector<std::vector<int>>& loops) {
+    Triangulator(std::span<const Vec2d> points, const std::vector<std::vector<int>>& loops)
+        : pts_(points), loops_(loops) {
         Vec2d lo = Vec2d::Constant(std::numeric_limits<double>::max()), hi = -lo;
         for (const auto& loop : loops)
             for (int v : loop) {
@@ -23,39 +22,46 @@ public:
                 hi = hi.cwiseMax(pts_[size_t(v)]);
             }
         eps_ = loops.empty() ? 0.0 : 1e-13 * (hi - lo).squaredNorm();
+    }
 
-        struct Outer {
-            std::vector<int> loop;
-            double area;
-            std::vector<const std::vector<int>*> holes;
-        };
-        std::vector<Outer> outers;
-        std::vector<const std::vector<int>*> holes;
-        for (const auto& loop : loops) {
-            if (loop.size() < 3) continue;
-            const double a = area(loop);
-            if (a < -eps_)
-                holes.push_back(&loop);
+    std::vector<LoopGroup> groups() const {
+        std::vector<LoopGroup> result;
+        std::vector<double> areas;
+        std::vector<size_t> holes;
+        for (size_t i = 0; i < loops_.size(); ++i) {
+            if (loops_[i].size() < 3) continue;
+            const double a = area(loops_[i]);
+            if (a < -eps_) {
+                holes.push_back(i);
+            } else {
+                result.push_back({i, {}});
+                areas.push_back(a);
+            }
+        }
+        const size_t outerCount = result.size();
+        for (size_t hole : holes) {
+            const Vec2d& p = at(loops_[hole], rightmost(loops_[hole]));
+            size_t best = outerCount;
+            for (size_t k = 0; k < outerCount; ++k)
+                if (areas[k] > eps_ && contains(loops_[result[k].outer], p) &&
+                    (best == outerCount || areas[k] < areas[best]))
+                    best = k;
+            if (best < outerCount)
+                result[best].holes.push_back(hole);
             else
-                outers.push_back({loop, a, {}});
+                result.push_back({hole, {}});
         }
-        for (const auto* hole : holes) {
-            const Vec2d& p = pts_[size_t((*hole)[rightmost(*hole)])];
-            Outer* best = nullptr;
-            for (auto& outer : outers)
-                if (outer.area > eps_ && contains(outer.loop, p) && (!best || outer.area < best->area))
-                    best = &outer;
-            if (best)
-                best->holes.push_back(hole);
-            else  // Solo por redondeo. Tapado aparte, el borde sigue cuadrando.
-                clipEars(*hole);
-        }
-        for (auto& outer : outers) {
-            std::sort(outer.holes.begin(), outer.holes.end(), [&](const auto* a, const auto* b) {
-                return pts_[size_t((*a)[rightmost(*a)])].x() > pts_[size_t((*b)[rightmost(*b)])].x();
+        return result;
+    }
+
+    std::vector<Triangle> run() {
+        for (auto& [outer, holes] : groups()) {
+            std::sort(holes.begin(), holes.end(), [&](size_t a, size_t b) {
+                return at(loops_[a], rightmost(loops_[a])).x() > at(loops_[b], rightmost(loops_[b])).x();
             });
-            for (const auto* hole : outer.holes) bridge(outer.loop, *hole);
-            clipEars(outer.loop);
+            std::vector<int> contour = loops_[outer];
+            for (size_t hole : holes) bridge(contour, loops_[hole]);
+            clipEars(contour);
         }
         return std::move(tris_);
     }
@@ -215,6 +221,7 @@ private:
     }
 
     std::span<const Vec2d> pts_;
+    const std::vector<std::vector<int>>& loops_;
     std::vector<Triangle> tris_;
     double eps_ = 0;
 };
@@ -223,7 +230,11 @@ private:
 
 std::vector<Triangle> triangulateLoops(std::span<const Vec2d> points,
                                        const std::vector<std::vector<int>>& loops) {
-    return Triangulator(points).run(loops);
+    return Triangulator(points, loops).run();
+}
+
+std::vector<LoopGroup> groupLoops(std::span<const Vec2d> points, const std::vector<std::vector<int>>& loops) {
+    return Triangulator(points, loops).groups();
 }
 
 void planeBasis(const Vec3d& normal, Vec3d& u, Vec3d& v) {

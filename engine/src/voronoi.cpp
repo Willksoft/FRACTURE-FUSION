@@ -30,12 +30,25 @@ std::vector<Vec3d> uniqueSites(std::span<const Vec3> sites, double tolerance) {
     return result;
 }
 
-/// Lo que queda de la malla en una celda, con sus caras asignadas a piezas.
+/// Lo que queda de la malla en una celda: polígonos de un solo contorno.
 struct Cell {
-    ClipMesh mesh;
-    std::vector<ClipMesh::Source> history;
-    std::vector<int32_t> pieceOfTri;  ///< -1 si la cara se descarta.
+    std::vector<Vec3d> points;
+    std::vector<int32_t> origin;
+    std::vector<Clipper::Source> history;
+    std::vector<int32_t> starts{0}, vertices, sourcePrim;
+    std::vector<int32_t> pieceOfFace;  ///< -1 si la cara se descarta.
     int32_t pieces = 0;
+
+    size_t faceCount() const { return starts.size() - 1; }
+    std::span<const int32_t> face(size_t i) const {
+        return std::span(vertices).subspan(size_t(starts[i]), size_t(starts[i + 1] - starts[i]));
+    }
+    template <class Range>
+    void addFace(const Range& polygon, int32_t source) {
+        vertices.insert(vertices.end(), polygon.begin(), polygon.end());
+        starts.push_back(int32_t(vertices.size()));
+        sourcePrim.push_back(source);
+    }
 };
 
 /// Recorta la malla con los planos que separan `site` de sus vecinos.
@@ -81,50 +94,107 @@ ClipMesh carveCell(const ClipMesh& whole, const std::vector<Vec3d>& sites, size_
         if (!clipper.clip(*current, plane, closed, buffers[target])) continue;
         current = &buffers[target];
         target = 1 - target;
-        if (current->tris.empty()) break;
+        if (current->faces.empty()) break;
         reach2 = radius2(*current);
     }
     return current == &whole ? whole : std::move(buffers[1 - target]);
 }
 
+/// Separa las caras con varios lazos en polígonos sueltos. Las que tienen
+/// huecos se triangulan, porque un polígono simple no puede representarlos.
+void emitPolygons(ClipMesh&& mesh, Cell& cell) {
+    for (size_t f = 0; f < mesh.faces.size(); ++f) {
+        const ClipMesh::Face& face = mesh.faces[f];
+        const size_t first = size_t(face.firstLoop), last = mesh.loopEnd(f);
+        if (last - first == 1) {
+            cell.addFace(mesh.loop(first), face.sourcePrim);
+            continue;
+        }
+        Vec3d normal = face.normal;
+        if (face.sourcePrim >= 0) {
+            normal.setZero();
+            for (size_t l = first; l < last; ++l) {
+                const auto loop = mesh.loop(l);
+                for (size_t k = 1; k + 1 < loop.size(); ++k)
+                    normal += (mesh.points[size_t(loop[k])] - mesh.points[size_t(loop[0])])
+                                  .cross(mesh.points[size_t(loop[k + 1])] - mesh.points[size_t(loop[0])]);
+            }
+            normal = normal.norm() > 0 ? Vec3d(normal.normalized()) : Vec3d(Vec3d::UnitY());
+        }
+        Vec3d u, v;
+        planeBasis(normal, u, v);
+        std::vector<int32_t> pointOf;
+        std::vector<Vec2d> flat;
+        std::vector<std::vector<int>> loops;
+        const Vec3d reference = mesh.points[size_t(mesh.loop(first)[0])];
+        for (size_t l = first; l < last; ++l) {
+            loops.emplace_back();
+            for (int32_t p : mesh.loop(l)) {
+                loops.back().push_back(int(flat.size()));
+                const Vec3d d = mesh.points[size_t(p)] - reference;
+                flat.emplace_back(d.dot(u), d.dot(v));
+                pointOf.push_back(p);
+            }
+        }
+        for (const LoopGroup& group : groupLoops(flat, loops)) {
+            if (group.holes.empty()) {
+                cell.addFace(mesh.loop(first + group.outer), face.sourcePrim);
+                continue;
+            }
+            std::vector<std::vector<int>> region{loops[group.outer]};
+            for (size_t hole : group.holes) region.push_back(loops[hole]);
+            for (const Triangle& t : triangulateLoops(flat, region))
+                cell.addFace(std::array{pointOf[size_t(t[0])], pointOf[size_t(t[1])], pointOf[size_t(t[2])]},
+                             face.sourcePrim);
+        }
+    }
+    cell.points = std::move(mesh.points);
+    cell.origin = std::move(mesh.origin);
+}
+
 /// Agrupa las caras en piezas y descarta los restos sin volumen que dejan los
 /// planos que coinciden con una cara.
 void assignPieces(Cell& cell, bool closed, bool splitIslands, double smallestVolume, double smallestArea) {
-    const auto& points = cell.mesh.points;
-    const auto& tris = cell.mesh.tris;
+    const auto& points = cell.points;
     std::vector<int32_t> parent(points.size());
     std::iota(parent.begin(), parent.end(), 0);
     const auto root = [&](int32_t i) {
         while (parent[size_t(i)] != i) i = parent[size_t(i)] = parent[size_t(parent[size_t(i)])];
         return i;
     };
-    for (const auto& t : tris)
-        for (size_t k = 1; k < 3; ++k) {
-            const int32_t a = root(t[0]), b = root(t[k]);
+    for (size_t f = 0; f < cell.faceCount(); ++f) {
+        const auto face = cell.face(f);
+        for (size_t k = 1; k < face.size(); ++k) {
+            const int32_t a = root(face[0]), b = root(face[k]);
             parent[size_t(std::max(a, b))] = std::min(a, b);
         }
+    }
 
     struct Island {
         double volume = 0, area = 0;
         int32_t piece = -1;
-        int samplePoint = 0;
-        std::vector<int32_t> tris;
+        int32_t samplePoint = 0;
+        std::vector<int32_t> faces;
     };
     std::vector<Island> islands;
     std::vector<int32_t> islandOf(points.size(), -1);
-    for (size_t f = 0; f < tris.size(); ++f) {
-        auto& id = islandOf[size_t(root(tris[f][0]))];
+    for (size_t f = 0; f < cell.faceCount(); ++f) {
+        const auto face = cell.face(f);
+        auto& id = islandOf[size_t(root(face[0]))];
         if (id < 0) {
             id = int32_t(islands.size());
-            islands.emplace_back().samplePoint = tris[f][0];
+            islands.emplace_back().samplePoint = face[0];
         }
         Island& island = islands[size_t(id)];
-        island.tris.push_back(int32_t(f));
-        const Vec3d origin = points[size_t(island.samplePoint)];
-        const Vec3d a = points[size_t(tris[f][0])] - origin, b = points[size_t(tris[f][1])] - origin,
-                    c = points[size_t(tris[f][2])] - origin;
-        island.volume += a.dot(b.cross(c)) / 6;
-        island.area += (b - a).cross(c - a).norm() / 2;
+        island.faces.push_back(int32_t(f));
+        const Vec3d origin = points[size_t(island.samplePoint)], a = points[size_t(face[0])] - origin;
+        Vec3d normal = Vec3d::Zero();
+        for (size_t k = 1; k + 1 < face.size(); ++k) {
+            const Vec3d b = points[size_t(face[k])] - origin, c = points[size_t(face[k + 1])] - origin;
+            island.volume += a.dot(b.cross(c)) / 6;
+            normal += (b - a).cross(c - a);
+        }
+        island.area += normal.norm() / 2;
     }
 
     std::vector<Island*> solids, voids;
@@ -143,7 +213,10 @@ void assignPieces(Cell& cell, bool closed, bool splitIslands, double smallestVol
             for (const Island* solid : solids) {
                 TriMesh shell;
                 shell.points = points;
-                for (int32_t f : solid->tris) shell.tris.push_back(tris[size_t(f)]);
+                for (int32_t f : solid->faces) {
+                    const auto face = cell.face(size_t(f));
+                    for (size_t k = 1; k + 1 < face.size(); ++k) shell.tris.push_back({face[0], face[k], face[k + 1]});
+                }
                 if (InsideTester(std::move(shell)).contains(points[size_t(hole->samplePoint)]) &&
                     (!owner || solid->volume < owner->volume))
                     owner = solid;
@@ -153,9 +226,9 @@ void assignPieces(Cell& cell, bool closed, bool splitIslands, double smallestVol
                                       [](const Island* a, const Island* b) { return a->volume < b->volume; });
         hole->piece = owner->piece;
     }
-    cell.pieceOfTri.assign(tris.size(), -1);
+    cell.pieceOfFace.assign(cell.faceCount(), -1);
     for (const Island& island : islands)
-        for (int32_t f : island.tris) cell.pieceOfTri[size_t(f)] = island.piece;
+        for (int32_t f : island.faces) cell.pieceOfFace[size_t(f)] = island.piece;
 }
 
 /// Valores de un atributo en los puntos de una celda, calculando los de los cortes.
@@ -172,7 +245,7 @@ void transferAttribute(const std::vector<T>& source, const Cell& cell, std::span
         else
             created.push_back(T(value(h.a) * float(1 - h.t) + value(h.b) * float(h.t)));
     }
-    for (size_t i = 0; i < used.size(); ++i) target[i] = value(cell.mesh.origin[size_t(used[i])]);
+    for (size_t i = 0; i < used.size(); ++i) target[i] = value(cell.origin[size_t(used[i])]);
 }
 
 }  // namespace
@@ -193,40 +266,45 @@ Geometry voronoiFracture(const Geometry& geometry, std::span<const Vec3> rawSite
 
     ClipMesh whole;
     whole.points = std::move(mesh.points);
-    whole.tris = std::move(mesh.tris);
-    whole.sourcePrim = std::move(mesh.sourcePrim);
     whole.origin.resize(whole.points.size());
     std::iota(whole.origin.begin(), whole.origin.end(), 0);
+    for (size_t f = 0; f < mesh.tris.size(); ++f) {
+        whole.addFace(mesh.sourcePrim[f]);
+        whole.vertices.insert(whole.vertices.end(), mesh.tris[f].begin(), mesh.tris[f].end());
+        whole.closeLoop();
+    }
 
     std::vector<Cell> cells(sites.size());
     parallelFor(cells.size(), 1, [&](size_t i) {
         Clipper clipper(whole.points.size());
-        cells[i].mesh = carveCell(whole, sites, i, closed, clipper, stop);
+        emitPolygons(carveCell(whole, sites, i, closed, clipper, stop), cells[i]);
         cells[i].history = clipper.history();
         assignPieces(cells[i], closed, options.splitIslands, smallestVolume, 1e-10 * area);
     });
 
     // Dónde empieza cada celda en el resultado.
     struct Layout {
-        std::vector<int32_t> usedPoints;     // puntos de la celda que aparecen en alguna cara
+        std::vector<int32_t> usedPoints;  // puntos de la celda que aparecen en alguna cara
         std::vector<int32_t> pieceOfPoint;
-        size_t firstPoint = 0, firstTri = 0, tris = 0;
+        size_t firstPoint = 0, firstFace = 0, firstVertex = 0;
         int32_t firstPiece = 0;
     };
     std::vector<Layout> layout(cells.size());
-    size_t pointTotal = 0, triTotal = 0;
+    size_t pointTotal = 0, faceTotal = 0, vertexTotal = 0;
     int32_t pieceTotal = 0;
     for (size_t i = 0; i < cells.size(); ++i) {
         const Cell& cell = cells[i];
         Layout& l = layout[i];
         l.firstPoint = pointTotal;
-        l.firstTri = triTotal;
+        l.firstFace = faceTotal;
+        l.firstVertex = vertexTotal;
         l.firstPiece = pieceTotal;
-        std::vector<int32_t> piece(cell.mesh.points.size(), -1);
-        for (size_t f = 0; f < cell.mesh.tris.size(); ++f) {
-            if (cell.pieceOfTri[f] < 0) continue;
-            ++l.tris;
-            for (int v : cell.mesh.tris[f]) piece[size_t(v)] = cell.pieceOfTri[f];
+        std::vector<int32_t> piece(cell.points.size(), -1);
+        for (size_t f = 0; f < cell.faceCount(); ++f) {
+            if (cell.pieceOfFace[f] < 0) continue;
+            ++faceTotal;
+            vertexTotal += cell.face(f).size();
+            for (int32_t v : cell.face(f)) piece[size_t(v)] = cell.pieceOfFace[f];
         }
         for (size_t v = 0; v < piece.size(); ++v)
             if (piece[v] >= 0) {
@@ -234,41 +312,39 @@ Geometry voronoiFracture(const Geometry& geometry, std::span<const Vec3> rawSite
                 l.pieceOfPoint.push_back(pieceTotal + piece[v]);
             }
         pointTotal += l.usedPoints.size();
-        triTotal += l.tris;
         pieceTotal += cell.pieces;
     }
-    if (pointTotal * 3 > size_t(std::numeric_limits<int32_t>::max()) ||
-        triTotal * 3 > size_t(std::numeric_limits<int32_t>::max()))
+    if (std::max(pointTotal, vertexTotal) > size_t(std::numeric_limits<int32_t>::max()))
         throw CookError("El resultado es demasiado grande");
 
     std::vector<Vec3> positions(pointTotal);
-    std::vector<int32_t> starts(triTotal + 1), vertices(triTotal * 3), sourcePrim(triTotal), primPiece(triTotal),
+    std::vector<int32_t> starts(faceTotal + 1), vertices(vertexTotal), sourcePrim(faceTotal), facePiece(faceTotal),
         pointPiece(pointTotal);
-    for (size_t f = 0; f < starts.size(); ++f) starts[f] = int32_t(3 * f);
+    starts.back() = int32_t(vertexTotal);
     parallelFor(cells.size(), 8, [&](size_t i) {
         const Cell& cell = cells[i];
         const Layout& l = layout[i];
-        std::vector<int32_t> newIndex(cell.mesh.points.size(), -1);
+        std::vector<int32_t> newIndex(cell.points.size(), -1);
         for (size_t k = 0; k < l.usedPoints.size(); ++k) {
             const auto v = size_t(l.usedPoints[k]);
             newIndex[v] = int32_t(l.firstPoint + k);
-            positions[l.firstPoint + k] = cell.mesh.points[v].cast<float>();
+            positions[l.firstPoint + k] = cell.points[v].cast<float>();
             pointPiece[l.firstPoint + k] = l.pieceOfPoint[k];
         }
-        size_t out = l.firstTri;
-        for (size_t f = 0; f < cell.mesh.tris.size(); ++f) {
-            if (cell.pieceOfTri[f] < 0) continue;
-            for (size_t k = 0; k < 3; ++k) vertices[3 * out + k] = newIndex[size_t(cell.mesh.tris[f][k])];
-            sourcePrim[out] = cell.mesh.sourcePrim[f];
-            primPiece[out] = l.firstPiece + cell.pieceOfTri[f];
-            ++out;
+        size_t face = l.firstFace, vertex = l.firstVertex;
+        for (size_t f = 0; f < cell.faceCount(); ++f) {
+            if (cell.pieceOfFace[f] < 0) continue;
+            starts[face] = int32_t(vertex);
+            for (int32_t v : cell.face(f)) vertices[vertex++] = newIndex[size_t(v)];
+            sourcePrim[face] = cell.sourcePrim[f];
+            facePiece[face++] = l.firstPiece + cell.pieceOfFace[f];
         }
     });
 
     Geometry result = Geometry::fromPolygons(std::move(positions), std::move(starts), std::move(vertices));
     result.detail = geometry.detail;
     result.prims = geometry.prims.gather(sourcePrim);
-    result.prims.edit<int32_t>(attr::piece) = std::move(primPiece);
+    result.prims.edit<int32_t>(attr::piece) = std::move(facePiece);
     auto& inside = result.prims.edit<int32_t>(attr::inside);
     for (size_t f = 0; f < sourcePrim.size(); ++f)
         if (sourcePrim[f] < 0) inside[f] = 1;

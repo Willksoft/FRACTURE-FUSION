@@ -150,7 +150,37 @@ TEST_CASE("fracture: marca las caras interiores y solo esas", "[fracture]") {
         CHECK(bool(inside[i]) == onCut);
         count += inside[i];
     }
-    CHECK(count >= 4);  // dos triángulos como mínimo a cada lado del corte
+    CHECK(count == 2);  // cada tapa es un solo polígono
+}
+
+TEST_CASE("fracture: las caras no se trocean más de lo necesario", "[fracture]") {
+    Bench b;
+    const NodeId ball = b.add("sphere");  // 2208 triángulos
+    const Geometry broken = b.geometry(b.add("voronoi_fracture", {{"pieces", 30}}, {ball}));
+    int interior = 0;
+    for (int32_t v : *broken.prims.find<int32_t>(attr::inside)) interior += v;
+    // Una celda de Voronoi tiene unas 15 caras; en un objeto convexo ninguna lleva huecos.
+    CHECK(interior < 30 * 16);
+    CHECK(broken.primCount() < 4500);
+}
+
+TEST_CASE("fracture: una tapa con hueco se triangula alrededor de él", "[fracture]") {
+    // El plano x = 0 atraviesa un toro por dos sitios; el y = 0 deja una corona circular.
+    const Geometry ring = torus();
+    const Geometry broken = voronoiFracture(ring, std::vector<Vec3>{Vec3(0, -0.1f, 0), Vec3(0, 0.1f, 0)});
+    CHECK(pieceCount(broken) == 2);
+    requireSoundPieces(ring, broken);
+    const TriMesh mesh = triangulate(broken);
+    const auto& inside = *broken.prims.find<int32_t>(attr::inside);
+    double area = 0;
+    for (size_t i = 0; i < mesh.tris.size(); ++i) {
+        if (!inside[size_t(mesh.sourcePrim[i])]) continue;
+        const Vec3d a = mesh.points[size_t(mesh.tris[i][0])], b = mesh.points[size_t(mesh.tris[i][1])],
+                    c = mesh.points[size_t(mesh.tris[i][2])];
+        area += (b - a).cross(c - a).norm() / 2;
+    }
+    const double circle = 32 * std::sin(2 * kPi / 32) / 2;  // polígono de 32 lados y radio 1
+    CHECK_THAT(area, WithinRel(2 * circle * (1.4 * 1.4 - 0.6 * 0.6), 1e-4));
 }
 
 TEST_CASE("fracture: el resultado no depende del número de hilos", "[fracture]") {
