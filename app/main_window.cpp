@@ -7,12 +7,14 @@
 #include "viewport.h"
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QActionGroup>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSplitter>
@@ -210,10 +212,10 @@ void MainWindow::showBusy() {
 
 void MainWindow::commitTyping() {
     // Los campos de texto se aplican al perder el foco; un atajo de teclado no lo quita.
-    if (QWidget* field = properties_->isAncestorOf(focusWidget()) ? focusWidget() : nullptr) {
-        field->clearFocus();
-        field->setFocus();
-    }
+    QWidget* field = focusWidget();
+    if (!field || !properties_->isAncestorOf(field)) return;
+    if (auto* line = qobject_cast<QLineEdit*>(field)) Q_EMIT line->editingFinished();
+    else if (auto* number = qobject_cast<QAbstractSpinBox*>(field)) number->interpretText();
 }
 
 void MainWindow::showReport() { properties_->setReport(scene_->report(scene_->currentNode())); }
