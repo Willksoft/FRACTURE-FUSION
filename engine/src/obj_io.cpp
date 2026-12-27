@@ -1,31 +1,16 @@
 #include "ff/obj_io.h"
 
 #include "ff/node_type.h"
+#include "files.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <numeric>
 #include <unordered_map>
 
 namespace ff {
 namespace {
-
-std::string displayName(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
-    return std::string(text.begin(), text.end());
-}
-
-std::string readFile(const std::filesystem::path& path) {
-    std::error_code error;
-    if (!std::filesystem::exists(path, error)) throw CookError("No existe el archivo «" + displayName(path) + "»");
-    std::ifstream file(path, std::ios::binary);
-    if (!std::filesystem::is_regular_file(path, error) || !file)
-        throw CookError("No se puede leer «" + displayName(path) + "»");
-    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (file.bad()) throw CookError("No se puede leer «" + displayName(path) + "»");
-    return text;
-}
 
 /// Lector de un archivo ya cargado en memoria, palabra a palabra.
 class ObjParser {
@@ -186,7 +171,12 @@ Geometry weld(const Geometry& g) {
 }  // namespace
 
 Geometry loadObj(const std::filesystem::path& path, const ObjOptions& options) {
-    const std::string text = readFile(path);
+    std::string text;
+    try {
+        text = readFile(path);
+    } catch (const std::exception& e) {
+        throw CookError(e.what());
+    }
     Geometry g = ObjParser(text).parse();
     if (options.weld) g = weld(g);
     if (options.fit) {
@@ -239,24 +229,10 @@ void saveObj(const Geometry& g, const std::filesystem::path& path) {
         out += '\n';
     }
 
-    // Se escribe aparte y se renombra al final: si algo falla, no se estropea el archivo anterior.
-    auto temporary = path;
-    temporary += ".tmp";
-    std::error_code error;
-    {
-        std::ofstream file(temporary, std::ios::binary);
-        file.write(out.data(), std::streamsize(out.size()));
-        file.close();
-        if (!file) {
-            std::filesystem::remove(temporary, error);
-            throw CookError("No se puede escribir en «" + displayName(path) + "»");
-        }
-    }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        throw CookError("No se puede escribir en «" + displayName(path) + "»");
+    try {
+        writeFileSafely(path, out);
+    } catch (const std::exception& e) {
+        throw CookError(e.what());
     }
 }
 

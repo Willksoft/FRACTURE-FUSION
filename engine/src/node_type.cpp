@@ -1,5 +1,7 @@
 #include "ff/node_type.h"
 
+#include "files.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -112,8 +114,7 @@ const Geometry& CookContext::input(size_t index) const {
 std::filesystem::path CookContext::getPath(std::string_view name) const {
     const std::string& text = getString(name);
     if (text.empty()) return {};
-    // Los textos del programa son UTF-8 en todos los sistemas.
-    const std::filesystem::path path(std::u8string(text.begin(), text.end()));
+    const std::filesystem::path path = fromUtf8(text);
     return path.is_absolute() ? path : baseDir_ / path;
 }
 

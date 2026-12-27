@@ -1,4 +1,5 @@
 #include "ff/obj_io.h"
+#include "files.h"
 #include "hash.h"
 #include "nodes/nodes.h"
 
@@ -20,8 +21,7 @@ uint64_t fileKey(const CookContext& c) {
     if (!error) h.add(uint64_t(time.time_since_epoch().count()));
     const auto size = std::filesystem::file_size(path, error);
     if (!error) h.add(uint64_t(size));
-    const std::u8string name = path.u8string();
-    h.add(std::string(name.begin(), name.end()));
+    h.add(toUtf8(path));
     return h.value();
 }
 
