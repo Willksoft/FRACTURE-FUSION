@@ -17,3 +17,12 @@ add_test(NAME render COMMAND ff_render_tests)
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DCLI=$<TARGET_FILE:ffusion-cli> -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)
+
+if(FF_BUILD_APP)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+  add_executable(ff_app_tests test_app.cpp)
+  set_target_properties(ff_app_tests PROPERTIES AUTOMOC ON)
+  target_link_libraries(ff_app_tests PRIVATE ff_app Qt6::Test)
+  add_test(NAME app COMMAND ff_app_tests)
+  set_tests_properties(app PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen TIMEOUT 60)
+endif()

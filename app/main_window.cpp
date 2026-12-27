@@ -1,0 +1,332 @@
+#include "main_window.h"
+
+#include "ff/files.h"
+#include "ff/project_io.h"
+#include "properties_panel.h"
+#include "viewport.h"
+
+#include <QAbstractButton>
+#include <QAction>
+#include <QActionGroup>
+#include <QCloseEvent>
+#include <QDir>
+#include <QFileDialog>
+#include <QLabel>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTemporaryDir>
+
+#include <algorithm>
+
+namespace ff {
+namespace {
+
+QString shown(const std::filesystem::path& path) { return QString::fromStdString(toUtf8(path)); }
+
+Graph starterGraph() {
+    Graph g;
+    const NodeId box = g.addNode("box", 0, 0);
+    g.setParam(box, "size", Vec3(2, 2, 2));
+    g.setParam(box, "center", Vec3(0, 1, 0));
+    const NodeId fracture = g.addNode("voronoi_fracture", 0, 110), explode = g.addNode("explode", 0, 220);
+    g.connect(box, fracture, 0);
+    g.connect(fracture, explode, 0);
+    g.setName(fracture, "fractura");
+    g.setDisplayNode(explode);
+    return g;
+}
+
+}  // namespace
+
+MainWindow::MainWindow() {
+    scene_ = new NodeScene(editor_, this);
+    nodeView_ = new NodeView(editor_, *scene_);
+    properties_ = new PropertiesPanel(editor_);
+    viewport_ = new Viewport;
+
+    auto* lower = new QSplitter(Qt::Vertical);
+    lower->addWidget(properties_);
+    lower->addWidget(nodeView_);
+    lower->setSizes({420, 480});
+    lower->setChildrenCollapsible(false);
+    auto* main = new QSplitter(Qt::Horizontal);
+    main->addWidget(viewport_);
+    main->addWidget(lower);
+    main->setStretchFactor(0, 1);
+    main->setSizes({920, 480});
+    main->setChildrenCollapsible(false);
+    setCentralWidget(main);
+
+    status_ = new QLabel;
+    busyLabel_ = new QLabel(tr("Calculando…"));
+    busyLabel_->setStyleSheet("color: #ff8a3d;");
+    busyLabel_->hide();
+    statusBar()->addWidget(status_, 1);
+    statusBar()->addPermanentWidget(busyLabel_);
+    busyTimer_.setSingleShot(true);
+    busyTimer_.setInterval(200);  // los cálculos cortos no hacen parpadear el aviso
+    connect(&busyTimer_, &QTimer::timeout, this, [this] { busyLabel_->setVisible(cooking_.busy()); });
+
+    buildMenus();
+    connect(&editor_, &Editor::replaced, this, [this] { frameNext_ = true; });
+    connect(&editor_, &Editor::changed, this, [this] {
+        updateTitle();
+        requestCook();
+    });
+    connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
+    connect(scene_, &NodeScene::currentChanged, this, [this](int node) {
+        properties_->setNode(node);
+        showReport();
+    });
+    connect(properties_, &PropertiesPanel::exportRequested, this, [this](int node) { exportNode(node, false); });
+    connect(&cooking_, &CookController::started, this, [this] { if (!busyTimer_.isActive()) busyTimer_.start(); });
+    connect(&cooking_, &CookController::finished, this, &MainWindow::onCooked);
+    connect(&cooking_, &CookController::exported, this, [this](const QString& file, const QString& error) {
+        if (error.isEmpty()) statusBar()->showMessage(tr("Exportado: %1").arg(file), 6000);
+        else showProblem(tr("No se ha podido exportar"), error);
+    });
+    resize(1400, 900);
+    newProject();
+}
+
+MainWindow::~MainWindow() {
+    // Los paneles avisan al destruirse; para entonces esta ventana ya no puede atenderlos.
+    disconnect(scene_, nullptr, this, nullptr);
+    scene_->disconnect(scene_);
+}
+
+void MainWindow::buildMenus() {
+    const auto add = [this](QMenu* menu, const QString& label, const QKeySequence& key, auto fn) {
+        QAction* action = menu->addAction(label);
+        action->setShortcut(key);
+        connect(action, &QAction::triggered, this, fn);
+        return action;
+    };
+    QMenu* file = menuBar()->addMenu(tr("&Archivo"));
+    add(file, tr("&Nuevo"), QKeySequence::New, [this] { if (confirmDiscard()) newProject(); });
+    add(file, tr("&Abrir…"), QKeySequence::Open, [this] { open(); });
+    QMenu* examples = file->addMenu(tr("&Ejemplos"));
+    for (const QString& name : QDir(":/ejemplos").entryList(QDir::Files, QDir::Name)) {
+        QString label = QFileInfo(name).completeBaseName().replace('-', ' ');
+        label[0] = label[0].toUpper();
+        add(examples, label, {}, [this, name] { openExample(":/ejemplos/" + name); });
+    }
+    file->addSeparator();
+    add(file, tr("&Guardar"), QKeySequence::Save, [this] { save(); });
+    add(file, tr("Guardar &como…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), [this] { saveAs(); });
+    file->addSeparator();
+    add(file, tr("&Exportar a OBJ…"), QKeySequence(Qt::CTRL | Qt::Key_E), [this] { exportNode(editor_.graph().displayNode(), true); });
+    file->addSeparator();
+    add(file, tr("&Salir"), QKeySequence(Qt::CTRL | Qt::Key_Q), [this] { close(); });
+
+    QMenu* edit = menuBar()->addMenu(tr("&Editar"));
+    undo_ = add(edit, tr("&Deshacer"), QKeySequence::Undo, [this] { editor_.undo(); });
+    redo_ = add(edit, tr("&Rehacer"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), [this] { editor_.redo(); });
+    edit->addSeparator();
+    add(edit, tr("Añadir &nodo…\tTab"), {}, [this] { nodeView_->openPalette(nodeView_->viewport()->rect().center()); });
+    add(edit, tr("D&uplicar"), QKeySequence(Qt::CTRL | Qt::Key_D), [this] { scene_->duplicateSelected(); });
+    add(edit, tr("&Borrar\tSupr"), {}, [this] { scene_->removeSelected(); });
+    edit->addSeparator();
+    add(edit, tr("Re&calcular"), QKeySequence(Qt::Key_F5), [this] { requestCook(true); });
+
+    QMenu* view = menuBar()->addMenu(tr("&Ver"));
+    add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] { viewport_->frame(); });
+    add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
+    view->addSeparator();
+    const auto toggle = [&](const QString& label, const QKeySequence& key, bool on, auto fn) {
+        add(view, label, key, fn)->setCheckable(true);
+        view->actions().last()->setChecked(on);
+    };
+    toggle(tr("&Rejilla"), QKeySequence(Qt::CTRL | Qt::Key_G), true, [this](bool on) { view_.grid = on; viewport_->setOptions(view_); });
+    toggle(tr("&Aristas"), QKeySequence(Qt::CTRL | Qt::Key_L), false, [this](bool on) { view_.wireframe = on; viewport_->setOptions(view_); });
+    toggle(tr("Un &color por pieza"), QKeySequence(Qt::CTRL | Qt::Key_K), false, [this](bool on) {
+        color_ = on ? ColorMode::Pieces : ColorMode::Material;
+        requestCook();
+    });
+
+    QMenu* help = menuBar()->addMenu(tr("A&yuda"));
+    add(help, tr("&Controles"), QKeySequence(Qt::Key_F1), [this] {
+        QMessageBox::information(this, tr("Controles"), tr(
+            "<b>Vista 3D</b><br>Girar: arrastrar · Desplazar: botón central o Mayús + arrastrar<br>"
+            "Acercar: rueda · Encuadrar: F<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
+            "Conectar: arrastrar de un círculo a otro<br>Desconectar: soltar el cable en el vacío<br>"
+            "Mostrar en la vista 3D: el ojo del nodo, doble clic o V<br>"
+            "Desplazar: botón central · Acercar: rueda · Encuadrar: F"));
+    });
+}
+
+void MainWindow::requestCook(bool force) {
+    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, force);
+}
+
+void MainWindow::onCooked(const CookOutput& output) {
+    if (!cooking_.busy()) busyLabel_->hide();
+    scene_->setReports(output.result.reports);
+    viewport_->setMesh(output.mesh);
+    // Un resultado que ya no es el último puede ser del proyecto anterior.
+    if (frameNext_ && !cooking_.busy() && output.mesh && output.mesh->bounds.valid()) {
+        frameNext_ = false;
+        viewport_->frame();
+    }
+    showReport();
+
+    const Node* node = editor_.graph().find(output.node);
+    if (!node) return status_->setText(tr("No se está mostrando ningún nodo"));
+    double total = 0;
+    for (const auto& [id, report] : output.result.reports)
+        if (!report.cached) total += report.milliseconds;
+    if (!output.mesh) {
+        for (const auto& [id, report] : output.result.reports)
+            if (report.state == NodeReport::State::Error)
+                return status_->setText(tr("Error: %1").arg(QString::fromStdString(report.message)));
+        return status_->setText({});
+    }
+    const NodeReport& r = output.result.reports.at(output.node);
+    QString text = tr("%1  ·  %L2 puntos  ·  %L3 caras").arg(QString::fromStdString(node->name)).arg(r.points).arg(r.prims);
+    if (output.result.geometry)
+        if (const auto* pieces = output.result.geometry->prims.find<int32_t>(attr::piece); pieces && !pieces->empty()) {
+            std::vector<int32_t> ids(*pieces);
+            std::sort(ids.begin(), ids.end());
+            text += tr("  ·  %L1 piezas").arg(std::unique(ids.begin(), ids.end()) - ids.begin());
+        }
+    status_->setText(text + tr("  ·  %L1 ms").arg(total, 0, 'f', 1));
+}
+
+void MainWindow::showReport() { properties_->setReport(scene_->report(scene_->currentNode())); }
+
+void MainWindow::updateTitle() {
+    const auto& path = editor_.path();
+    setWindowTitle(tr("%1[*] — FRACTURE-FUSION").arg(path.empty() ? tr("Sin título") : shown(path.filename())));
+    const Document& d = editor_.document();
+    setWindowModified(d.isModified());
+    undo_->setEnabled(d.canUndo());
+    redo_->setEnabled(d.canRedo());
+    undo_->setText(d.canUndo() ? tr("&Deshacer: %1").arg(QString::fromStdString(d.undoLabel())) : tr("&Deshacer"));
+    redo_->setText(d.canRedo() ? tr("&Rehacer: %1").arg(QString::fromStdString(d.redoLabel())) : tr("&Rehacer"));
+}
+
+void MainWindow::showProblem(const QString& title, const QString& text) {
+    QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::Ok, this);
+    box.setTextFormat(Qt::PlainText);
+    box.exec();
+}
+
+void MainWindow::newProject() {
+    editor_.reset(starterGraph(), {});
+    scene_->select({editor_.graph().findByName("fractura") ? editor_.graph().findByName("fractura")->id : editor_.graph().displayNode()});
+    nodeView_->frameAll();
+}
+
+bool MainWindow::openFile(const std::filesystem::path& path) {
+    LoadedProject project;
+    try {
+        project = loadProject(path);
+    } catch (const std::exception& e) {
+        showProblem(tr("No se ha podido abrir"), QString::fromUtf8(e.what()));
+        return false;
+    }
+    editor_.reset(std::move(project.graph), std::filesystem::absolute(path));
+    scene_->select({editor_.graph().displayNode()});
+    nodeView_->frameAll();
+    if (!project.warnings.empty()) {
+        QStringList lines;
+        for (const auto& w : project.warnings) lines << QString::fromStdString(w);
+        showProblem(tr("Proyecto abierto con avisos"), lines.join('\n'));
+    }
+    return true;
+}
+
+bool MainWindow::saveFile(const std::filesystem::path& path) {
+    try {
+        saveProject(editor_.graph(), path);
+    } catch (const std::exception& e) {
+        showProblem(tr("No se ha podido guardar"), QString::fromUtf8(e.what()));
+        return false;
+    }
+    editor_.markSaved(std::filesystem::absolute(path));
+    statusBar()->showMessage(tr("Guardado"), 3000);
+    return true;
+}
+
+bool MainWindow::save() { return editor_.path().empty() ? saveAs() : saveFile(editor_.path()); }
+
+bool MainWindow::saveAs() {
+    QString file = QFileDialog::getSaveFileName(this, tr("Guardar proyecto"), shown(editor_.path()), tr("Proyectos (*.ffp)"));
+    if (file.isEmpty()) return false;
+    if (QFileInfo(file).suffix().isEmpty()) {
+        file += ".ffp";
+        // El cuadro de diálogo preguntó por el nombre sin extensión.
+        if (QFileInfo::exists(file) &&
+            QMessageBox::question(this, tr("Guardar proyecto"), tr("«%1» ya existe. ¿Quieres reemplazarlo?").arg(QFileInfo(file).fileName())) != QMessageBox::Yes)
+            return false;
+    }
+    return saveFile(fromUtf8(file.toStdString()));
+}
+
+void MainWindow::open() {
+    if (!confirmDiscard()) return;
+    const QString file = QFileDialog::getOpenFileName(this, tr("Abrir proyecto"), shown(editor_.folder()), tr("Proyectos (*.ffp)"));
+    if (!file.isEmpty()) openFile(fromUtf8(file.toStdString()));
+}
+
+void MainWindow::openExample(const QString& resource) {
+    if (!confirmDiscard()) return;
+    const QTemporaryDir dir;
+    const QString copy = dir.filePath("ejemplo.ffp");
+    if (!QFile::copy(resource, copy)) return showProblem(tr("No se ha podido abrir"), tr("No se puede escribir en la carpeta temporal."));
+    if (openFile(fromUtf8(copy.toStdString()))) editor_.reset(editor_.graph(), {});  // es una copia sin guardar
+}
+
+void MainWindow::exportNode(NodeId id, bool askPath) {
+    const Node* node = editor_.graph().find(id);
+    if (!node) return showProblem(tr("Exportar"), tr("No se está mostrando ningún nodo."));
+    std::filesystem::path file;
+    if (!askPath) {
+        file = fromUtf8(std::get<std::string>(node->params.at("path")));
+        if (file.empty()) askPath = true;
+        else if (file.is_relative()) {
+            if (editor_.folder().empty())
+                return showProblem(tr("Exportar"), tr("Guarda antes el proyecto o elige una ruta completa."));
+            file = editor_.folder() / file;
+        }
+    }
+    if (askPath) {
+        QString chosen = QFileDialog::getSaveFileName(this, tr("Exportar a OBJ"), {}, tr("Mallas OBJ (*.obj)"));
+        if (chosen.isEmpty()) return;
+        if (QFileInfo(chosen).suffix().isEmpty()) chosen += ".obj";
+        file = fromUtf8(chosen.toStdString());
+    }
+    cooking_.exportObj(editor_.graph(), id, editor_.folder(), file);
+}
+
+bool MainWindow::confirmDiscard() {
+    if (!editor_.document().isModified()) return true;
+    QMessageBox box(QMessageBox::Question, tr("Cambios sin guardar"), tr("¿Quieres guardar los cambios antes de continuar?"),
+                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    box.button(QMessageBox::Save)->setText(tr("Guardar"));
+    box.button(QMessageBox::Discard)->setText(tr("No guardar"));
+    box.button(QMessageBox::Cancel)->setText(tr("Cancelar"));
+    box.setDefaultButton(QMessageBox::Save);
+    switch (box.exec()) {
+        case QMessageBox::Save: return save();
+        case QMessageBox::Discard: return true;
+        default: return false;
+    }
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (shown_) return;
+    shown_ = true;
+    // Hasta ahora no se conocía el tamaño real de cada panel.
+    QTimer::singleShot(0, this, [this] {
+        nodeView_->frameAll();
+        viewport_->frame();
+    });
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) { event->setAccepted(confirmDiscard()); }
+
+}  // namespace ff

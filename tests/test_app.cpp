@@ -1,0 +1,296 @@
+// Usa la ventana de verdad, con ratón y teclado simulados.
+#include "main_window.h"
+#include "node_palette.h"
+#include "properties_panel.h"
+#include "viewport.h"
+
+#include "ff/files.h"
+
+#include <QtTest>
+#include <QtWidgets>
+
+using namespace ff;
+
+class AppTest : public QObject {
+    Q_OBJECT
+
+    std::unique_ptr<MainWindow> window;
+
+    const Graph& graph() { return window->editor().graph(); }
+    NodeScene& scene() { return window->scene(); }
+    QWidget* canvas() { return window->nodeView().viewport(); }
+    QPoint at(QPointF p) { return window->nodeView().mapFromScene(p); }
+
+    void clear() {
+        window->editor().reset(Graph(), {});
+        window->nodeView().resetTransform();
+        window->nodeView().centerOn(0, 100);
+    }
+    void drag(QPointF from, QPointF to) {
+        QTest::mousePress(canvas(), Qt::LeftButton, {}, at(from));
+        QTest::mouseMove(canvas(), at((from + to) / 2));
+        QTest::mouseMove(canvas(), at(to));
+        QTest::mouseRelease(canvas(), Qt::LeftButton, {}, at(to));
+    }
+    template <class T>
+    T* control(const char* name) {
+        auto* found = window->properties().findChild<T*>(name);
+        if (!found) qFatal("Falta el control %s", name);
+        return found;
+    }
+    bool settled() {
+        return QTest::qWaitFor([&] { return !window->cooking().busy(); }, 20000);
+    }
+    /// Pulsa un botón del próximo cuadro de diálogo.
+    void answer(QMessageBox::StandardButton button, bool* asked, int delay = 50) {
+        QTimer::singleShot(delay, this, [=] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                *asked = true;
+                box->button(button)->click();
+            }
+        });
+    }
+
+private Q_SLOTS:
+    void init() {
+        window = std::make_unique<MainWindow>();
+        window->resize(1400, 900);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+    }
+    void cleanup() { window.reset(); }
+
+    void abreConAlgoQueVer() {
+        QVERIFY(graph().nodes().size() >= 3);
+        QVERIFY(!window->editor().document().isModified());
+        QVERIFY(settled());
+        QCOMPARE(scene().report(graph().displayNode())->state, NodeReport::State::Ok);
+    }
+
+    void arrastrarConecta() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0}), noise = scene().addNode("noise", {80, 160});
+        drag(scene().socketPosition({box, -1}), scene().socketPosition({noise, 0}));
+        QCOMPARE(graph().find(noise)->inputs[0], box);
+        // Al revés: de la entrada a la salida.
+        window->editor().undo();
+        QCOMPARE(graph().find(noise)->inputs[0], kNoNode);
+        drag(scene().socketPosition({noise, 0}), scene().socketPosition({box, -1}));
+        QCOMPARE(graph().find(noise)->inputs[0], box);
+        // Tirar del extremo conectado y soltarlo en el vacío desconecta.
+        drag(scene().socketPosition({noise, 0}), {-200, 100});
+        QCOMPARE(graph().find(noise)->inputs[0], kNoNode);
+    }
+
+    void noSePuedeConectarEnCirculo() {
+        clear();
+        const NodeId a = scene().addNode("noise", {0, 0}), b = scene().addNode("noise", {0, 150});
+        drag(scene().socketPosition({a, -1}), scene().socketPosition({b, 0}));
+        QCOMPARE(graph().find(b)->inputs[0], a);
+        drag(scene().socketPosition({b, -1}), scene().socketPosition({a, 0}));
+        QCOMPARE(graph().find(a)->inputs[0], kNoNode);
+    }
+
+    void moverNodosEsUnSoloPaso() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0});
+        const float before = graph().find(box)->x;
+        drag(scene().nodeRect(box).center(), scene().nodeRect(box).center() + QPointF(90, 40));
+        QVERIFY(std::abs(graph().find(box)->x - before - 90) < 2);
+        window->editor().undo();
+        QCOMPARE(graph().find(box)->x, before);
+        QVERIFY(std::abs(scene().nodeRect(box).x() - double(before)) < 1);
+    }
+
+    void laPaletaBuscaYAnade() {
+        clear();
+        window->nodeView().setFocus();
+        QTest::keyClick(&window->nodeView(), Qt::Key_Tab);
+        auto* palette = window->nodeView().findChild<NodePalette*>();
+        QVERIFY(palette);
+        QTest::keyClicks(palette->findChild<QLineEdit*>(), "esf");
+        QTest::keyClick(palette->findChild<QLineEdit*>(), Qt::Key_Return);
+        QCOMPARE(graph().nodes().size(), size_t(1));
+        QCOMPARE(graph().nodes().begin()->second.type, std::string("sphere"));
+    }
+
+    void borrarYDuplicar() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0});
+        const NodeId noise = scene().addNode("noise", {0, 150}, box);
+        QCOMPARE(graph().find(noise)->inputs[0], box);
+        scene().select({box, noise});
+        scene().duplicateSelected();
+        QCOMPARE(graph().nodes().size(), size_t(4));
+        QCOMPARE(scene().selectedNodes().size(), size_t(2));
+        scene().select({box});
+        window->nodeView().setFocus();
+        QTest::keyClick(&window->nodeView(), Qt::Key_Delete);
+        QCOMPARE(graph().nodes().size(), size_t(3));
+        window->editor().undo();
+        QCOMPARE(graph().find(noise)->inputs[0], box);
+    }
+
+    void unControlCambiaElGrafoYSeDeshaceDeUnaVez() {
+        clear();
+        const NodeId sphere = scene().addNode("sphere", {0, 0});
+        scene().select({sphere});
+        const auto radius = [&] { return std::get<double>(graph().find(sphere)->params.at("radius")); };
+        const double before = radius();
+        auto* slider = control<QSlider>("radius.slider");
+        slider->setSliderDown(true);
+        for (int i = 1; i < 30; ++i) slider->setValue(slider->minimum() + i * 20);
+        slider->setSliderDown(false);
+        const double after = radius();
+        QVERIFY(after != before);
+        QVERIFY(std::abs(control<QDoubleSpinBox>("radius")->value() - after) < 1e-4);
+        auto* spin = control<QDoubleSpinBox>("radius");
+        spin->selectAll();
+        QTest::keyClicks(spin, "2,5");  // la coma decimal también vale
+        QTest::keyClick(spin, Qt::Key_Return);
+        QCOMPARE(radius(), 2.5);
+        window->editor().undo();
+        QCOMPARE(radius(), after);
+        window->editor().undo();
+        QCOMPARE(radius(), before);
+        QVERIFY(std::abs(control<QDoubleSpinBox>("radius")->value() - before) < 1e-4);
+    }
+
+    void todosLosNodosTienenControles() {
+        clear();
+        for (const auto& type : Registry::builtin().types()) {
+            const NodeId id = scene().addNode(type->id, {0, 0});
+            const Node before = *graph().find(id);
+            scene().select({id});
+            for (const ParamSpec& p : type->params)
+                QVERIFY2(window->properties().findChild<QWidget*>(QString::fromStdString(p.name)), p.name.c_str());
+            QVERIFY(*graph().find(id) == before);  // mirar un nodo no lo cambia
+        }
+    }
+
+    void unErrorSeVeEnElNodo() {
+        clear();
+        const NodeId import = scene().addNode("import_obj", {0, 0});
+        scene().select({import});
+        window->editor().edit("Ruta", [&](Graph& g) { g.setParam(import, "path", std::string("/no/existe.obj")); });
+        QVERIFY(settled());
+        QVERIFY(scene().report(import));
+        QCOMPARE(scene().report(import)->state, NodeReport::State::Error);
+        auto* label = control<QLabel>("report");
+        QVERIFY(label->isVisible());
+        QVERIFY(label->text().contains("existe.obj"));
+    }
+
+    void laVentanaRespondeConCalculosLargos() {
+        clear();
+        const NodeId sphere = scene().addNode("sphere", {0, 0});
+        const NodeId fracture = scene().addNode("voronoi_fracture", {0, 150}, sphere);
+        scene().display(fracture);
+        QElapsedTimer total;
+        total.start();
+        qint64 longest = 0;
+        for (int i = 0; i < 40; ++i) {
+            QElapsedTimer step;
+            step.start();
+            window->editor().edit("Piezas", [&](Graph& g) {
+                g.setParam(sphere, "segments", 400);
+                g.setParam(sphere, "rings", 300);
+                g.setParam(fracture, "pieces", 4000 + i);
+            }, "piezas");
+            QCoreApplication::processEvents();
+            longest = std::max(longest, step.elapsed());
+            QTest::qWait(10);
+        }
+        QVERIFY2(longest < 250, qPrintable(QString::number(longest)));
+        window->editor().edit("Piezas", [&](Graph& g) {
+            g.setParam(sphere, "segments", 16);
+            g.setParam(sphere, "rings", 8);
+            g.setParam(fracture, "pieces", 3);
+        });
+        // Lo largo se cancela: el último valor llega enseguida.
+        QElapsedTimer last;
+        last.start();
+        QVERIFY(settled());
+        QVERIFY2(last.elapsed() < 3000, qPrintable(QString::number(last.elapsed())));
+        QVERIFY(scene().report(fracture)->prims < 1000);
+    }
+
+    void sinVulkanExplicaElProblema() {
+        if (window->viewport().available()) QSKIP("Esta plataforma sí tiene Vulkan");
+        QVERIFY(window->viewport().problem().contains("Vulkan"));
+        QVERIFY(settled());
+        QVERIFY(scene().report(graph().displayNode()));
+    }
+
+    void guardarAbrirYProyectoDanado() {
+        QTemporaryDir dir;
+        const auto file = fromUtf8((dir.path() + "/ñu.ffp").toStdString());
+        clear();
+        scene().addNode("grid", {10, 20});
+        const Graph saved = graph();
+        QVERIFY(window->saveFile(file));
+        QVERIFY(!window->editor().document().isModified());
+        window->newProject();
+        QVERIFY(window->openFile(file));
+        QVERIFY(graph() == saved);
+
+        const auto bad = fromUtf8((dir.path() + "/malo.ffp").toStdString());
+        writeFileSafely(bad, "{\"format\":");
+        bool asked = false;
+        answer(QMessageBox::Ok, &asked);
+        QVERIFY(!window->openFile(bad));
+        QVERIFY(asked);
+        QVERIFY(graph() == saved);
+        QCOMPARE(window->editor().path(), file);
+    }
+
+    void alAbrirSeEncuadraElProyectoNuevo() {
+        // El resultado del proyecto anterior puede llegar cuando ya hay otro abierto.
+        window->newProject();
+        clear();
+        scene().addNode("sphere", {0, 0});
+        const NodeId far = graph().displayNode();
+        window->editor().edit("Lejos", [&](Graph& g) { g.setParam(far, "center", Vec3(50, 0, 0)); });
+        QTemporaryDir dir;
+        const auto file = fromUtf8((dir.path() + "/lejos.ffp").toStdString());
+        QVERIFY(window->saveFile(file));
+        window->newProject();
+        window->openFile(file);
+        QVERIFY(settled());
+        QVERIFY(std::abs(window->viewport().camera().target.x() - 50) < 1e-3);
+        QCOMPARE(scene().currentNode(), far);
+    }
+
+    void cerrarConCambiosPregunta() {
+        QVERIFY(window->close());  // sin cambios no pregunta
+        window->show();
+        scene().addNode("box", {0, 0});
+        bool asked = false;
+        answer(QMessageBox::Cancel, &asked);
+        QVERIFY(!window->close());
+        QVERIFY(asked);
+        asked = false;
+        answer(QMessageBox::Discard, &asked);
+        QVERIFY(window->close());
+        QVERIFY(asked);
+    }
+
+    void exportarEscribeElArchivo() {
+        QTemporaryDir dir;
+        const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
+        QSignalSpy spy(&window->cooking(), &CookController::exported);
+        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        QVERIFY(spy.wait(10000));
+        QVERIFY2(spy[0][1].toString().isEmpty(), qPrintable(spy[0][1].toString()));
+        QVERIFY(std::filesystem::file_size(file) > 1000);
+        bool asked = false;
+        answer(QMessageBox::Ok, &asked, 1000);
+        window->cooking().exportObj(graph(), graph().displayNode(), {}, dir.path().toStdString() + "/no/a.obj");
+        QVERIFY(spy.wait(10000));
+        QVERIFY(!spy[1][1].toString().isEmpty());
+        QVERIFY(asked);
+    }
+};
+
+QTEST_MAIN(AppTest)
+#include "test_app.moc"

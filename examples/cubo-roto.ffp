@@ -8,8 +8,8 @@
       "type": "box",
       "name": "caja",
       "position": [
-        60,
-        40
+        0,
+        0
       ],
       "inputs": [],
       "params": {
@@ -30,8 +30,8 @@
       "type": "voronoi_fracture",
       "name": "fractura",
       "position": [
-        100,
-        150
+        0,
+        110
       ],
       "inputs": [
         1
@@ -46,8 +46,8 @@
       "type": "explode",
       "name": "separar",
       "position": [
-        60,
-        260
+        0,
+        220
       ],
       "inputs": [
         2

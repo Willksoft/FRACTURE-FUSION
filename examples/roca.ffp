@@ -8,8 +8,8 @@
       "type": "sphere",
       "name": "esfera",
       "position": [
-        60,
-        40
+        0,
+        0
       ],
       "inputs": [],
       "params": {
@@ -28,8 +28,8 @@
       "type": "noise",
       "name": "relieve",
       "position": [
-        100,
-        150
+        0,
+        110
       ],
       "inputs": [
         1
@@ -46,8 +46,8 @@
       "type": "voronoi_fracture",
       "name": "fractura",
       "position": [
-        60,
-        260
+        0,
+        220
       ],
       "inputs": [
         2
@@ -62,8 +62,8 @@
       "type": "explode",
       "name": "separar",
       "position": [
-        100,
-        370
+        0,
+        330
       ],
       "inputs": [
         3
