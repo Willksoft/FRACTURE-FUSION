@@ -1,0 +1,60 @@
+{
+  "format": "fracture-fusion",
+  "version": 1,
+  "display": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "caja",
+      "position": [
+        60,
+        40
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          2,
+          2,
+          2
+        ],
+        "center": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "voronoi_fracture",
+      "name": "fractura",
+      "position": [
+        100,
+        150
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "pieces": 40,
+        "seed": 3
+      }
+    },
+    {
+      "id": 3,
+      "type": "explode",
+      "name": "separar",
+      "position": [
+        60,
+        260
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {
+        "amount": 0.25
+      }
+    }
+  ]
+}

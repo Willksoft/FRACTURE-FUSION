@@ -8,3 +8,12 @@ add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
 target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
 # El nombre del archivo pasa a ser el prefijo de cada prueba: ctest -R fracture
 catch_discover_tests(ff_engine_tests ADD_TAGS_AS_LABELS)
+
+add_executable(ff_render_tests test_render.cpp)
+target_link_libraries(ff_render_tests PRIVATE ff_render Catch2::Catch2WithMain)
+# Un solo proceso: crear el dispositivo de Vulkan es lo más lento de la prueba.
+add_test(NAME render COMMAND ff_render_tests)
+
+add_test(NAME cli COMMAND ${CMAKE_COMMAND}
+  -DCLI=$<TARGET_FILE:ffusion-cli> -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)

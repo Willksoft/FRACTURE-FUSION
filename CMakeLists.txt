@@ -28,6 +28,8 @@ find_package(TBB REQUIRED CONFIG)
 find_package(nlohmann_json 3.11 REQUIRED)
 
 add_subdirectory(engine)
+add_subdirectory(render)
+add_subdirectory(cli)
 
 if(FF_BUILD_TESTS)
   enable_testing()
