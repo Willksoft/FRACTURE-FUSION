@@ -6,7 +6,7 @@
 
 **Architecture:** Tres capas: `engine/` (geometría, nodos, caché, proyectos; sin Qt ni Vulkan), `render/` (Vulkan, con o sin ventana) y dos ejecutables que las usan: `app/` (Qt 6) y `cli/`. El grafo es un valor copiable: deshacer guarda copias y el cálculo trabaja en otro hilo sobre una instantánea.
 
-**Tech Stack:** C++20, CMake ≥ 3.24, Qt ≥ 6.4, Vulkan 1.1 (volk), Eigen 3.4, oneTBB, nlohmann-json, Catch2 v3, GLSL.
+**Tech Stack:** C++20, CMake ≥ 3.24, Qt ≥ 6.4, Vulkan 1.1 (cargado en tiempo de ejecución), Eigen 3.4, oneTBB, nlohmann-json, Catch2 v3, GLSL.
 
 **Spec:** `docs/superpowers/specs/2026-12-27-primera-version-design.md`
 
@@ -21,16 +21,16 @@
 
 ## Review Focus
 
-1. OBJ inexistente, vacío o corrupto → nodo en rojo con el motivo; la aplicación sigue. (Tarea 3)
-2. Fracturar una malla abierta → piezas sin tapas y aviso visible. (Tarea 4)
-3. Pedir miles de piezas mientras se arrastra un valor → la ventana responde y el cálculo se cancela. (Tareas 2 y 7)
-4. Conectar en círculo o borrar un nodo intermedio → el grafo sigue siendo válido y deshacer lo restaura. (Tareas 2 y 5)
-5. Proyecto dañado o de una versión futura → mensaje claro; no se pierde el proyecto abierto. (Tarea 5)
-6. Equipo sin Vulkan → la aplicación abre y explica el problema. (Tarea 7)
+1. OBJ inexistente, vacío o corrupto → nodo en rojo con el motivo; la aplicación sigue. (Task 3)
+2. Fracturar una malla abierta → piezas sin tapas y aviso visible. (Task 4)
+3. Pedir miles de piezas mientras se arrastra un valor → la ventana responde y el cálculo se cancela. (Tasks 2 y 7)
+4. Conectar en círculo o borrar un nodo intermedio → el grafo sigue siendo válido y deshacer lo restaura. (Tasks 2 y 5)
+5. Proyecto dañado o de una versión futura → mensaje claro; no se pierde el proyecto abierto. (Task 5)
+6. Equipo sin Vulkan → la aplicación abre y explica el problema. (Task 7)
 
 ---
 
-### Tarea 1: Geometría y atributos
+### Task 1: Geometría y atributos
 
 **Files:** Create `CMakeLists.txt`, `engine/CMakeLists.txt`, `engine/include/ff/{math,attributes,geometry,mesh_ops}.h`, `engine/src/{attributes,geometry,mesh_ops}.cpp`, `tests/{CMakeLists.txt,test_geometry.cpp}`
 
@@ -44,7 +44,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R geometry`
 - [ ] Commit
 
-### Tarea 2: Grafo, registro de nodos y cálculo
+### Task 2: Grafo, registro de nodos y cálculo
 
 **Files:** Create `engine/include/ff/{node_type,graph,cooker}.h`, `engine/src/{node_type,graph,cooker}.cpp`, `tests/test_graph.cpp`, `tests/test_cooker.cpp`
 
@@ -58,7 +58,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R "graph|cooker"`
 - [ ] Commit
 
-### Tarea 3: Nodos básicos y OBJ
+### Task 3: Nodos básicos y OBJ
 
 **Files:** Create `engine/src/nodes/{primitives,transform,noise,scatter,explode,merge,obj}.cpp`, `engine/{include/ff,src}/{obj_io,noise,random,inside}.*`, `tests/test_nodes.cpp`, `tests/test_obj.cpp`
 
@@ -68,7 +68,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R "nodes|obj"`
 - [ ] Commit
 
-### Tarea 4: Fractura Voronoi
+### Task 4: Fractura Voronoi
 
 **Files:** Create `engine/include/ff/{clip,polygon,voronoi}.h`, `engine/src/{clip,polygon,voronoi}.cpp`, `engine/src/nodes/fracture.cpp`, `tests/test_fracture.cpp`
 
@@ -84,7 +84,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R fracture`
 - [ ] Commit
 
-### Tarea 5: Documento, deshacer y proyectos
+### Task 5: Documento, deshacer y proyectos
 
 **Files:** Create `engine/include/ff/{document,project_io}.h`, `engine/src/{document,project_io}.cpp`, `tests/test_document.cpp`
 
@@ -96,7 +96,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R document`
 - [ ] Commit
 
-### Tarea 6: Renderizador Vulkan y línea de comandos
+### Task 6: Renderizador Vulkan y línea de comandos
 
 **Files:** Create `render/{CMakeLists.txt,include/ff/render/*,src/*,shaders/*}`, `cli/main.cpp`, `examples/*.ffp`, `tests/{test_render.cpp,test_cli.cmake}`
 
@@ -111,7 +111,7 @@
 - [ ] Ver que fallan, implementar, ver que pasan: `ctest --test-dir build -R "render|cli"`
 - [ ] Commit
 
-### Tarea 7: Aplicación Qt
+### Task 7: Aplicación Qt
 
 **Files:** Create `app/{CMakeLists.txt,main.cpp,main_window.*,cook_controller.*,node_scene.*,node_items.*,node_palette.*,properties_panel.*,viewport.*,theme.*}`, `tests/test_app.cpp`
 
@@ -122,7 +122,7 @@
 - [ ] Abrir la aplicación en Xvfb con Vulkan por software, usarla y revisar las capturas.
 - [ ] Commit
 
-### Tarea 8: Windows, integración continua y documentación
+### Task 8: Windows, integración continua y documentación
 
 **Files:** Create `.github/workflows/build.yml`, `vcpkg.json`, `CMakePresets.json`, `.gitignore`; Modify `README.md`
 
