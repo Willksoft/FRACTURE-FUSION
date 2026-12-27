@@ -36,6 +36,12 @@ public:
         return it == columns_.end() ? nullptr : std::get_if<std::vector<T>>(it->second.get());
     }
 
+    /// Columna de cualquier tipo, o nullptr si no existe.
+    const AttributeData* data(std::string_view name) const {
+        auto it = columns_.find(name);
+        return it == columns_.end() ? nullptr : it->second.get();
+    }
+
     /// Columna editable. Si no existe, o es de otro tipo, se crea llena de ceros.
     template <class T>
     std::vector<T>& edit(std::string_view name);

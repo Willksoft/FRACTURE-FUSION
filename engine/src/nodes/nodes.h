@@ -11,6 +11,7 @@ void registerObj(Registry& registry);
 void registerTransform(Registry& registry);
 void registerNoise(Registry& registry);
 void registerScatter(Registry& registry);
+void registerFracture(Registry& registry);
 void registerExplode(Registry& registry);
 void registerMerge(Registry& registry);
 

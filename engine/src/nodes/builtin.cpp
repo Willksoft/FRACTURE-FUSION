@@ -9,6 +9,7 @@ const Registry& Registry::builtin() {
         nodes::registerTransform(r);
         nodes::registerNoise(r);
         nodes::registerScatter(r);
+        nodes::registerFracture(r);
         nodes::registerExplode(r);
         nodes::registerMerge(r);
         nodes::registerObj(r);
