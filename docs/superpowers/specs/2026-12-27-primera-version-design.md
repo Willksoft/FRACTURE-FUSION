@@ -59,6 +59,9 @@ Decididas en la petición: C++20, Qt 6, Vulkan, CMake, Eigen y oneTBB.
 Decisiones mías:
 
 - **Sin OpenCL.** El cálculo en GPU irá con Vulkan compute cuando haga falta.
+- **Sin Rust en el núcleo.** Se puede combinar con C++, pero Qt, PhysX, OpenVDB
+  y Embree son C++ y mantener dos lenguajes en el motor costaría más de lo que
+  aporta. Queda como opción para plugins, a través de una interfaz en C.
 - **PhysX, OpenVDB, Embree y OpenUSD** entran en la fase que los use.
 - **Fractura propia:** se recorta la malla cerrada con los planos de cada celda
   de Voronoi y se tapa cada corte. Trabaja en doble precisión y clasifica cada
