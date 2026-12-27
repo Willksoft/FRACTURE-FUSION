@@ -336,6 +336,16 @@ private Q_SLOTS:
         QVERIFY(!window->editor().document().isModified());
     }
 
+    void destruirLaVentanaConUnCampoActivo() {
+        clear();
+        scene().addNode("box", {0, 0});
+        window->activateWindow();
+        auto* name = control<QLineEdit>("node.name");
+        name->setFocus();
+        QTest::keyClicks(name, "abc");
+        window.reset();  // el campo pierde el foco durante la destrucción
+    }
+
     void unirSeOfreceAlSoltarUnCable() {
         clear();
         const NodeId box = scene().addNode("box", {0, 0});

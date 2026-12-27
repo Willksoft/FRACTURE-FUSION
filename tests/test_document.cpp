@@ -1,6 +1,7 @@
 #include "cook_helpers.h"
 
 #include "ff/document.h"
+#include "ff/files.h"
 #include "ff/obj_io.h"
 #include "ff/project_io.h"
 
@@ -152,8 +153,7 @@ TEST_CASE("document: un proyecto se puede mover junto con sus archivos", "[docum
     saveObj(unitCube(), dir.path / "uno" / "mallas" / "cubo.obj");
     Graph g;
     const NodeId import = g.addNode("import_obj");
-    const auto utf8 = (dir.path / "uno" / "mallas" / "cubo.obj").u8string();
-    g.setParam(import, "path", std::string(utf8.begin(), utf8.end()));
+    g.setParam(import, "path", toUtf8(dir.path / "uno" / "mallas" / "cubo.obj"));
     saveProject(g, dir.path / "uno" / "p.ffp");
     CHECK_THAT(read(dir.path / "uno" / "p.ffp"), ContainsSubstring("\"mallas/cubo.obj\""));
 

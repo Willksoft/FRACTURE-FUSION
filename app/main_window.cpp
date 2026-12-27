@@ -103,9 +103,13 @@ MainWindow::MainWindow() {
 }
 
 MainWindow::~MainWindow() {
-    // Los paneles avisan al destruirse; para entonces esta ventana ya no puede atenderlos.
-    disconnect(scene_, nullptr, this, nullptr);
-    scene_->disconnect(scene_);
+    // Un campo de texto aplica lo escrito al perder el foco, y para eso el
+    // proyecto debe seguir vivo. Por eso los paneles se cierran antes que él.
+    hide();
+    if (QWidget* field = focusWidget()) field->clearFocus();
+    disconnect(scene_, nullptr, nullptr, nullptr);
+    delete takeCentralWidget();
+    delete scene_;
 }
 
 void MainWindow::buildMenus() {
