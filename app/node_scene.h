@@ -66,6 +66,7 @@ private:
         bool moved = false;
     };
     void sync();
+    void refreshReports();
     Socket socketAt(QPointF position, bool wantOutput) const;
     NodeItem* itemAt(QPointF position) const;
     /// Entrada donde acabaría el cable si se soltara en este punto.

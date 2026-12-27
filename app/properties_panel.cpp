@@ -1,5 +1,6 @@
 #include "properties_panel.h"
 
+#include "dialogs.h"
 #include "ff/files.h"
 #include "theme.h"
 
@@ -217,7 +218,8 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
         QString file = p->type == ParamType::FileOpen ? QFileDialog::getOpenFileName(this, text(p->label), edit->text(), filter)
                                                       : QFileDialog::getSaveFileName(this, text(p->label), edit->text(), filter);
         if (file.isEmpty()) return;
-        if (p->type == ParamType::FileSave && QFileInfo(file).suffix().isEmpty()) file += ".obj";
+        if (p->type == ParamType::FileSave) file = withSuffix(this, file, "obj");
+        if (file.isEmpty()) return;
         change(*p, file.toStdString());
         editor_.endStep();
     });

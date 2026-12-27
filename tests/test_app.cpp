@@ -1,4 +1,5 @@
 // Usa la ventana de verdad, con ratón y teclado simulados.
+#include "dialogs.h"
 #include "main_window.h"
 #include "node_palette.h"
 #include "properties_panel.h"
@@ -249,8 +250,8 @@ private Q_SLOTS:
         window->newProject();
         clear();
         scene().addNode("sphere", {0, 0});
-        const NodeId far = graph().displayNode();
-        window->editor().edit("Lejos", [&](Graph& g) { g.setParam(far, "center", Vec3(50, 0, 0)); });
+        const NodeId sphere = graph().displayNode();
+        window->editor().edit("Lejos", [&](Graph& g) { g.setParam(sphere, "center", Vec3(50, 0, 0)); });
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/lejos.ffp").toStdString());
         QVERIFY(window->saveFile(file));
@@ -258,7 +259,93 @@ private Q_SLOTS:
         window->openFile(file);
         QVERIFY(settled());
         QVERIFY(std::abs(window->viewport().camera().target.x() - 50) < 1e-3);
-        QCOMPARE(scene().currentNode(), far);
+        QCOMPARE(scene().currentNode(), sphere);
+    }
+
+    void reabrirConservaLosAvisos() {
+        clear();
+        const NodeId grid = scene().addNode("grid", {0, 0});
+        scene().addNode("voronoi_fracture", {0, 150}, grid);
+        const NodeId fracture = graph().displayNode();
+        QTemporaryDir dir;
+        const auto file = fromUtf8((dir.path() + "/abierta.ffp").toStdString());
+        QVERIFY(window->saveFile(file));
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(window->openFile(file));
+            QVERIFY(settled());
+            QVERIFY(scene().report(fracture));
+            QCOMPARE(scene().report(fracture)->state, NodeReport::State::Warning);
+            QVERIFY(control<QLabel>("report")->isVisible());
+        }
+    }
+
+    void unResultadoNoInterrumpeElArrastre() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0});
+        QVERIFY(settled());
+        const QPointF from = scene().nodeRect(box).center(), to = from + QPointF(100, 0);
+        QTest::mousePress(canvas(), Qt::LeftButton, {}, at(from));
+        QTest::mouseMove(canvas(), at((from + to) / 2));
+        QTest::mouseMove(canvas(), at(to));
+        scene().setReports({{box, NodeReport{}}});
+        QTest::mouseRelease(canvas(), Qt::LeftButton, {}, at(to));
+        QVERIFY(std::abs(scene().nodeRect(box).center().x() - to.x()) < 2);
+        QVERIFY(std::abs(double(graph().find(box)->x) - scene().nodeRect(box).x()) < 1);
+    }
+
+    void anadirLaExtensionNoSobrescribeSinPreguntar() {
+        QTemporaryDir dir;
+        const QString base = dir.path() + "/piezas";
+        QCOMPARE(withSuffix(window.get(), base, "obj"), base + ".obj");
+        writeFileSafely(fromUtf8((base + ".obj").toStdString()), "importante");
+        bool asked = false;
+        answer(QMessageBox::No, &asked);
+        QCOMPARE(withSuffix(window.get(), base, "obj"), QString());
+        QVERIFY(asked);
+        // Con la extensión escrita ya ha preguntado el cuadro de diálogo.
+        QCOMPARE(withSuffix(window.get(), base + ".obj", "obj"), base + ".obj");
+    }
+
+    void cerrarMientrasExportaAvisa() {
+        QTemporaryDir dir;
+        const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
+        QSignalSpy spy(&window->cooking(), &CookController::exported);
+        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        QVERIFY(window->cooking().exporting());
+        bool asked = false;
+        answer(QMessageBox::Cancel, &asked);
+        QVERIFY(!window->close());
+        QVERIFY(asked);
+        QVERIFY(spy.count() == 1 || spy.wait(10000));
+        QVERIFY(std::filesystem::exists(file));
+        QVERIFY(!window->cooking().exporting());
+        QVERIFY(window->close());
+    }
+
+    void guardarIncluyeLoQueSeEstaEscribiendo() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0});
+        window->activateWindow();
+        auto* name = control<QLineEdit>("node.name");
+        name->setFocus();
+        name->selectAll();
+        QTest::keyClicks(name, "pared");
+        QTemporaryDir dir;
+        QVERIFY(window->saveFile(fromUtf8((dir.path() + "/p.ffp").toStdString())));
+        QCOMPARE(graph().find(box)->name, std::string("pared"));
+        QVERIFY(!window->editor().document().isModified());
+    }
+
+    void unirSeOfreceAlSoltarUnCable() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0});
+        window->nodeView().openPalette({10, 10}, box);
+        auto* palette = window->nodeView().findChild<NodePalette*>();
+        QVERIFY(palette);
+        QTest::keyClicks(palette->findChild<QLineEdit*>(), "unir");
+        QTest::keyClick(palette->findChild<QLineEdit*>(), Qt::Key_Return);
+        QCOMPARE(graph().nodes().size(), size_t(2));
+        QCOMPARE(graph().nodes().rbegin()->second.inputs, std::vector<NodeId>{box});
     }
 
     void cerrarConCambiosPregunta() {

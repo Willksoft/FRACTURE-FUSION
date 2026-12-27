@@ -1,13 +1,17 @@
 find_package(Catch2 3 REQUIRED)
-include(Catch)
 
 file(GLOB FF_ENGINE_TESTS CONFIGURE_DEPENDS
   test_geometry.cpp test_graph.cpp test_cooker.cpp test_nodes.cpp
   test_obj.cpp test_fracture.cpp test_document.cpp)
 add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
 target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
-# El nombre del archivo pasa a ser el prefijo de cada prueba: ctest -R fracture
-catch_discover_tests(ff_engine_tests ADD_TAGS_AS_LABELS)
+# Una prueba de CTest por archivo: ctest -R fracture. Los nombres de cada caso
+# llevan tildes, que en Windows no llegan bien por la línea de comandos.
+foreach(source ${FF_ENGINE_TESTS})
+  get_filename_component(name ${source} NAME_WE)
+  string(REPLACE "test_" "" short ${name})
+  add_test(NAME ${short} COMMAND ff_engine_tests --filenames-as-tags "[#${name}]")
+endforeach()
 
 add_executable(ff_render_tests test_render.cpp)
 target_link_libraries(ff_render_tests PRIVATE ff_render Catch2::Catch2WithMain)

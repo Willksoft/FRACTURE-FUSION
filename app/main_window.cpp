@@ -1,5 +1,6 @@
 #include "main_window.h"
 
+#include "dialogs.h"
 #include "ff/files.h"
 #include "ff/project_io.h"
 #include "properties_panel.h"
@@ -19,6 +20,7 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <utility>
 
 namespace ff {
 namespace {
@@ -67,13 +69,16 @@ MainWindow::MainWindow() {
     statusBar()->addPermanentWidget(busyLabel_);
     busyTimer_.setSingleShot(true);
     busyTimer_.setInterval(200);  // los cálculos cortos no hacen parpadear el aviso
-    connect(&busyTimer_, &QTimer::timeout, this, [this] { busyLabel_->setVisible(cooking_.busy()); });
+    connect(&busyTimer_, &QTimer::timeout, this, [this] { showBusy(); });
 
     buildMenus();
-    connect(&editor_, &Editor::replaced, this, [this] { frameNext_ = true; });
+    connect(&editor_, &Editor::replaced, this, [this] {
+        frameNext_ = true;
+        cookNext_ = true;  // aunque el proyecto sea idéntico al anterior
+    });
     connect(&editor_, &Editor::changed, this, [this] {
         updateTitle();
-        requestCook();
+        requestCook(std::exchange(cookNext_, false));
     });
     connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
     connect(scene_, &NodeScene::currentChanged, this, [this](int node) {
@@ -84,8 +89,12 @@ MainWindow::MainWindow() {
     connect(&cooking_, &CookController::started, this, [this] { if (!busyTimer_.isActive()) busyTimer_.start(); });
     connect(&cooking_, &CookController::finished, this, &MainWindow::onCooked);
     connect(&cooking_, &CookController::exported, this, [this](const QString& file, const QString& error) {
+        if (busyLabel_->isVisible()) showBusy();
         if (error.isEmpty()) statusBar()->showMessage(tr("Exportado: %1").arg(file), 6000);
         else showProblem(tr("No se ha podido exportar"), error);
+    });
+    connect(viewport_, &Viewport::drawingFailed, this, [this](const QString& reason) {
+        status_->setText(tr("No se puede dibujar este objeto: %1").arg(reason));
     });
     resize(1400, 900);
     newProject();
@@ -162,7 +171,7 @@ void MainWindow::requestCook(bool force) {
 }
 
 void MainWindow::onCooked(const CookOutput& output) {
-    if (!cooking_.busy()) busyLabel_->hide();
+    if (busyLabel_->isVisible()) showBusy();
     scene_->setReports(output.result.reports);
     viewport_->setMesh(output.mesh);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
@@ -192,6 +201,19 @@ void MainWindow::onCooked(const CookOutput& output) {
             text += tr("  ·  %L1 piezas").arg(std::unique(ids.begin(), ids.end()) - ids.begin());
         }
     status_->setText(text + tr("  ·  %L1 ms").arg(total, 0, 'f', 1));
+}
+
+void MainWindow::showBusy() {
+    busyLabel_->setText(cooking_.exporting() ? tr("Exportando…") : tr("Calculando…"));
+    busyLabel_->setVisible(cooking_.busy() || cooking_.exporting());
+}
+
+void MainWindow::commitTyping() {
+    // Los campos de texto se aplican al perder el foco; un atajo de teclado no lo quita.
+    if (QWidget* field = properties_->isAncestorOf(focusWidget()) ? focusWidget() : nullptr) {
+        field->clearFocus();
+        field->setFocus();
+    }
 }
 
 void MainWindow::showReport() { properties_->setReport(scene_->report(scene_->currentNode())); }
@@ -239,6 +261,7 @@ bool MainWindow::openFile(const std::filesystem::path& path) {
 }
 
 bool MainWindow::saveFile(const std::filesystem::path& path) {
+    commitTyping();
     try {
         saveProject(editor_.graph(), path);
     } catch (const std::exception& e) {
@@ -255,13 +278,8 @@ bool MainWindow::save() { return editor_.path().empty() ? saveAs() : saveFile(ed
 bool MainWindow::saveAs() {
     QString file = QFileDialog::getSaveFileName(this, tr("Guardar proyecto"), shown(editor_.path()), tr("Proyectos (*.ffp)"));
     if (file.isEmpty()) return false;
-    if (QFileInfo(file).suffix().isEmpty()) {
-        file += ".ffp";
-        // El cuadro de diálogo preguntó por el nombre sin extensión.
-        if (QFileInfo::exists(file) &&
-            QMessageBox::question(this, tr("Guardar proyecto"), tr("«%1» ya existe. ¿Quieres reemplazarlo?").arg(QFileInfo(file).fileName())) != QMessageBox::Yes)
-            return false;
-    }
+    file = withSuffix(this, file, "ffp");
+    if (file.isEmpty()) return false;
     return saveFile(fromUtf8(file.toStdString()));
 }
 
@@ -280,6 +298,7 @@ void MainWindow::openExample(const QString& resource) {
 }
 
 void MainWindow::exportNode(NodeId id, bool askPath) {
+    commitTyping();
     const Node* node = editor_.graph().find(id);
     if (!node) return showProblem(tr("Exportar"), tr("No se está mostrando ningún nodo."));
     std::filesystem::path file;
@@ -294,14 +313,15 @@ void MainWindow::exportNode(NodeId id, bool askPath) {
     }
     if (askPath) {
         QString chosen = QFileDialog::getSaveFileName(this, tr("Exportar a OBJ"), {}, tr("Mallas OBJ (*.obj)"));
+        chosen = withSuffix(this, chosen, "obj");
         if (chosen.isEmpty()) return;
-        if (QFileInfo(chosen).suffix().isEmpty()) chosen += ".obj";
         file = fromUtf8(chosen.toStdString());
     }
     cooking_.exportObj(editor_.graph(), id, editor_.folder(), file);
 }
 
 bool MainWindow::confirmDiscard() {
+    commitTyping();
     if (!editor_.document().isModified()) return true;
     QMessageBox box(QMessageBox::Question, tr("Cambios sin guardar"), tr("¿Quieres guardar los cambios antes de continuar?"),
                     QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
@@ -327,6 +347,17 @@ void MainWindow::showEvent(QShowEvent* event) {
     });
 }
 
-void MainWindow::closeEvent(QCloseEvent* event) { event->setAccepted(confirmDiscard()); }
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (cooking_.exporting()) {
+        QMessageBox box(QMessageBox::Question, tr("Exportación en curso"),
+                        tr("Se está exportando un archivo. Si cierras ahora, no se guardará."),
+                        QMessageBox::Discard | QMessageBox::Cancel, this);
+        box.button(QMessageBox::Discard)->setText(tr("Cerrar igualmente"));
+        box.button(QMessageBox::Cancel)->setText(tr("Esperar"));
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Discard) return event->ignore();
+    }
+    event->setAccepted(confirmDiscard());
+}
 
 }  // namespace ff

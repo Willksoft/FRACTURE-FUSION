@@ -27,6 +27,10 @@ public:
     bool available() const { return view_ != nullptr; }
     QString problem() const;
 
+Q_SIGNALS:
+    /// Un objeto no cabe en la tarjeta gráfica. La vista sigue activa para el siguiente.
+    void drawingFailed(const QString& reason);
+
 private:
     friend class VulkanView;
     void fail(const QString& reason);

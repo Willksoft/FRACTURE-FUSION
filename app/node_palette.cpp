@@ -62,7 +62,7 @@ void NodePalette::fill(const QString& filter) {
     for (const auto& category : categories) {
         bool titled = false;
         for (const auto& type : registry_.types()) {
-            if (type->category != category || (onlyWithInputs_ && type->inputs.empty())) continue;
+            if (type->category != category || (onlyWithInputs_ && type->inputs.empty() && !type->variadic)) continue;
             const QString label = QString::fromStdString(type->label);
             const QString all = plain(label + ' ' + QString::fromStdString(type->id + ' ' + type->description));
             if (!all.contains(wanted)) continue;

@@ -23,6 +23,16 @@ public:
     bool meshChanged_ = true;
 
 protected:
+    void exposeEvent(QExposeEvent* e) override {
+        QVulkanWindow::exposeEvent(e);
+        if (checked_ || !isExposed()) return;
+        checked_ = true;
+        // Qt solo anota en el registro que no ha podido abrir la tarjeta; hay que preguntárselo.
+        QTimer::singleShot(500, &owner_, [this] {
+            if (owner_.view_ == this && isExposed() && !size().isEmpty() && !isValid())
+                owner_.fail(Viewport::tr("La tarjeta gráfica está presente, pero Vulkan no consigue usarla."));
+        });
+    }
     void mousePressEvent(QMouseEvent* e) override {
         last_ = e->position();
         requestActivate();
@@ -50,6 +60,7 @@ protected:
 
 private:
     QPointF last_;
+    bool checked_ = false;
 };
 
 namespace {
@@ -102,7 +113,10 @@ void WindowRenderer::startNextFrame() {
             const RenderMesh* m = mesh();
             scene_->setMesh(m ? *m : RenderMesh{});
         } catch (const std::exception& e) {
-            fail_(QString::fromUtf8(e.what()));
+            // SceneRenderer se queda vacío y admite la malla siguiente.
+            QTimer::singleShot(0, &window_.owner_, [owner = &window_.owner_, reason = QString::fromUtf8(e.what())] {
+                Q_EMIT owner->drawingFailed(reason);
+            });
         }
     }
     const QSize size = window_.swapChainImageSize();

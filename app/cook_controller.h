@@ -40,6 +40,7 @@ public:
                    const std::filesystem::path& file);
 
     bool busy() const { return pending_ > 0; }
+    bool exporting() const { return exporting_ > 0; }
 
 Q_SIGNALS:
     void started();
@@ -60,6 +61,8 @@ private:
 
     std::optional<Job> last_;  ///< Última petición de mostrar, para no repetirla.
     int pending_ = 0;          ///< Trabajos de mostrar sin resultado. Solo en el hilo de la ventana.
+
+    int exporting_ = 0;        ///< Exportaciones sin terminar. Solo en el hilo de la ventana.
 
     std::mutex mutex_;
     std::condition_variable_any wake_;

@@ -51,11 +51,13 @@ void CookController::request(const Graph& graph, NodeId node, const std::filesys
 
 void CookController::exportObj(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
                                const std::filesystem::path& file) {
+    ++exporting_;
     {
         const std::lock_guard lock(mutex_);
         exports_.push_back(Job{graph, node, baseDir, ColorMode::Material, file});
     }
     wake_.notify_all();
+    Q_EMIT started();
 }
 
 void CookController::stopIfStale() {
@@ -113,7 +115,10 @@ void CookController::work(const Job& job, std::stop_token stop) {
     }
     if (!job.exportFile.empty()) {
         const QString file = QString::fromStdString(toUtf8(job.exportFile));
-        QMetaObject::invokeMethod(this, [this, file, error] { Q_EMIT exported(file, error); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, file, error] {
+            --exporting_;
+            Q_EMIT exported(file, error);
+        }, Qt::QueuedConnection);
         return;
     }
     if (!error.isEmpty()) {

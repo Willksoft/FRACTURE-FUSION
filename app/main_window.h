@@ -40,6 +40,9 @@ private:
     void requestCook(bool force = false);
     void onCooked(const CookOutput& output);
     void showReport();
+    void showBusy();
+    /// Aplica lo que se esté escribiendo en el panel de propiedades.
+    void commitTyping();
     void updateTitle();
     /// Pregunta qué hacer con los cambios sin guardar. Falso si se cancela.
     bool confirmDiscard();
@@ -63,6 +66,7 @@ private:
     ViewOptions view_;
     bool frameNext_ = true;
     bool shown_ = false;
+    bool cookNext_ = false;
 };
 
 }  // namespace ff

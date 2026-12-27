@@ -165,14 +165,21 @@ void NodeScene::sync() {
             addItem(item);
         }
         item->setPos(double(node.x), double(node.y));
-        QString tip = QString::fromStdString(graph.typeOf(node).description);
-        if (const NodeReport* r = report(id); r && !r->message.empty()) tip = QString::fromStdString(r->message);
-        item->setToolTip(tip.toHtmlEscaped());
-        item->update();
     }
     std::erase_if(reports_, [&](const auto& entry) { return !graph.find(entry.first); });
+    refreshReports();
     syncing_ = false;
     notifySelection();
+}
+
+void NodeScene::refreshReports() {
+    for (const auto& [id, item] : items_) {
+        const Node* node = editor_.graph().find(id);
+        if (!node) continue;
+        QString tip = QString::fromStdString(editor_.graph().typeOf(*node).description);
+        if (const NodeReport* r = report(id); r && !r->message.empty()) tip = QString::fromStdString(r->message);
+        item->setToolTip(tip.toHtmlEscaped());
+    }
     update();
 }
 
@@ -185,7 +192,8 @@ void NodeScene::notifySelection() {
 
 void NodeScene::setReports(const std::map<NodeId, NodeReport>& reports) {
     reports_ = reports;
-    sync();
+    // Sin tocar las posiciones: puede haber un nodo a medio arrastrar.
+    refreshReports();
 }
 
 const NodeReport* NodeScene::report(NodeId id) const {
@@ -283,7 +291,7 @@ Socket NodeScene::socketAt(QPointF position, bool wantOutput) const {
 Socket NodeScene::dropTarget(QPointF position) const {
     const Graph& graph = editor_.graph();
     const bool fromOutput = wire_->fixed.isOutput();
-    if (const Socket near = socketAt(position, !fromOutput)) return near;
+    if (const Socket closest = socketAt(position, !fromOutput)) return closest;
     const NodeItem* item = itemAt(position);
     if (!item || item->id == wire_->fixed.node) return {};
     if (!fromOutput) return {item->id, -1};
@@ -447,7 +455,7 @@ void NodeView::openPalette(QPoint position, NodeId from) {
         QPointF at = where;
         const NodeType* info = editor_.graph().registry().find(type.toStdString());
         // Con un nodo seleccionado, el nuevo se coloca debajo y conectado a él.
-        if (source == kNoNode && scene_.currentNode() != kNoNode && info && !info->inputs.empty()) {
+        if (source == kNoNode && scene_.currentNode() != kNoNode && info && (!info->inputs.empty() || info->variadic)) {
             source = scene_.currentNode();
             at = scene_.nodeRect(source).center() + QPointF(0, 110);
         }
