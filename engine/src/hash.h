@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 namespace ff {
@@ -27,6 +28,7 @@ public:
         add(uint64_t(text.size()));
         for (char c : text) add(uint64_t(static_cast<unsigned char>(c)));
     }
+    void add(const std::string& text) { add(std::string_view(text)); }
     uint64_t value() const { return state_; }
 
 private:

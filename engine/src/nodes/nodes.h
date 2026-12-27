@@ -4,4 +4,22 @@
 
 namespace ff::nodes {
 
+// Cada archivo de esta carpeta registra sus nodos. Para añadir uno nuevo basta
+// con escribir su función y llamarla desde builtin.cpp.
+void registerPrimitives(Registry& registry);
+void registerObj(Registry& registry);
+void registerTransform(Registry& registry);
+void registerNoise(Registry& registry);
+void registerScatter(Registry& registry);
+void registerExplode(Registry& registry);
+void registerMerge(Registry& registry);
+
+namespace category {
+inline constexpr const char* create = "Crear";
+inline constexpr const char* modify = "Modificar";
+inline constexpr const char* destroy = "Destruir";
+inline constexpr const char* organize = "Organizar";
+inline constexpr const char* files = "Archivos";
+}  // namespace category
+
 }  // namespace ff::nodes

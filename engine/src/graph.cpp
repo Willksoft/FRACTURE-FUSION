@@ -48,14 +48,13 @@ Node& Graph::at(NodeId id) {
 }
 
 std::string Graph::uniqueName(std::string_view wanted, NodeId self) const {
-    const auto taken = [&](std::string_view name) {
-        const Node* other = findByName(name);
-        return other && other->id != self;
-    };
-    if (!taken(wanted)) return std::string(wanted);
+    std::set<std::string_view> taken;
+    for (const auto& [id, node] : nodes_)
+        if (id != self) taken.insert(node.name);
+    if (!taken.contains(wanted)) return std::string(wanted);
     while (wanted.size() > 1 && wanted.back() >= '0' && wanted.back() <= '9') wanted.remove_suffix(1);
     for (int n = 1;; ++n)
-        if (auto name = std::string(wanted) + std::to_string(n); !taken(name)) return name;
+        if (auto name = std::string(wanted) + std::to_string(n); !taken.contains(name)) return name;
 }
 
 NodeId Graph::addNode(std::string_view typeId, float x, float y) {
