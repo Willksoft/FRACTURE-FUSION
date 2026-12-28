@@ -49,6 +49,20 @@ function(ff_add_jolt)
 endfunction()
 ff_add_jolt()
 
+# Operaciones booleanas exactas entre mallas.
+function(ff_add_manifold)
+  foreach(option MANIFOLD_CROSS_SECTION MANIFOLD_STRICT MANIFOLD_TEST MANIFOLD_CBIND MANIFOLD_JSBIND MANIFOLD_PAR
+                 MANIFOLD_INSTALL MANIFOLD_EXPORT MANIFOLD_PYBIND BUILD_SHARED_LIBS BUILD_TESTING)
+    set(${option} OFF)
+  endforeach()
+  FetchContent_Declare(manifold
+    URL https://github.com/elalish/manifold/archive/refs/tags/v3.2.1.tar.gz
+    URL_HASH SHA256=c2fddb0f4b2289caff660b29677883f0324415a9901f8f2aed4c83851f994c13
+    SYSTEM EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(manifold)
+endfunction()
+ff_add_manifold()
+
 add_subdirectory(engine)
 add_subdirectory(render)
 add_subdirectory(cli)

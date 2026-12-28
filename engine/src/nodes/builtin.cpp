@@ -14,6 +14,10 @@ Registry& shared() {
         nodes::registerSubdivide(r);
         nodes::registerReduce(r);
         nodes::registerExpression(r);
+        nodes::registerBoolean(r);
+        nodes::registerCurves(r);
+        nodes::registerLSystem(r);
+        nodes::registerTerrain(r);
         nodes::registerScatter(r);
         nodes::registerFracture(r);
         nodes::registerExplode(r);

@@ -1,0 +1,62 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 2,
+  "timeline": {
+    "last": 120,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "terrain",
+      "name": "montañas",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "resolution": 512,
+        "size": 40.0,
+        "height": 9.0,
+        "erosion": 0.8,
+        "features": 2.0,
+        "snow_line": 0.55,
+        "crumble": 20,
+        "steepest": 62.0,
+        "seed": 4
+      }
+    },
+    {
+      "id": 2,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          14,
+          15,
+          36
+        ],
+        "target": [
+          0,
+          2.5,
+          0
+        ],
+        "fov": 40.0,
+        "sun_height": 30.0,
+        "sun_turn": 35.0,
+        "ground": false,
+        "sky": 0.9
+      }
+    }
+  ]
+}

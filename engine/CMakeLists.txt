@@ -8,4 +8,4 @@ add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/wo
 target_include_directories(ff_engine PUBLIC include PRIVATE src)
 target_link_libraries(ff_engine
   PUBLIC Eigen3::Eigen ff_options
-  PRIVATE TBB::tbb nlohmann_json::nlohmann_json Jolt)
+  PRIVATE TBB::tbb nlohmann_json::nlohmann_json Jolt manifold::manifold)
