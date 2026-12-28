@@ -38,6 +38,9 @@ function(ff_add_jolt)
     set(${option} OFF)
   endforeach()
   set(CROSS_PLATFORM_DETERMINISTIC ON)
+  # Sin esto, Jolt define _HAS_EXCEPTIONS=0 para todo el que lo usa, y en
+  # Windows las excepciones del motor dejan de coincidir con las del resto.
+  set(CPP_EXCEPTIONS_ENABLED ON)
   FetchContent_Declare(jolt
     URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.3.0.tar.gz
     URL_HASH SHA256=e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918
