@@ -634,11 +634,11 @@ struct PathTracer::Impl {
         const auto count = float(samples);
         const size_t n = color.size();
         std::vector<Vec3> now(n), next(n), base(n), direction(n);
-        std::vector<float> noise(n), nextNoise(n), far(n);
+        std::vector<float> noise(n), nextNoise(n), depths(n);
         for (size_t i = 0; i < n; ++i) {
             base[i] = albedo[i] / count;
             direction[i] = normal[i] / count;
-            far[i] = depth[i] / count;
+            depths[i] = depth[i] / count;
             now[i] = (color[i] / count).cwiseQuotient(base[i]);
             const float mean = luminance(color[i]) / count, scale = std::max(luminance(base[i]), 0.02f);
             noise[i] = samples > 1 ? std::max(squares[i] / count - mean * mean, 0.f) / (count - 1) / (scale * scale) : 1.f;
@@ -678,7 +678,7 @@ struct PathTracer::Impl {
                             const size_t j = size_t(v) * size_t(width) + size_t(u);
                             const float exponent = std::abs(luminance(now[j]) - l) / tolerance +
                                                    (base[j] - base[i]).squaredNorm() * 200 + (direction[j] - direction[i]).squaredNorm() * 12 +
-                                                   std::abs(far[j] - far[i]) / (0.02f * float(step) * std::max(std::max(far[i], far[j]), 1e-3f));
+                                                   std::abs(depths[j] - depths[i]) / (0.02f * float(step) * std::max(std::max(depths[i], depths[j]), 1e-3f));
                             const float w = kernel[std::abs(dx)] * kernel[std::abs(dy)] * std::exp(-exponent);
                             sum += now[j] * w;
                             total += w;

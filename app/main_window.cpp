@@ -3,9 +3,11 @@
 #include "dialogs.h"
 #include "ff/files.h"
 #include "ff/project_io.h"
+#include "ff/script.h"
 #include "properties_panel.h"
 #include "render_window.h"
 #include "timeline_bar.h"
+#include "trust.h"
 #include "viewport.h"
 
 #include <QAbstractButton>
@@ -13,15 +15,19 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -34,6 +40,7 @@ QString shown(const std::filesystem::path& path) { return QString::fromStdString
 
 Graph starterGraph() {
     Graph g;
+    g.allowScripts(true);  // el código lo escribe quien usa el programa
     const NodeId box = g.addNode("box", 0, 0);
     g.setParam(box, "size", Vec3(2, 2, 2));
     g.setParam(box, "center", Vec3(0, 1, 0));
@@ -46,6 +53,10 @@ Graph starterGraph() {
 }
 
 }  // namespace
+
+QString extensionFolder() {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/extensiones";
+}
 
 MainWindow::MainWindow() {
     scene_ = new NodeScene(editor_, this);
@@ -196,6 +207,24 @@ void MainWindow::buildMenus() {
     });
     add(render, tr("&Abrir la ventana de render"), {}, [this] { render_->show(); render_->raise(); });
 
+    QMenu* python = menuBar()->addMenu(tr("&Python"));
+    add(python, tr("&Permitir el código de este proyecto"), {}, [this] {
+        editor_.edit(tr("Permitir el código"), [](Graph& g) { g.allowScripts(true); });
+        rememberTrust(editor_.graph());
+    });
+    add(python, tr("&Abrir la carpeta de extensiones"), {}, [this] {
+        const QString folder = extensionFolder();
+        if (!QDir().mkpath(folder) || !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+            showProblem(tr("Extensiones"), tr("No se ha podido abrir %1").arg(folder));
+        else statusBar()->showMessage(tr("Las extensiones nuevas se cargan al volver a abrir el programa"), 8000);
+    });
+    add(python, tr("&Comprobar Python"), {}, [this] {
+        const std::string version = pythonVersion();
+        QMessageBox::information(this, tr("Python"),
+                                 version.empty() ? tr("No se ha encontrado Python 3.8 o posterior. Se puede instalar desde python.org.")
+                                                 : tr("Python %1 está listo.").arg(QString::fromStdString(version)));
+    });
+
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
     add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] { viewport_->frame(); });
     add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
@@ -280,6 +309,10 @@ void MainWindow::commitTyping() {
     if (!field || !properties_->isAncestorOf(field)) return;
     if (auto* line = qobject_cast<QLineEdit*>(field)) Q_EMIT line->editingFinished();
     else if (auto* number = qobject_cast<QAbstractSpinBox*>(field)) number->interpretText();
+    else if (qobject_cast<QPlainTextEdit*>(field)) {
+        field->clearFocus();
+        field->setFocus();
+    }
 }
 
 void MainWindow::showReport() { properties_->setReport(scene_->report(scene_->currentNode())); }
@@ -307,7 +340,7 @@ void MainWindow::newProject() {
     nodeView_->frameAll();
 }
 
-bool MainWindow::openFile(const std::filesystem::path& path) {
+bool MainWindow::openFile(const std::filesystem::path& path, bool trusted) {
     LoadedProject project;
     try {
         project = loadProject(path);
@@ -315,6 +348,21 @@ bool MainWindow::openFile(const std::filesystem::path& path) {
         showProblem(tr("No se ha podido abrir"), QString::fromUtf8(e.what()));
         return false;
     }
+    if (!trusted && !isTrusted(project.graph)) {
+        QMessageBox box(QMessageBox::Warning, tr("Este proyecto contiene código"),
+                        tr("«%1» incluye código Python, que puede hacer en tu equipo lo mismo que cualquier programa.\n\n"
+                           "Ejecútalo solo si confías en quien lo ha hecho.").arg(shown(path.filename())),
+                        QMessageBox::Yes | QMessageBox::No, this);
+        box.setTextFormat(Qt::PlainText);
+        box.button(QMessageBox::Yes)->setText(tr("Ejecutar el código"));
+        box.button(QMessageBox::No)->setText(tr("Abrir sin ejecutarlo"));
+        box.setDefaultButton(QMessageBox::No);
+        trusted = box.exec() == QMessageBox::Yes;
+        if (trusted) rememberTrust(project.graph);
+    } else {
+        trusted = true;  // lo que se escriba a partir de ahora es de quien lo ha abierto
+    }
+    project.graph.allowScripts(trusted);
     editor_.reset(std::move(project.graph), std::filesystem::absolute(path));
     scene_->select({editor_.graph().displayNode()});
     nodeView_->frameAll();
@@ -326,6 +374,13 @@ bool MainWindow::openFile(const std::filesystem::path& path) {
     return true;
 }
 
+void MainWindow::showExtensionProblems(const std::vector<std::string>& problems) {
+    if (problems.empty()) return;
+    QStringList lines;
+    for (const auto& p : problems) lines << QString::fromStdString(p);
+    showProblem(tr("Extensiones que no se han cargado"), lines.join('\n'));
+}
+
 bool MainWindow::saveFile(const std::filesystem::path& path) {
     commitTyping();
     try {
@@ -335,6 +390,7 @@ bool MainWindow::saveFile(const std::filesystem::path& path) {
         return false;
     }
     editor_.markSaved(std::filesystem::absolute(path));
+    if (editor_.graph().scriptsAllowed()) rememberTrust(editor_.graph());
     statusBar()->showMessage(tr("Guardado"), 3000);
     return true;
 }
@@ -360,7 +416,7 @@ void MainWindow::openExample(const QString& resource) {
     const QTemporaryDir dir;
     const QString copy = dir.filePath("ejemplo.ffp");
     if (!QFile::copy(resource, copy)) return showProblem(tr("No se ha podido abrir"), tr("No se puede escribir en la carpeta temporal."));
-    if (openFile(fromUtf8(copy.toStdString()))) editor_.reset(editor_.graph(), {});  // es una copia sin guardar
+    if (openFile(fromUtf8(copy.toStdString()), true)) editor_.reset(editor_.graph(), {});  // es una copia sin guardar
 }
 
 void MainWindow::exportNode(NodeId id, bool askPath, bool animation) {

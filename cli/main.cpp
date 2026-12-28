@@ -5,6 +5,7 @@
 #include "ff/project_io.h"
 #include "ff/render/offscreen.h"
 #include "ff/render/path_tracer.h"
+#include "ff/script.h"
 
 #include <charconv>
 #include <iostream>
@@ -36,6 +37,8 @@ constexpr const char* kUsage =
     "  --final                    Render final, con luces y materiales (no usa la tarjeta gráfica)\n"
     "  --samples N                Calidad del render final (64 si no se indica)\n"
     "  --no-denoise               Deja el grano del render final sin limpiar\n"
+    "  --allow-scripts            Ejecuta el código Python que traiga el proyecto\n"
+    "  --extensions CARPETA       Carga los nodos en Python de esa carpeta\n"
     "  --pieces                   Pinta cada pieza de un color\n"
     "  --wire                     Dibuja también las aristas\n";
 
@@ -58,7 +61,8 @@ struct Arguments {
     int width = 1280, height = 720;
     int firstFrame = 1, lastFrame = 1;
     int samples = 64;
-    bool pieces = false, wire = false, final = false, denoise = true;
+    bool pieces = false, wire = false, final = false, denoise = true, scripts = false;
+    std::vector<std::string> extensions;
 };
 
 Arguments parseArguments(const std::vector<std::string>& args) {
@@ -82,6 +86,8 @@ Arguments parseArguments(const std::vector<std::string>& args) {
             a.firstFrame = parseNumber<int>(std::string_view(range).substr(0, dash));
             a.lastFrame = parseNumber<int>(std::string_view(range).substr(dash + 1));
         } else if (arg == "--final") a.final = true;
+        else if (arg == "--allow-scripts") a.scripts = true;
+        else if (arg == "--extensions") a.extensions.push_back(next());
         else if (arg == "--no-denoise") a.denoise = false;
         else if (arg == "--samples") {
             a.samples = parseNumber<int>(next());
@@ -151,6 +157,8 @@ int run(const std::vector<std::string>& args) {
         return 0;
     }
     const Arguments a = parseArguments(args);
+    for (const auto& folder : a.extensions)
+        for (const auto& problem : loadExtensions(fromUtf8(folder))) std::cerr << "aviso: " << problem << "\n";
     if (a.command == "nodes") {
         listNodes();
         return 0;
@@ -163,6 +171,9 @@ int run(const std::vector<std::string>& args) {
     const auto path = fromUtf8(a.project);
     LoadedProject project = loadProject(path);
     for (const auto& warning : project.warnings) std::cerr << "aviso: " << warning << "\n";
+    project.graph.allowScripts(a.scripts);
+    if (hasScripts(project.graph) && !a.scripts)
+        std::cerr << "aviso: el proyecto trae código Python; para ejecutarlo, añade --allow-scripts\n";
     for (const auto& set : a.sets) applySet(project.graph, set);
     const NodeId target = a.node.empty() ? project.graph.displayNode() : findNode(project.graph, a.node);
     if (target == kNoNode) throw UsageError("El proyecto no tiene ningún nodo que mostrar");

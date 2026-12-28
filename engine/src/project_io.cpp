@@ -138,7 +138,7 @@ LoadedProject loadProject(const std::filesystem::path& path, const Registry& reg
                 node.y = item["position"].at(1).get<float>();
             }
             const NodeType* type = registry.find(node.type);
-            if (!type) throw std::invalid_argument("no existe el tipo de nodo «" + node.type + "»");
+            if (!type) throw std::invalid_argument("no existe el tipo de nodo «" + node.type + "». Puede que falte una extensión");
             if (item.contains("params"))
                 for (const auto& [key, json] : item["params"].items()) {
                     const std::string where = "Nodo «" + node.name + "»: ";

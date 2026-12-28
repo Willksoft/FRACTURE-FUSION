@@ -114,7 +114,7 @@ struct Cooker::Run {
     std::map<NodeId, Info> infos;
 
     CookContext context(const ParamMap& params, std::vector<GeometryPtr> inputs, int frame) const {
-        return CookContext(params, std::move(inputs), baseDir, stop, {frame, graph.timeline().fps});
+        return CookContext(params, std::move(inputs), baseDir, stop, {frame, graph.timeline().fps}, graph.scriptsAllowed());
     }
 
     void prepare(NodeId id) {

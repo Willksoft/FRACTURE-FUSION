@@ -55,8 +55,8 @@ public:
         const Bounds source = c.input(0).bounds();
         if (std::none_of(density_.data.begin(), density_.data.end(), [](float d) { return d > 0; }) && source.valid() &&
             c.getInt("start_frame") <= 1 && c.input(0).pointCount() > 0) {
-            const Vec3 far = domain_.origin + Vec3(float(domain_.nx), float(domain_.ny), float(domain_.nz)) * domain_.h;
-            if ((source.min.array() > far.array()).any() || (source.max.array() < domain_.origin.array()).any())
+            const Vec3 corner = domain_.origin + Vec3(float(domain_.nx), float(domain_.ny), float(domain_.nz)) * domain_.h;
+            if ((source.min.array() > corner.array()).any() || (source.max.array() < domain_.origin.array()).any())
                 c.warn("El origen queda fuera de la caja del humo. Mueve la caja o hazla más grande");
         }
         store(c);

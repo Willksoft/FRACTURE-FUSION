@@ -1,0 +1,7 @@
+// Generado por CMake a partir de engine/python/worker.py.
+#include <string_view>
+
+namespace ff::script {
+extern const std::string_view kWorkerSource;
+const std::string_view kWorkerSource = R"FFPY(@FF_WORKER_SOURCE@)FFPY";
+}  // namespace ff::script

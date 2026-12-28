@@ -2,8 +2,10 @@
 
 namespace ff {
 
-const Registry& Registry::builtin() {
-    static const Registry registry = [] {
+namespace {
+
+Registry& shared() {
+    static Registry registry = [] {
         Registry r;
         nodes::registerPrimitives(r);
         nodes::registerTransform(r);
@@ -17,10 +19,16 @@ const Registry& Registry::builtin() {
         nodes::registerLiquid(r);
         nodes::registerLook(r);
         nodes::registerMerge(r);
+        nodes::registerPython(r);
         nodes::registerObj(r);
         return r;
     }();
     return registry;
 }
+
+}  // namespace
+
+const Registry& Registry::builtin() { return shared(); }
+void Registry::extend(NodeType type) { shared().add(std::move(type)); }
 
 }  // namespace ff

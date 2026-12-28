@@ -12,6 +12,7 @@ namespace {
 /// nodos, o tocar los que no intervienen, no lo cambia.
 bool sameResult(const Graph& a, const Graph& b, NodeId target) {
     if (a.dependsOnTime(target) && a.timeline().fps != b.timeline().fps) return false;
+    if (a.scriptsAllowed() != b.scriptsAllowed()) return false;
     const auto needed = a.upstream(target);
     if (needed != b.upstream(target)) return false;
     return std::all_of(needed.begin(), needed.end(), [&](NodeId id) {

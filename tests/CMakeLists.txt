@@ -2,7 +2,7 @@ find_package(Catch2 3 REQUIRED)
 
 file(GLOB FF_ENGINE_TESTS CONFIGURE_DEPENDS
   test_geometry.cpp test_graph.cpp test_cooker.cpp test_nodes.cpp
-  test_obj.cpp test_fracture.cpp test_document.cpp test_animation.cpp test_simulation.cpp test_particles.cpp test_fluids.cpp)
+  test_obj.cpp test_fracture.cpp test_document.cpp test_animation.cpp test_simulation.cpp test_particles.cpp test_fluids.cpp test_python.cpp)
 add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
 target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
 # Los cálculos de fluidos se prueban también por dentro.
@@ -23,6 +23,12 @@ add_test(NAME render COMMAND ff_render_tests)
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DCLI=$<TARGET_FILE:ffusion-cli> -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)
+
+find_package(Python3 3.8 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME ffusion_py COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ffusion.py)
+  set_tests_properties(ffusion_py PROPERTIES ENVIRONMENT "FFUSION_CLI=$<TARGET_FILE:ffusion-cli>;PYTHONDONTWRITEBYTECODE=1")
+endif()
 
 if(FF_BUILD_APP)
   find_package(Qt6 6.4 REQUIRED COMPONENTS Test)

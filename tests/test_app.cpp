@@ -8,6 +8,7 @@
 #include "viewport.h"
 
 #include "ff/files.h"
+#include "ff/project_io.h"
 
 #include <QtTest>
 #include <QtWidgets>
@@ -25,7 +26,9 @@ class AppTest : public QObject {
     QPoint at(QPointF p) { return window->nodeView().mapFromScene(p); }
 
     void clear() {
-        window->editor().reset(Graph(), {});
+        Graph empty;
+        empty.allowScripts(true);
+        window->editor().reset(empty, {});
         window->nodeView().resetTransform();
         window->nodeView().centerOn(0, 100);
     }
@@ -55,6 +58,50 @@ class AppTest : public QObject {
     }
 
 private Q_SLOTS:
+    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void editsPythonCode() {
+        clear();
+        NodeId id = kNoNode;
+        window->editor().edit("nodo", [&](Graph& g) {
+            id = g.addNode("python");
+            g.setDisplayNode(id);
+        });
+        scene().select({id});
+        auto* code = control<QPlainTextEdit>("code");
+        code->setPlainText("geo.add_point((1, 2, 3))");
+        code->document()->setModified(true);
+        // Mover otro valor no borra lo que se está escribiendo.
+        control<QDoubleSpinBox>("b")->setValue(0.5);
+        QCOMPARE(code->toPlainText(), QString("geo.add_point((1, 2, 3))"));
+        QTest::keyClick(code, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(std::get<std::string>(graph().find(id)->params.at("code")), std::string("geo.add_point((1, 2, 3))"));
+        window->editor().undo();
+        QVERIFY(code->toPlainText().contains("sin("));
+    }
+    void asksBeforeRunningForeignCode() {
+        QTemporaryDir dir;
+        const auto file = fromUtf8(dir.filePath("ajeno.ffp").toStdString());
+        Graph foreign;
+        const NodeId id = foreign.addNode("python");
+        foreign.setParam(id, "code", "x = " + std::to_string(QDateTime::currentMSecsSinceEpoch()));
+        saveProject(foreign, file);
+        for (const auto button : {QMessageBox::No, QMessageBox::Yes}) {
+            bool asked = false;
+            answer(button, &asked);
+            QVERIFY(window->openFile(file));
+            QVERIFY(asked);
+            QCOMPARE(graph().scriptsAllowed(), button == QMessageBox::Yes);
+            QVERIFY(!window->editor().document().isModified());
+        }
+        QVERIFY(settled());
+        // Ya permitido, o guardado desde aquí, no se vuelve a preguntar.
+        QVERIFY(window->openFile(file));
+        QVERIFY(graph().scriptsAllowed());
+        window->editor().edit("código", [&](Graph& g) { g.setParam(id, "code", "y = " + dir.path().toStdString()); });
+        QVERIFY(window->saveFile(file));
+        QVERIFY(window->openFile(file));
+        QVERIFY(graph().scriptsAllowed());
+    }
     void rendersTheFinalImage() {
         RenderWindow& render = window->renderWindow();
         const auto set = [&](const char* name, int value) { render.findChild<QSpinBox*>(name)->setValue(value); };

@@ -29,7 +29,7 @@ if(count LESS 3)
   message(FATAL_ERROR "Faltan ejemplos en ${EXAMPLES}")
 endif()
 foreach(example ${examples})
-  run(ok info ${example})
+  run(ok info ${example} --allow-scripts)
   if("${out}${err}" MATCHES "error|aviso")
     message(FATAL_ERROR "${example} tiene problemas:\n${out}${err}")
   endif()
@@ -76,6 +76,13 @@ run(error export ${EXAMPLES}/cubo-roto.ffp -o a.obj --set fractura.nada=1)
 run(error export ${EXAMPLES}/cubo-roto.ffp -o a.obj --set tonteria)
 run(error render ${EXAMPLES}/cubo-roto.ffp -o a.png --size 10)
 run(error render ${EXAMPLES}/cubo-roto.ffp -o)
+
+# El código de un proyecto solo se ejecuta con permiso; las extensiones, si se piden.
+run(error info ${EXAMPLES}/escalera-python.ffp)
+expect("${err}" "--allow-scripts")
+run(ok nodes --extensions ${EXAMPLES}/../extensions)
+expect("${out}" "torcer")
+expect("${out}" "Grados por metro")
 
 # El render final no necesita tarjeta gráfica.
 run(ok render ${EXAMPLES}/cubo-roto.ffp -o final.png --size 160x100 --final --samples 2)

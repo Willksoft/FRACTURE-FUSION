@@ -11,6 +11,9 @@ class QLabel;
 
 namespace ff {
 
+/// Donde cada persona pone sus nodos en Python.
+QString extensionFolder();
+
 class PropertiesPanel;
 class RenderWindow;
 class TimelineBar;
@@ -23,7 +26,10 @@ public:
     ~MainWindow() override;
 
     void newProject();
-    bool openFile(const std::filesystem::path& path);
+    /// `trusted`: el código que traiga se ejecuta sin preguntar.
+    bool openFile(const std::filesystem::path& path, bool trusted = false);
+    /// Avisa de las extensiones que no se han podido cargar.
+    void showExtensionProblems(const std::vector<std::string>& problems);
     bool saveFile(const std::filesystem::path& path);
 
     Editor& editor() { return editor_; }

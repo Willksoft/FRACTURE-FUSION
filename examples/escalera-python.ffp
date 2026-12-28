@@ -1,0 +1,132 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 6,
+  "timeline": {
+    "last": 1,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "python",
+      "name": "escalera",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "code": "# Escalera de caracol hecha con código.\n# a: altura de cada peldaño, b: giro por peldaño, c: ancho del peldaño.\nfrom math import cos, sin\n\ngeo.clear()\nsteps = 36\nfor k in range(steps):\n    t0, t1 = k * b, k * b + c\n    y0, y1 = k * a, k * a + 0.12\n    corners = [(r * cos(t), r * sin(t)) for r, t in ((0.25, t0), (1.6, t0), (1.6, t1), (0.25, t1))]\n    low = [geo.add_point((x, y0, -z)) for x, z in corners]\n    high = [geo.add_point((x, y1, -z)) for x, z in corners]\n    geo.add_face(high)\n    geo.add_face(low[::-1])\n    for i in range(4):\n        j = (i + 1) % 4\n        geo.add_face([low[i], low[j], high[j], high[i]])\n\n# Un color por altura.\ngeo.prim[\"piece\"] = [i // 6 for i in range(len(geo.starts) - 1)]\n",
+        "a": 0.13,
+        "b": 0.3,
+        "c": 0.36
+      }
+    },
+    {
+      "id": 2,
+      "type": "material",
+      "name": "madera",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "color": [
+          0.62,
+          0.38,
+          0.2
+        ],
+        "roughness": 0.35
+      }
+    },
+    {
+      "id": 3,
+      "type": "box",
+      "name": "poste",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.36,
+          5.2,
+          0.36
+        ],
+        "center": [
+          0,
+          2.6,
+          0
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "material",
+      "name": "acero",
+      "position": [
+        220,
+        120
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "color": [
+          0.85,
+          0.86,
+          0.88
+        ],
+        "roughness": 0.2,
+        "metal": 1.0
+      }
+    },
+    {
+      "id": 5,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        2,
+        4
+      ],
+      "params": {}
+    },
+    {
+      "id": 6,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        5
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          6,
+          4.6,
+          7
+        ],
+        "target": [
+          0,
+          2.4,
+          0
+        ],
+        "fov": 42,
+        "sky": 0.7,
+        "sun_size": 4
+      }
+    }
+  ]
+}

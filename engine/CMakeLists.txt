@@ -1,6 +1,10 @@
 # Motor: geometría, nodos, caché y proyectos. No depende de Qt ni de Vulkan.
 file(GLOB_RECURSE FF_ENGINE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h include/ff/*.h)
-add_library(ff_engine STATIC ${FF_ENGINE_SOURCES})
+# El programa lleva dentro el código Python que atiende a los nodos.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS python/worker.py)
+file(READ python/worker.py FF_WORKER_SOURCE)
+configure_file(src/script/worker_source.cpp.in worker_source.cpp @ONLY)
+add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/worker_source.cpp)
 target_include_directories(ff_engine PUBLIC include PRIVATE src)
 target_link_libraries(ff_engine
   PUBLIC Eigen3::Eigen ff_options

@@ -61,6 +61,15 @@ ParamSpec ParamSpec::choice(std::string name, std::string label,
     return s;
 }
 
+ParamSpec ParamSpec::text(std::string name, std::string label, std::string value) {
+    ParamSpec s;
+    s.name = std::move(name);
+    s.label = std::move(label);
+    s.type = ParamType::Text;
+    s.defaultValue = std::move(value);
+    return s;
+}
+
 ParamSpec ParamSpec::file(std::string name, std::string label, ParamType openOrSave) {
     ParamSpec s;
     s.name = std::move(name);

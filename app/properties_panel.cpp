@@ -9,11 +9,15 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFontDatabase>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QTextBlock>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -67,6 +71,37 @@ public:
 
 protected:
     void wheelEvent(QWheelEvent* event) override { event->ignore(); }
+};
+
+/// Editor de código. Se aplica con Ctrl+Intro o al salir de él.
+class CodeEdit : public QPlainTextEdit {
+public:
+    CodeEdit() {
+        setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        setLineWrapMode(NoWrap);
+        setMinimumHeight(230);
+        setTabStopDistance(4 * fontMetrics().horizontalAdvance(' '));
+    }
+    std::function<void()> apply;
+
+protected:
+    void keyPressEvent(QKeyEvent* e) override {
+        const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (enter && (e->modifiers() & Qt::ControlModifier)) return apply();
+        if (e->key() == Qt::Key_Tab) return insertPlainText("    ");
+        if (enter) {
+            // La línea nueva empieza a la altura de la anterior, o un paso más tras «:».
+            const QString line = textCursor().block().text().left(textCursor().positionInBlock());
+            qsizetype indent = 0;
+            while (indent < line.size() && line[indent] == ' ') ++indent;
+            return insertPlainText('\n' + QString(indent + (line.trimmed().endsWith(':') ? 4 : 0), ' '));
+        }
+        QPlainTextEdit::keyPressEvent(e);
+    }
+    void focusOutEvent(QFocusEvent* e) override {
+        QPlainTextEdit::focusOutEvent(e);
+        if (document()->isModified() && e->reason() != Qt::PopupFocusReason) apply();
+    }
 };
 
 double asNumber(const ParamValue& v) { return std::holds_alternative<int>(v) ? std::get<int>(v) : std::get<double>(v); }
@@ -208,6 +243,32 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
                 editor_.endStep();
             });
             refreshers_.push_back([box, p](const Node& n) { box->setCurrentIndex(box->findData(text(std::get<std::string>(n.params.at(p->name))))); });
+            return box;
+        }
+        case ParamType::Text: {
+            auto* edit = new CodeEdit;
+            edit->setObjectName(name);
+            const auto apply = [this, p, edit] {
+                change(*p, edit->toPlainText().toStdString());
+                editor_.endStep();
+            };
+            edit->apply = apply;
+            auto* box = new QWidget;
+            auto* column = new QVBoxLayout(box);
+            column->setContentsMargins(0, 0, 0, 0);
+            auto* button = new QPushButton(tr("Aplicar (Ctrl+Intro)"));
+            button->setObjectName(name + ".apply");
+            connect(button, &QPushButton::clicked, this, apply);
+            column->addWidget(edit);
+            column->addWidget(button);
+            refreshers_.push_back([edit, p, last = std::make_shared<std::string>()](const Node& n) {
+                // Un cambio en otro valor no debe borrar lo que se está escribiendo.
+                const auto& value = std::get<std::string>(n.params.at(p->name));
+                if (value == *last && edit->document()->isModified()) return;
+                *last = value;
+                if (edit->toPlainText() != text(value)) edit->setPlainText(text(value));
+                edit->document()->setModified(false);
+            });
             return box;
         }
         case ParamType::FileOpen:

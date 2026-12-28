@@ -70,6 +70,11 @@ public:
     /// Cierto si el resultado del nodo puede cambiar de un fotograma a otro.
     bool dependsOnTime(NodeId id) const;
 
+    /// Permiso para ejecutar el código que trae el proyecto. No se guarda: lo da
+    /// quien lo abre, cada vez.
+    bool scriptsAllowed() const { return scripts_; }
+    void allowScripts(bool allowed) { scripts_ = allowed; }
+
     void setPosition(NodeId id, float x, float y);
     /// Cambia el nombre; si ya existe, le añade un número.
     void setName(NodeId id, std::string_view name);
@@ -80,7 +85,7 @@ public:
     /// El nodo y todo aquello de lo que depende, en orden de cálculo.
     std::vector<NodeId> upstream(NodeId id) const;
 
-    bool operator==(const Graph& o) const { return nodes_ == o.nodes_ && display_ == o.display_ && timeline_ == o.timeline_; }
+    bool operator==(const Graph& o) const { return nodes_ == o.nodes_ && display_ == o.display_ && timeline_ == o.timeline_ && scripts_ == o.scripts_; }
 
 private:
     Node& at(NodeId id);
@@ -90,6 +95,7 @@ private:
     std::map<NodeId, Node> nodes_;
     NodeId display_ = kNoNode;
     Timeline timeline_;
+    bool scripts_ = false;
     NodeId nextId_ = 1;
 };
 
