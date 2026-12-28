@@ -1,0 +1,366 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 19,
+  "timeline": {
+    "last": 120,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "cubo",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          2,
+          2,
+          2
+        ],
+        "center": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 1.32,
+        "center": [
+          0,
+          1,
+          0
+        ],
+        "segments": 96,
+        "rings": 48
+      }
+    },
+    {
+      "id": 3,
+      "type": "boolean",
+      "name": "dado",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1,
+        2
+      ],
+      "params": {
+        "operation": "intersect"
+      }
+    },
+    {
+      "id": 4,
+      "type": "cylinder",
+      "name": "taladro_1",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.62,
+        "top_radius": 0.62,
+        "height": 3.0,
+        "segments": 96
+      }
+    },
+    {
+      "id": 5,
+      "type": "transform",
+      "name": "colocar_1",
+      "position": [
+        440,
+        120
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "rotate": [
+          0,
+          0,
+          0
+        ],
+        "translate": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "boolean",
+      "name": "perforar_1",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        3,
+        5
+      ],
+      "params": {}
+    },
+    {
+      "id": 7,
+      "type": "cylinder",
+      "name": "taladro_2",
+      "position": [
+        660,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.62,
+        "top_radius": 0.62,
+        "height": 3.0,
+        "segments": 96
+      }
+    },
+    {
+      "id": 8,
+      "type": "transform",
+      "name": "colocar_2",
+      "position": [
+        660,
+        120
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "rotate": [
+          90,
+          0,
+          0
+        ],
+        "translate": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "boolean",
+      "name": "perforar_2",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        6,
+        8
+      ],
+      "params": {}
+    },
+    {
+      "id": 10,
+      "type": "cylinder",
+      "name": "taladro_3",
+      "position": [
+        880,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.62,
+        "top_radius": 0.62,
+        "height": 3.0,
+        "segments": 96
+      }
+    },
+    {
+      "id": 11,
+      "type": "transform",
+      "name": "colocar_3",
+      "position": [
+        880,
+        120
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "rotate": [
+          0,
+          0,
+          90
+        ],
+        "translate": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "boolean",
+      "name": "perforar_3",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        9,
+        11
+      ],
+      "params": {}
+    },
+    {
+      "id": 13,
+      "type": "material",
+      "name": "rojo",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        12
+      ],
+      "params": {
+        "color": [
+          0.75,
+          0.16,
+          0.12
+        ],
+        "roughness": 0.25
+      }
+    },
+    {
+      "id": 14,
+      "type": "material",
+      "name": "interior",
+      "position": [
+        0,
+        720
+      ],
+      "inputs": [
+        13
+      ],
+      "params": {
+        "color": [
+          0.95,
+          0.8,
+          0.5
+        ],
+        "roughness": 0.4,
+        "where": "cuts"
+      }
+    },
+    {
+      "id": 15,
+      "type": "curve",
+      "name": "espiral",
+      "position": [
+        1100,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "shape": "spiral",
+        "radius": 1.9,
+        "height": 2.0,
+        "turns": 3.0,
+        "points": 240
+      }
+    },
+    {
+      "id": 16,
+      "type": "sweep",
+      "name": "tubo",
+      "position": [
+        1100,
+        120
+      ],
+      "inputs": [
+        15
+      ],
+      "params": {
+        "radius": 0.05,
+        "sides": 16
+      }
+    },
+    {
+      "id": 17,
+      "type": "material",
+      "name": "oro",
+      "position": [
+        1100,
+        240
+      ],
+      "inputs": [
+        16
+      ],
+      "params": {
+        "color": [
+          0.9,
+          0.75,
+          0.4
+        ],
+        "metal": 1.0,
+        "roughness": 0.2
+      }
+    },
+    {
+      "id": 18,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        840
+      ],
+      "inputs": [
+        14,
+        17
+      ],
+      "params": {}
+    },
+    {
+      "id": 19,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        960
+      ],
+      "inputs": [
+        18
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          4,
+          3.6,
+          6.5
+        ],
+        "target": [
+          0,
+          0.95,
+          0
+        ],
+        "fov": 34.0
+      }
+    }
+  ]
+}

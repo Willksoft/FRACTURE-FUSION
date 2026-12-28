@@ -2,20 +2,44 @@
 
 namespace ff {
 
-const Registry& Registry::builtin() {
-    static const Registry registry = [] {
+namespace {
+
+Registry& shared() {
+    static Registry registry = [] {
         Registry r;
         nodes::registerPrimitives(r);
         nodes::registerTransform(r);
         nodes::registerNoise(r);
+        nodes::registerModeling(r);
+        nodes::registerSubdivide(r);
+        nodes::registerReduce(r);
+        nodes::registerExpression(r);
+        nodes::registerSoft(r);
+        nodes::registerBoolean(r);
+        nodes::registerCurves(r);
+        nodes::registerLSystem(r);
+        nodes::registerTerrain(r);
         nodes::registerScatter(r);
         nodes::registerFracture(r);
         nodes::registerExplode(r);
+        nodes::registerRigid(r);
+        nodes::registerParticles(r);
+        nodes::registerGas(r);
+        nodes::registerLiquid(r);
+        nodes::registerUv(r);
+        nodes::registerLook(r);
         nodes::registerMerge(r);
+        nodes::registerImages(r);
+        nodes::registerPython(r);
         nodes::registerObj(r);
         return r;
     }();
     return registry;
 }
+
+}  // namespace
+
+const Registry& Registry::builtin() { return shared(); }
+void Registry::extend(NodeType type) { shared().add(std::move(type)); }
 
 }  // namespace ff

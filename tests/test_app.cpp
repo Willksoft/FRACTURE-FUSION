@@ -2,10 +2,15 @@
 #include "dialogs.h"
 #include "main_window.h"
 #include "node_palette.h"
+#include "picture_view.h"
 #include "properties_panel.h"
+#include "render_window.h"
+#include "timeline_bar.h"
 #include "viewport.h"
 
 #include "ff/files.h"
+#include "ff/project_io.h"
+#include "ff/render/render_nodes.h"
 
 #include <QtTest>
 #include <QtWidgets>
@@ -23,7 +28,9 @@ class AppTest : public QObject {
     QPoint at(QPointF p) { return window->nodeView().mapFromScene(p); }
 
     void clear() {
-        window->editor().reset(Graph(), {});
+        Graph empty;
+        empty.allowScripts(true);
+        window->editor().reset(empty, {});
         window->nodeView().resetTransform();
         window->nodeView().centerOn(0, 100);
     }
@@ -53,6 +60,99 @@ class AppTest : public QObject {
     }
 
 private Q_SLOTS:
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        registerRenderNodes();
+    }
+    void editsPythonCode() {
+        clear();
+        NodeId id = kNoNode;
+        window->editor().edit("nodo", [&](Graph& g) {
+            id = g.addNode("python");
+            g.setDisplayNode(id);
+        });
+        scene().select({id});
+        auto* code = control<QPlainTextEdit>("code");
+        code->setPlainText("geo.add_point((1, 2, 3))");
+        code->document()->setModified(true);
+        // Mover otro valor no borra lo que se está escribiendo.
+        control<QDoubleSpinBox>("b")->setValue(0.5);
+        QCOMPARE(code->toPlainText(), QString("geo.add_point((1, 2, 3))"));
+        QTest::keyClick(code, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(std::get<std::string>(graph().find(id)->params.at("code")), std::string("geo.add_point((1, 2, 3))"));
+        window->editor().undo();
+        QVERIFY(code->toPlainText().contains("sin("));
+    }
+    void menusKeepTypedCode() {
+        clear();
+        NodeId id = kNoNode;
+        window->editor().edit("nodo", [&](Graph& g) { id = g.addNode("python"); });
+        scene().select({id});
+        window->activateWindow();
+        auto* code = control<QPlainTextEdit>("code");
+        code->setFocus();
+        code->setPlainText("pass");
+        code->document()->setModified(true);
+        for (QAction* action : window->findChildren<QAction*>())
+            if (action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_D)) action->trigger();
+        QCOMPARE(graph().nodes().size(), size_t(2));
+        for (const auto& [n, node] : graph().nodes()) QCOMPARE(std::get<std::string>(node.params.at("code")), std::string("pass"));
+    }
+    void asksBeforeRunningForeignCode() {
+        QTemporaryDir dir;
+        const auto file = fromUtf8(dir.filePath("ajeno.ffp").toStdString());
+        Graph foreign;
+        const NodeId id = foreign.addNode("python");
+        foreign.setParam(id, "code", "x = " + std::to_string(QDateTime::currentMSecsSinceEpoch()));
+        saveProject(foreign, file);
+        for (const auto button : {QMessageBox::No, QMessageBox::Yes}) {
+            bool asked = false;
+            answer(button, &asked);
+            QVERIFY(window->openFile(file));
+            QVERIFY(asked);
+            QCOMPARE(graph().scriptsAllowed(), button == QMessageBox::Yes);
+            QVERIFY(!window->editor().document().isModified());
+        }
+        QVERIFY(settled());
+        // Ya permitido, o guardado desde aquí, no se vuelve a preguntar.
+        QVERIFY(window->openFile(file));
+        QVERIFY(graph().scriptsAllowed());
+        window->editor().edit("código", [&](Graph& g) { g.setParam(id, "code", "y = " + dir.path().toStdString()); });
+        QVERIFY(window->saveFile(file));
+        QVERIFY(window->openFile(file));
+        QVERIFY(graph().scriptsAllowed());
+    }
+    void rendersTheFinalImage() {
+        RenderWindow& render = window->renderWindow();
+        const auto set = [&](const char* name, int value) { render.findChild<QSpinBox*>(name)->setValue(value); };
+        set("width", 80), set("height", 50), set("samples", 3);
+        QVERIFY(settled());
+        QSignalSpy ended(&render, &RenderWindow::ended);
+        render.show();
+        render.findChild<QPushButton*>("start")->click();
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(render.image().size(), QSize(80, 50));
+        QVERIFY(render.image().pixelColor(40, 25) != render.image().pixelColor(2, 2));
+
+        // Se puede parar y volver a empezar.
+        set("samples", 100000);
+        render.start();
+        QTest::qWait(100);
+        QVERIFY(render.running());
+        render.stop();
+        QVERIFY(ended.wait(20000));
+        QVERIFY(!render.running());
+
+        QTemporaryDir dir;
+        set("samples", 1);
+        render.startAnimation(fromUtf8(dir.filePath("a.png").toStdString()), 1, 3);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"*.png"}, QDir::Files).size(), 3);
+
+        // Cerrar el programa a medias no lo bloquea.
+        set("samples", 100000);
+        render.start();
+    }
     void init() {
         window = std::make_unique<MainWindow>();
         window->resize(1400, 900);
@@ -297,6 +397,9 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const QString base = dir.path() + "/piezas";
         QCOMPARE(withSuffix(window.get(), base, "obj"), base + ".obj");
+        const QStringList kinds = exportFilter().split(";;");
+        QCOMPARE(suffixOf(kinds.at(0)), QString("obj"));
+        QCOMPARE(suffixOf(kinds.at(1)), QString("glb"));
         writeFileSafely(fromUtf8((base + ".obj").toStdString()), "importante");
         bool asked = false;
         answer(QMessageBox::No, &asked);
@@ -310,7 +413,7 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
         QSignalSpy spy(&window->cooking(), &CookController::exported);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, file);
         QVERIFY(window->cooking().exporting());
         bool asked = false;
         answer(QMessageBox::Cancel, &asked);
@@ -358,6 +461,77 @@ private Q_SLOTS:
         QCOMPARE(graph().nodes().rbegin()->second.inputs, std::vector<NodeId>{box});
     }
 
+    /// Caja que cae sobre el suelo.
+    NodeId fallingBox() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0}), sim = scene().addNode("rigid_bodies", {0, 150}, box);
+        window->editor().edit("Alta", [&](Graph& g) { g.setParam(box, "center", Vec3(0, 5, 0)); });
+        scene().display(sim);
+        return sim;
+    }
+
+    void recorrerLaLineaDeTiempoMueveLaSimulacion() {
+        fallingBox();
+        QSignalSpy cooked(&window->cooking(), &CookController::finished);
+        auto& ruler = window->timeline().ruler();
+        QTest::mouseClick(&ruler, Qt::LeftButton, {}, QPoint(int(ruler.xOf(20)), 20));
+        QCOMPARE(window->timeline().frame(), 20);
+        QVERIFY(settled());
+        const auto out = cooked.last()[0].value<CookOutput>();
+        QVERIFY(out.result.geometry->bounds().center().y() < 4);
+        QCOMPARE(ruler.simulated, 20);
+        QVERIFY(!window->editor().document().canUndo() || window->editor().document().undoLabel() == "Alta");
+    }
+
+    void reproducirAvanzaVuelveAEmpezarYPara() {
+        fallingBox();
+        window->editor().edit("Corta", [](Graph& g) { g.setTimeline({6, 60}); });
+        QVERIFY(settled());
+        std::vector<int> frames;
+        connect(&window->timeline(), &TimelineBar::frameChanged, window.get(), [&](int f) { frames.push_back(f); });
+        window->timeline().setPlaying(true);
+        QVERIFY(QTest::qWaitFor([&] { return frames.size() >= 9; }, 5000));
+        window->timeline().setPlaying(false);
+        QCOMPARE(frames[0], 2);
+        QCOMPARE(frames[4], 6);
+        QCOMPARE(frames[5], 1);  // no se salta ninguno
+        const size_t count = frames.size();
+        QTest::qWait(80);
+        QCOMPARE(frames.size(), count);
+    }
+
+    void lasClavesAnimanUnValor() {
+        clear();
+        const NodeId sphere = scene().addNode("sphere", {0, 0});
+        scene().select({sphere});
+        auto* radius = control<QDoubleSpinBox>("radius");
+        QTest::mouseClick(control<QToolButton>("radius.key"), Qt::LeftButton);
+        window->timeline().setFrame(11);
+        radius->setValue(3);  // con una clave puesta, cambiarlo crea otra
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));
+        window->timeline().setFrame(6);
+        QVERIFY(std::abs(radius->value() - 2) < 1e-4);
+        QCOMPARE(window->timeline().ruler().keys, (std::set<int>{1, 11}));
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));  // mirar no añade claves
+        window->timeline().setFrame(11);
+        QTest::mouseClick(control<QToolButton>("radius.key"), Qt::LeftButton);
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(1));
+        window->editor().undo();
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));
+    }
+
+    void cambiarLaDuracionSeDeshace() {
+        clear();
+        auto* last = window->timeline().findChild<QSpinBox*>("timeline.last");
+        last->setValue(50);
+        QCOMPARE(graph().timeline().last, 50);
+        window->timeline().setFrame(50);
+        window->editor().undo();
+        QCOMPARE(last->value(), 120);
+        last->setValue(10);
+        QCOMPARE(window->timeline().frame(), 10);
+    }
+
     void cerrarConCambiosPregunta() {
         QVERIFY(window->close());  // sin cambios no pregunta
         window->show();
@@ -372,17 +546,78 @@ private Q_SLOTS:
         QVERIFY(asked);
     }
 
+    void unaImagenSeVeEnLugarDeLaVista3D() {
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QVERIFY(!view.isVisible());
+        NodeId color = 0, box = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            box = g.displayNode();
+            color = g.addNode("image_color");
+            g.setParam(color, "width", 40);
+            g.setParam(color, "height", 20);
+            g.setDisplayNode(color);
+        });
+        QVERIFY(settled());
+        QTRY_VERIFY(view.isVisible());
+        QCOMPARE(view.image().size(), QSize(40, 20));
+
+        // La rueda acerca y el doble clic vuelve a mostrarla entera.
+        QWheelEvent wheel(QPointF(50, 50), view.mapToGlobal(QPointF(50, 50)), {}, QPoint(0, 240), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &wheel);
+        QVERIFY(view.zoom() > 1.2);
+        QTest::mouseDClick(&view, Qt::LeftButton);
+        QCOMPARE(view.zoom(), 1.0);
+
+        // Se exporta como imagen y la ventana de render la enseña sin recalcularla.
+        QTemporaryDir dir;
+        const QString file = dir.filePath("a.png");
+        QSignalSpy spy(&window->cooking(), &CookController::exported);
+        window->cooking().exportMesh(graph(), color, {}, fromUtf8(file.toStdString()));
+        QVERIFY(spy.wait(10000));
+        QVERIFY2(spy[0][1].toString().isEmpty(), qPrintable(spy[0][1].toString()));
+        QCOMPARE(QImage(file).size(), QSize(40, 20));
+        window->renderWindow().start();
+        QCOMPARE(window->renderWindow().image().size(), QSize(40, 20));
+        QSignalSpy ended(&window->renderWindow(), &RenderWindow::ended);
+        window->renderWindow().startAnimation(fromUtf8(dir.filePath("f.png").toStdString()), 1, 2);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"f_*.png"}, QDir::Files).size(), 2);
+
+        window->editor().edit("volver", [&](Graph& g) { g.setDisplayNode(box); });
+        QVERIFY(settled());
+        QTRY_VERIFY(!view.isVisible());
+
+        // Al borrar la imagen que se veía no se queda un panel negro.
+        window->editor().edit("imagen", [&](Graph& g) { g.setDisplayNode(color); });
+        QVERIFY(settled());
+        QTRY_VERIFY(view.isVisible());
+        window->editor().edit("borrar", [&](Graph& g) { g.removeNode(color); });
+        QVERIFY(settled());
+        QTRY_VERIFY(!view.isVisible());
+    }
+    void losEjemplosEncuentranSusTexturas() {
+        QAction* example = nullptr;
+        for (QAction* a : window->findChildren<QAction*>())
+            if (a->text() == "Ladrillos") example = a;
+        QVERIFY(example);
+        example->trigger();
+        QVERIFY(graph().findByName("ladrillo"));
+        const QString path = QString::fromStdString(std::get<std::string>(graph().findByName("ladrillo")->params.at("texture")));
+        QVERIFY2(QFileInfo(path).isAbsolute() && QFileInfo::exists(path), qPrintable(path));
+        QVERIFY(settled());
+    }
     void exportarEscribeElArchivo() {
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
         QSignalSpy spy(&window->cooking(), &CookController::exported);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, file);
         QVERIFY(spy.wait(10000));
         QVERIFY2(spy[0][1].toString().isEmpty(), qPrintable(spy[0][1].toString()));
         QVERIFY(std::filesystem::file_size(file) > 1000);
         bool asked = false;
         answer(QMessageBox::Ok, &asked, 1000);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, dir.path().toStdString() + "/no/a.obj");
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, dir.path().toStdString() + "/no/a.obj");
         QVERIFY(spy.wait(10000));
         QVERIFY(!spy[1][1].toString().isEmpty());
         QVERIFY(asked);

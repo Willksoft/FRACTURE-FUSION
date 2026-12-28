@@ -1,0 +1,662 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 32,
+  "timeline": {
+    "last": 120,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "sphere",
+      "name": "esfera",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.8,
+        "center": [
+          0,
+          1.15,
+          0
+        ],
+        "segments": 64,
+        "rings": 48
+      }
+    },
+    {
+      "id": 2,
+      "type": "voronoi_fracture",
+      "name": "romper",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "pieces": 40,
+        "seed": 5
+      }
+    },
+    {
+      "id": 3,
+      "type": "explode",
+      "name": "separar",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {}
+    },
+    {
+      "id": 4,
+      "type": "material",
+      "name": "roca",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "color": [
+          0.12,
+          0.12,
+          0.14
+        ],
+        "roughness": 0.4
+      }
+    },
+    {
+      "id": 5,
+      "type": "material",
+      "name": "brasa",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "where": "cuts",
+        "color": [
+          1.0,
+          0.32,
+          0.05
+        ],
+        "emission": 2.2
+      }
+    },
+    {
+      "id": 6,
+      "type": "cylinder",
+      "name": "columna_1a",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          -2.2,
+          1.7,
+          1.0
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 7,
+      "type": "cylinder",
+      "name": "columna_1b",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          2.2,
+          1.7,
+          1.0
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 8,
+      "type": "cylinder",
+      "name": "columna_2a",
+      "position": [
+        660,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          -2.2,
+          1.7,
+          -2.2
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 9,
+      "type": "cylinder",
+      "name": "columna_2b",
+      "position": [
+        880,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          2.2,
+          1.7,
+          -2.2
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 10,
+      "type": "cylinder",
+      "name": "columna_3a",
+      "position": [
+        1100,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          -2.2,
+          1.7,
+          -5.4
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 11,
+      "type": "cylinder",
+      "name": "columna_3b",
+      "position": [
+        1320,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          2.2,
+          1.7,
+          -5.4
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 12,
+      "type": "cylinder",
+      "name": "columna_4a",
+      "position": [
+        1540,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          -2.2,
+          1.7,
+          -8.600000000000001
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 13,
+      "type": "cylinder",
+      "name": "columna_4b",
+      "position": [
+        1760,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          2.2,
+          1.7,
+          -8.600000000000001
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 14,
+      "type": "cylinder",
+      "name": "columna_5a",
+      "position": [
+        1980,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          -2.2,
+          1.7,
+          -11.8
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 15,
+      "type": "cylinder",
+      "name": "columna_5b",
+      "position": [
+        2200,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.28,
+        "top_radius": 0.24,
+        "height": 3.4,
+        "center": [
+          2.2,
+          1.7,
+          -11.8
+        ],
+        "segments": 40
+      }
+    },
+    {
+      "id": 16,
+      "type": "merge",
+      "name": "columnas",
+      "position": [
+        220,
+        120
+      ],
+      "inputs": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "params": {}
+    },
+    {
+      "id": 17,
+      "type": "material",
+      "name": "piedra",
+      "position": [
+        220,
+        240
+      ],
+      "inputs": [
+        16
+      ],
+      "params": {
+        "color": [
+          0.78,
+          0.74,
+          0.68
+        ],
+        "roughness": 0.6
+      }
+    },
+    {
+      "id": 18,
+      "type": "grid",
+      "name": "suelo",
+      "position": [
+        2420,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size_x": 16.0,
+        "size_z": 40.0,
+        "columns": 1,
+        "rows": 1,
+        "center": [
+          0,
+          0,
+          -12
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "type": "uv",
+      "name": "colocar_baldosas",
+      "position": [
+        2420,
+        120
+      ],
+      "inputs": [
+        18
+      ],
+      "params": {
+        "mode": "plane",
+        "axis": "y",
+        "width": 1.8,
+        "height": 1.8
+      }
+    },
+    {
+      "id": 20,
+      "type": "material",
+      "name": "baldosas",
+      "position": [
+        2420,
+        240
+      ],
+      "inputs": [
+        19
+      ],
+      "params": {
+        "texture": "texturas/baldosa.png",
+        "roughness": 0.15
+      }
+    },
+    {
+      "id": 21,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        5,
+        17,
+        20
+      ],
+      "params": {}
+    },
+    {
+      "id": 22,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        720
+      ],
+      "inputs": [
+        21
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          0.9,
+          1.5,
+          6.2
+        ],
+        "target": [
+          0,
+          1.35,
+          0
+        ],
+        "fov": 38.0,
+        "ground": false,
+        "sun": 2.0,
+        "sun_height": 24.0,
+        "sun_turn": 60.0,
+        "sky": 0.55,
+        "sky_color": [
+          0.45,
+          0.55,
+          0.8
+        ]
+      }
+    },
+    {
+      "id": 23,
+      "type": "image_render",
+      "name": "render",
+      "position": [
+        0,
+        840
+      ],
+      "inputs": [
+        22
+      ],
+      "params": {
+        "width": 640,
+        "height": 360,
+        "samples": 24,
+        "transparent": true
+      }
+    },
+    {
+      "id": 24,
+      "type": "image_fog",
+      "name": "niebla",
+      "position": [
+        0,
+        960
+      ],
+      "inputs": [
+        23
+      ],
+      "params": {
+        "start": 6.0,
+        "end": 26.0,
+        "color": [
+          0.55,
+          0.42,
+          0.5
+        ],
+        "amount": 0.9
+      }
+    },
+    {
+      "id": 25,
+      "type": "image_color",
+      "name": "cielo",
+      "position": [
+        2640,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "width": 640,
+        "height": 360,
+        "color": [
+          0.1,
+          0.12,
+          0.27
+        ],
+        "gradient": true,
+        "color_end": [
+          0.93,
+          0.52,
+          0.36
+        ]
+      }
+    },
+    {
+      "id": 26,
+      "type": "image_merge",
+      "name": "poner_cielo",
+      "position": [
+        0,
+        1080
+      ],
+      "inputs": [
+        24,
+        25
+      ],
+      "params": {}
+    },
+    {
+      "id": 27,
+      "type": "image_focus",
+      "name": "objetivo",
+      "position": [
+        0,
+        1200
+      ],
+      "inputs": [
+        26
+      ],
+      "params": {
+        "distance": 6.2,
+        "range": 1.2,
+        "size": 1.6
+      }
+    },
+    {
+      "id": 28,
+      "type": "image_glow",
+      "name": "resplandor",
+      "position": [
+        0,
+        1320
+      ],
+      "inputs": [
+        27
+      ],
+      "params": {
+        "threshold": 0.25,
+        "size": 9.0,
+        "amount": 1.1,
+        "tint": [
+          1.0,
+          0.75,
+          0.55
+        ]
+      }
+    },
+    {
+      "id": 29,
+      "type": "image_grade",
+      "name": "color",
+      "position": [
+        0,
+        1440
+      ],
+      "inputs": [
+        28
+      ],
+      "params": {
+        "contrast": 1.12,
+        "saturation": 1.12,
+        "tint": [
+          1.04,
+          1.0,
+          0.94
+        ]
+      }
+    },
+    {
+      "id": 30,
+      "type": "image_shape",
+      "name": "vineta",
+      "position": [
+        2860,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "shape": "ellipse",
+        "size": [
+          2.3,
+          1.35,
+          0
+        ],
+        "softness": 0.8,
+        "invert": true,
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "id": 31,
+      "type": "image_grade",
+      "name": "bordes_oscuros",
+      "position": [
+        0,
+        1560
+      ],
+      "inputs": [
+        29,
+        30
+      ],
+      "params": {
+        "exposure": -1.1
+      }
+    },
+    {
+      "id": 32,
+      "type": "image_text",
+      "name": "titulo",
+      "position": [
+        0,
+        1680
+      ],
+      "inputs": [
+        31
+      ],
+      "params": {
+        "text": "FRACTURE · FUSION",
+        "size": 7.0,
+        "place": [
+          0,
+          -0.4,
+          0
+        ],
+        "color": [
+          1,
+          0.95,
+          0.88
+        ]
+      }
+    }
+  ]
+}

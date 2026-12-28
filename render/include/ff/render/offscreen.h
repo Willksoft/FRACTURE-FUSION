@@ -1,18 +1,11 @@
 #pragma once
 
+#include "ff/image.h"
 #include "ff/render/scene_renderer.h"
 
-#include <filesystem>
 #include <string>
 
 namespace ff {
-
-struct Image {
-    int width = 0, height = 0;
-    std::vector<uint8_t> rgba;
-
-    const uint8_t* pixel(int x, int y) const { return &rgba[size_t(4 * (y * width + x))]; }
-};
 
 /// Dibuja en imágenes, sin ventana.
 class OffscreenRenderer {
@@ -34,8 +27,5 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
-
-/// Lanza std::runtime_error si no se puede escribir.
-void savePng(const Image& image, const std::filesystem::path& path);
 
 }  // namespace ff

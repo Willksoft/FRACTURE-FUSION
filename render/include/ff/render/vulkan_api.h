@@ -23,7 +23,10 @@ struct VulkanError : std::runtime_error {
     X(vkCmdSetScissor) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass)                   \
     X(vkCmdCopyImageToBuffer) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements)               \
     X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateRenderPass)                      \
-    X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer)
+    X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer)                                \
+    X(vkCmdCopyBufferToImage) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateDescriptorSetLayout)            \
+    X(vkDestroyDescriptorSetLayout) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool)                       \
+    X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdBindDescriptorSets)
 
 /// Funciones de Vulkan obtenidas en tiempo de ejecución. El programa no se
 /// enlaza con la biblioteca de Vulkan, así que arranca aunque no esté instalada.

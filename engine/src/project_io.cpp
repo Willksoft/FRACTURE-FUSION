@@ -13,7 +13,7 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr const char* kFormat = "fracture-fusion";
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;
 
 /// El número decimal más corto que representa este float: 0.1 y no 0.10000000149.
 double shortest(float value) {
@@ -82,14 +82,19 @@ void saveProject(const Graph& graph, const std::filesystem::path& path) {
             }
             params[spec.name] = toJson(value);
         }
+        Json keys = Json::object();
+        for (const auto& [name, list] : node.keys)
+            for (const Keyframe& k : list) keys[name].push_back({k.frame, toJson(k.value)});
         nodes.push_back({{"id", id},
                          {"type", node.type},
                          {"name", node.name},
                          {"position", {shortest(node.x), shortest(node.y)}},
                          {"inputs", node.inputs},
                          {"params", std::move(params)}});
+        if (!keys.empty()) nodes.back()["keys"] = std::move(keys);
     }
-    const Json project{{"format", kFormat}, {"version", kVersion}, {"display", graph.displayNode()}, {"nodes", nodes}};
+    const Json project{{"format", kFormat}, {"version", kVersion}, {"display", graph.displayNode()},
+                       {"timeline", {{"last", graph.timeline().last}, {"fps", graph.timeline().fps}}}, {"nodes", nodes}};
     try {
         writeFileSafely(path, project.dump(2, ' ', false, Json::error_handler_t::replace) + "\n");
     } catch (const std::exception& e) {
@@ -117,6 +122,10 @@ LoadedProject loadProject(const std::filesystem::path& path, const Registry& reg
     const auto folder = std::filesystem::absolute(path, ignored).parent_path().lexically_normal();
     LoadedProject result{Graph(registry), {}};
     try {
+        if (project.contains("timeline")) {
+            const Json& t = project["timeline"];
+            result.graph.setTimeline({t.value("last", 120), t.value("fps", 24)});
+        }
         const Json& nodes = project.at("nodes");
         if (!nodes.is_array()) throw std::invalid_argument("la lista de nodos no es válida");
         for (const Json& item : nodes) {
@@ -129,7 +138,7 @@ LoadedProject loadProject(const std::filesystem::path& path, const Registry& reg
                 node.y = item["position"].at(1).get<float>();
             }
             const NodeType* type = registry.find(node.type);
-            if (!type) throw std::invalid_argument("no existe el tipo de nodo «" + node.type + "»");
+            if (!type) throw std::invalid_argument("no existe el tipo de nodo «" + node.type + "». Puede que falte una extensión");
             if (item.contains("params"))
                 for (const auto& [key, json] : item["params"].items()) {
                     const std::string where = "Nodo «" + node.name + "»: ";
@@ -148,6 +157,19 @@ LoadedProject loadProject(const std::filesystem::path& path, const Registry& reg
                     } catch (const std::invalid_argument&) {
                         result.warnings.push_back(where + "«" + spec->label +
                                                   "» no es válido y se usa el valor por defecto");
+                    }
+                }
+            if (item.contains("keys"))
+                for (const auto& [key, list] : item["keys"].items()) {
+                    const ParamSpec* spec = type->findParam(key);
+                    try {
+                        if (!spec || !Graph::canAnimate(spec->type)) throw std::invalid_argument("");
+                        std::vector<Keyframe> keys;
+                        for (const Json& k : list)
+                            keys.push_back({k.at(0).get<int>(), spec->sanitize(fromJson(k.at(1), *spec))});
+                        if (!keys.empty()) node.keys.emplace(key, std::move(keys));
+                    } catch (const std::invalid_argument&) {
+                        result.warnings.push_back("Nodo «" + node.name + "»: se ignora la animación de «" + key + "»");
                     }
                 }
             result.graph.restoreNode(std::move(node));

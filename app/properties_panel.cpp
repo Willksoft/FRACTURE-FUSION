@@ -1,6 +1,7 @@
 #include "properties_panel.h"
 
 #include "dialogs.h"
+#include "ff/animation.h"
 #include "ff/files.h"
 #include "theme.h"
 
@@ -8,11 +9,16 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFontDatabase>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QTextBlock>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -67,6 +73,37 @@ protected:
     void wheelEvent(QWheelEvent* event) override { event->ignore(); }
 };
 
+/// Editor de código. Se aplica con Ctrl+Intro o al salir de él.
+class CodeEdit : public QPlainTextEdit {
+public:
+    CodeEdit() {
+        setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        setLineWrapMode(NoWrap);
+        setMinimumHeight(60);
+        setTabStopDistance(4 * fontMetrics().horizontalAdvance(' '));
+    }
+    std::function<void()> apply;
+
+protected:
+    void keyPressEvent(QKeyEvent* e) override {
+        const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (enter && (e->modifiers() & Qt::ControlModifier)) return apply();
+        if (e->key() == Qt::Key_Tab) return insertPlainText("    ");
+        if (enter) {
+            // La línea nueva empieza a la altura de la anterior, o un paso más tras «:».
+            const QString line = textCursor().block().text().left(textCursor().positionInBlock());
+            qsizetype indent = 0;
+            while (indent < line.size() && line[indent] == ' ') ++indent;
+            return insertPlainText('\n' + QString(indent + (line.trimmed().endsWith(':') ? 4 : 0), ' '));
+        }
+        QPlainTextEdit::keyPressEvent(e);
+    }
+    void focusOutEvent(QFocusEvent* e) override {
+        QPlainTextEdit::focusOutEvent(e);
+        if (document()->isModified() && e->reason() != Qt::PopupFocusReason) apply();
+    }
+};
+
 double asNumber(const ParamValue& v) { return std::holds_alternative<int>(v) ? std::get<int>(v) : std::get<double>(v); }
 
 ParamValue toValue(const ParamSpec& spec, double number) {
@@ -103,6 +140,12 @@ void PropertiesPanel::setNode(int node) {
     rebuild();
 }
 
+void PropertiesPanel::setFrame(int frame) {
+    if (frame == frame_) return;
+    frame_ = frame;
+    if (const Node* node = editor_.graph().find(node_); node && !node->keys.empty()) refresh();
+}
+
 void PropertiesPanel::setReport(const NodeReport* report) {
     const bool visible = report && !report->message.empty();
     report_->setVisible(visible);
@@ -115,8 +158,12 @@ void PropertiesPanel::setReport(const NodeReport* report) {
 void PropertiesPanel::change(const ParamSpec& spec, ParamValue value) {
     if (refreshing_) return;
     editor_.edit(tr("Cambiar %1").arg(text(spec.label).toLower()),
-                 [&](Graph& g) { g.setParam(node_, spec.name, value); },
-                 std::to_string(node_) + "." + spec.name);
+                 [&](Graph& g) {
+                     // Cambiar un valor animado fija su clave en este fotograma.
+                     if (g.find(node_)->keys.contains(spec.name)) g.setKey(node_, spec.name, frame_, value);
+                     else g.setParam(node_, spec.name, value);
+                 },
+                 std::to_string(node_) + "." + spec.name + "@" + std::to_string(frame_));
 }
 
 QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
@@ -174,7 +221,7 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
                 layout->addWidget(number, 1);
                 connect(number, &QDoubleSpinBox::valueChanged, this, [this, p, axis](double v) {
                     if (refreshing_) return;
-                    Vec3 value = std::get<Vec3>(editor_.graph().find(node_)->params.at(p->name));
+                    Vec3 value = std::get<Vec3>(paramsAt(*editor_.graph().find(node_), frame_).at(p->name));
                     value[axis] = float(v);
                     change(*p, value);
                 });
@@ -198,6 +245,35 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
             refreshers_.push_back([box, p](const Node& n) { box->setCurrentIndex(box->findData(text(std::get<std::string>(n.params.at(p->name))))); });
             return box;
         }
+        case ParamType::Text: {
+            auto* edit = new CodeEdit;
+            edit->setObjectName(name);
+            // Una condición ocupa una línea; un programa, muchas.
+            if (std::get<std::string>(p->defaultValue).find('\n') != std::string::npos) edit->setMinimumHeight(230);
+            else edit->setFixedHeight(60);
+            const auto apply = [this, p, edit] {
+                change(*p, edit->toPlainText().toStdString());
+                editor_.endStep();
+            };
+            edit->apply = apply;
+            auto* box = new QWidget;
+            auto* column = new QVBoxLayout(box);
+            column->setContentsMargins(0, 0, 0, 0);
+            auto* button = new QPushButton(tr("Aplicar (Ctrl+Intro)"));
+            button->setObjectName(name + ".apply");
+            connect(button, &QPushButton::clicked, this, apply);
+            column->addWidget(edit);
+            column->addWidget(button);
+            refreshers_.push_back([edit, p, last = std::make_shared<std::string>()](const Node& n) {
+                // Un cambio en otro valor no debe borrar lo que se está escribiendo.
+                const auto& value = std::get<std::string>(n.params.at(p->name));
+                if (value == *last && edit->document()->isModified()) return;
+                *last = value;
+                if (edit->toPlainText() != text(value)) edit->setPlainText(text(value));
+                edit->document()->setModified(false);
+            });
+            return box;
+        }
         case ParamType::FileOpen:
         case ParamType::FileSave: break;
     }
@@ -214,11 +290,9 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
         editor_.endStep();
     });
     connect(browse, &QPushButton::clicked, this, [this, p, edit] {
-        const QString filter = tr("Mallas OBJ (*.obj);;Todos los archivos (*)");
-        QString file = p->type == ParamType::FileOpen ? QFileDialog::getOpenFileName(this, text(p->label), edit->text(), filter)
-                                                      : QFileDialog::getSaveFileName(this, text(p->label), edit->text(), filter);
-        if (file.isEmpty()) return;
-        if (p->type == ParamType::FileSave) file = withSuffix(this, file, "obj");
+        const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text(), p->image)
+                                                            : QFileDialog::getOpenFileName(this, text(p->label), edit->text(),
+                                                                                           p->image ? imageFilter() : importFilter());
         if (file.isEmpty()) return;
         change(*p, file.toStdString());
         editor_.endStep();
@@ -263,17 +337,52 @@ void PropertiesPanel::rebuild() {
         layout->addWidget(title);
         layout->addWidget(description);
         layout->addSpacing(6);
-        const auto addLabel = [&](const QString& label, const std::string& help) {
+        const auto keyButton = [&](const ParamSpec& spec) {
+            const ParamSpec* p = &spec;
+            auto* key = new QToolButton;
+            key->setObjectName(text(spec.name) + ".key");
+            key->setAutoRaise(true);
+            key->setFocusPolicy(Qt::NoFocus);
+            key->setFixedSize(20, 18);
+            connect(key, &QToolButton::clicked, this, [this, p] {
+                const Node& n = *editor_.graph().find(node_);
+                const auto it = n.keys.find(p->name);
+                const bool here = it != n.keys.end() &&
+                                  std::any_of(it->second.begin(), it->second.end(), [&](const Keyframe& k) { return k.frame == frame_; });
+                const ParamValue value = paramsAt(n, frame_).at(p->name);
+                editor_.edit(here ? tr("Quitar clave") : tr("Poner clave"), [&](Graph& g) {
+                    if (here) g.removeKey(node_, p->name, frame_);
+                    else g.setKey(node_, p->name, frame_, value);
+                });
+            });
+            refreshers_.push_back([this, key, p](const Node& n) {
+                const auto it = n.keys.find(p->name);
+                const bool animated = it != n.keys.end();
+                const bool here = animated && std::any_of(it->second.begin(), it->second.end(),
+                                                          [&](const Keyframe& k) { return k.frame == frame_; });
+                key->setText(here ? "◆" : "◇");
+                key->setStyleSheet(QString("QToolButton { border: none; padding: 0; color: %1; }")
+                                       .arg((animated ? theme::warning : theme::muted).name()));
+                key->setToolTip(here ? PropertiesPanel::tr("Quitar la clave de este fotograma")
+                                     : PropertiesPanel::tr("Fijar el valor en este fotograma para animarlo"));
+            });
+            return key;
+        };
+        const auto addLabel = [&](const QString& label, const std::string& help, const ParamSpec* spec = nullptr) {
             auto* l = new QLabel(label);
             l->setStyleSheet("color: #b9bdc6;");
             l->setToolTip(text(help).toHtmlEscaped());
             layout->addSpacing(5);
-            layout->addWidget(l);
+            if (!spec || !Graph::canAnimate(spec->type)) return layout->addWidget(l);
+            auto* row = new QHBoxLayout;
+            row->addWidget(l, 1);
+            row->addWidget(keyButton(*spec));
+            layout->addLayout(row);
         };
         addLabel(tr("Nombre"), {});
         layout->addWidget(name);
         for (const ParamSpec& spec : type.params) {
-            if (spec.type != ParamType::Bool) addLabel(text(spec.label), spec.help);
+            if (spec.type != ParamType::Bool) addLabel(text(spec.label), spec.help, &spec);
             else layout->addSpacing(5);
             QWidget* control = makeControl(spec);
             if (!spec.help.empty()) control->setToolTip(text(spec.help).toHtmlEscaped());
@@ -300,7 +409,9 @@ void PropertiesPanel::refresh() {
     }
     if (!node) return;
     refreshing_ = true;
-    for (const auto& update : refreshers_) update(*node);
+    Node shown = *node;
+    shown.params = paramsAt(*node, frame_);
+    for (const auto& update : refreshers_) update(shown);
     refreshing_ = false;
 }
 

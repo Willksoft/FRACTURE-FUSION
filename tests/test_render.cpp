@@ -1,6 +1,8 @@
 #include "cook_helpers.h"
 
+#include "ff/look.h"
 #include "ff/render/offscreen.h"
+#include "ff/texture.h"
 #include "ff/voronoi.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -208,6 +210,58 @@ TEST_CASE("render: guardar la imagen produce un PNG", "[render]") {
     CHECK_THROWS(savePng({1, 1, {0, 0, 0, 0}}, dir.path / "no" / "a.png"));
 }
 
+TEST_CASE("render: la malla lleva las coordenadas y la capa de su imagen", "[render]") {
+    TempDir dir;
+    savePng({1, 1, {255, 0, 0, 255}}, dir.path / "r.png");
+    savePng({1, 1, {0, 0, 255, 255}}, dir.path / "a.png");
+    const auto with = [&](const char* file, Vec3 at) {
+        Geometry g = unitCube(at);
+        Material m;
+        m.texture = textures::add(dir.path / file);
+        setMaterial(g, m, "all");
+        return g;
+    };
+    Geometry g = with("r.png", Vec3(0, 0, 0));
+    g.append(with("a.png", Vec3(2, 0, 0)));
+    g.append(unitCube(Vec3(4, 0, 0)));
+    const RenderMesh mesh = buildRenderMesh(g);
+    REQUIRE(mesh.textures.size() == 2);
+    std::set<int> layers;
+    float widest = 0;
+    for (const RenderVertex& v : mesh.triangles) {
+        layers.insert(v.normal[3]);
+        if (v.normal[3] == 1) widest = std::max(widest, v.uv[0]);
+    }
+    CHECK(layers == std::set<int>{0, 1, 2});
+    CHECK_THAT(widest, WithinAbs(0.5, 1e-5));
+    CHECK(buildRenderMesh(g, {.color = ColorMode::Pieces}).textures.empty());
+}
+
+TEST_CASE("render: la vista 3D enseña las imágenes de los materiales", "[render]") {
+    NEEDS_VULKAN();
+    TempDir dir;
+    savePng({2, 1, {255, 0, 0, 255, 0, 0, 255, 255}}, dir.path / "dos.png");
+    savePng({3, 5, std::vector<uint8_t>(60, 255)}, dir.path / "blanca.png");  // otro tamaño, no potencia de dos
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("box")}, {"fit", true}}, {b.add("box")}));
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.texture = textures::add(dir.path / "blanca.png");
+    Geometry other = unitCube(Vec3(0, 5, 0));
+    setMaterial(other, m, "all");
+    m.texture = textures::add(dir.path / "dos.png");
+    setMaterial(g, m, "all");
+    other.append(g);
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;
+    camera.distance = 3;
+    const Image im = renderer->render(buildRenderMesh(other), camera, 64, 64, {.grid = false});
+    const uint8_t *left = im.pixel(26, 32), *right = im.pixel(38, 32);
+    CHECK(left[0] > left[2] + 60);
+    CHECK(right[2] > right[0] + 60);
+}
+
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {
     // Las pruebas anteriores comparten dispositivo; aquí se revisa todo lo que han hecho.
     NEEDS_VULKAN();
@@ -219,4 +273,44 @@ TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {
         SKIP("Las capas de validación no están instaladas");
     }
     for (const auto& message : renderer->validationMessages()) FAIL_CHECK(message);
+}
+
+TEST_CASE("el humo tapa lo de detrás y el fuego brilla", "[render]") {
+    NEEDS_VULKAN();
+    const auto cloud = [](float density, uint8_t heat) {
+        Volume v;
+        v.size = {16, 16, 16};
+        v.voxel = 0.125f;
+        v.origin = Vec3::Constant(-1);
+        v.density.assign(4096, 65535);
+        v.heat.assign(4096, heat);
+        v.densityScale = density;
+        v.color = Vec3(1, 1, 1);
+        Geometry g;
+        g.volumes = {std::make_shared<Volume>(v)};
+        return buildRenderMesh(g);
+    };
+    OrbitCamera camera;
+    const RenderMesh thick = cloud(5, 0), thin = cloud(0, 0), hot = cloud(0, 255);
+    CHECK(thick.bounds.size().isApprox(Vec3::Constant(2)));
+    camera.frame(thick.bounds, 1);
+    const ViewOptions plain{false, false};
+    const Image empty = renderer->render(RenderMesh{}, camera, 64, 64, plain), smoke = renderer->render(thick, camera, 64, 64, plain),
+                nothing = renderer->render(thin, camera, 64, 64, plain), fire = renderer->render(hot, camera, 64, 64, plain);
+    CHECK(smoke.pixel(32, 32)[1] > empty.pixel(32, 32)[1] + 40);
+    CHECK(sameColor(smoke.pixel(1, 1), empty.pixel(1, 1), 2));
+    CHECK(nothing.rgba == empty.rgba);
+    CHECK(fire.pixel(32, 32)[0] > 240);
+    // Un objeto delante no queda tapado; uno detrás, sí.
+    const auto wallAt = [&](float side) {
+        Bench b;
+        const Vec3 toCamera = camera.position().normalized();
+        RenderMesh m = buildRenderMesh(b.geometry(b.add("box", {{"center", Vec3(toCamera * side)}, {"size", Vec3(0.5f, 0.5f, 0.5f)}})));
+        const Image alone = renderer->render(m, camera, 64, 64, plain);
+        m.volumes = thick.volumes;
+        return sameColor(renderer->render(m, camera, 64, 64, plain).pixel(32, 32), alone.pixel(32, 32), 3);
+    };
+    CHECK(wallAt(2.3f));
+    CHECK_FALSE(wallAt(-2.3f));
+    for (const auto& m : renderer->validationMessages()) FAIL_CHECK(m);
 }

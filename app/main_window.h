@@ -8,10 +8,17 @@
 #include <QTimer>
 
 class QLabel;
+class QStackedWidget;
 
 namespace ff {
 
+/// Donde cada persona pone sus nodos en Python.
+QString extensionFolder();
+
 class PropertiesPanel;
+class RenderWindow;
+class TimelineBar;
+class PictureView;
 class Viewport;
 
 class MainWindow : public QMainWindow {
@@ -21,14 +28,20 @@ public:
     ~MainWindow() override;
 
     void newProject();
-    bool openFile(const std::filesystem::path& path);
+    /// `trusted`: el código que traiga se ejecuta sin preguntar.
+    bool openFile(const std::filesystem::path& path, bool trusted = false);
+    /// Avisa de las extensiones que no se han podido cargar.
+    void showExtensionProblems(const std::vector<std::string>& problems);
     bool saveFile(const std::filesystem::path& path);
 
     Editor& editor() { return editor_; }
     NodeScene& scene() { return *scene_; }
     NodeView& nodeView() { return *nodeView_; }
     PropertiesPanel& properties() { return *properties_; }
+    PictureView& pictureView() { return *pictureView_; }
     Viewport& viewport() { return *viewport_; }
+    TimelineBar& timeline() { return *timeline_; }
+    RenderWindow& renderWindow() { return *render_; }
     CookController& cooking() { return cooking_; }
 
 protected:
@@ -41,6 +54,7 @@ private:
     void onCooked(const CookOutput& output);
     void showReport();
     void showBusy();
+    void showKeys();
     /// Aplica lo que se esté escribiendo en el panel de propiedades.
     void commitTyping();
     void updateTitle();
@@ -50,7 +64,9 @@ private:
     bool saveAs();
     void open();
     void openExample(const QString& resource);
-    void exportNode(NodeId node, bool askPath);
+    /// Los ejemplos van dentro del programa: copia fuera las imágenes que usan.
+    void unpackImages(const QString& opened);
+    void exportNode(NodeId node, bool askPath, bool animation = false);
     void showProblem(const QString& title, const QString& text);
 
     Editor editor_;
@@ -59,6 +75,11 @@ private:
     NodeView* nodeView_;
     PropertiesPanel* properties_;
     Viewport* viewport_;
+    PictureView* pictureView_;  ///< Ocupa el lugar de la vista 3D cuando el resultado es una imagen.
+    QStackedWidget* views_;
+    TimelineBar* timeline_;
+    RenderWindow* render_;
+    std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.
     QLabel *status_, *busyLabel_;
     QAction *undo_, *redo_;
     QTimer busyTimer_;

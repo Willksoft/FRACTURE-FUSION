@@ -10,6 +10,10 @@ QColor categoryColor(const std::string& category) {
     if (category == "Crear") return {0x5b, 0xa8, 0xff};
     if (category == "Modificar") return {0x9d, 0x8c, 0xff};
     if (category == "Destruir") return accent;
+    if (category == "Simular") return {0x3f, 0xc6, 0xc0};
+    if (category == "Aspecto") return {0xf2, 0x6d, 0x9b};
+    if (category == "Composición") return {0xb5, 0xd6, 0x5c};
+    if (category == "Extensiones") return {0xe8, 0xc5, 0x47};
     if (category == "Archivos") return good;
     return {0x8f, 0x96, 0xa3};
 }
@@ -43,9 +47,9 @@ void apply(QApplication& app) {
         QStatusBar { background: #1a1b1e; color: #9a9faa; }
         QStatusBar::item { border: none; }
         QToolTip { background: #2a2c32; color: #e4e6ea; border: 1px solid #3a3d45; padding: 5px; }
-        QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
+        QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
             background: #17181b; border: 1px solid #3a3d45; border-radius: 4px; padding: 4px 6px; min-height: 18px; }
-        QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #ff8a3d; }
+        QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #ff8a3d; }
         QPushButton { background: #2f3239; border: 1px solid #454953; border-radius: 4px; padding: 6px 12px; }
         QPushButton:hover { background: #3a3d45; }
         QPushButton:pressed { background: #26282d; }

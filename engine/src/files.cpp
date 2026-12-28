@@ -48,4 +48,18 @@ void writeFileSafely(const std::filesystem::path& path, std::string_view content
     }
 }
 
+std::filesystem::path numberedFile(const std::filesystem::path& path, int frame) {
+    std::string name = toUtf8(path.filename());
+    const size_t first = name.find('#');
+    const size_t end = first == std::string::npos ? first : name.find_first_not_of('#', first);
+    const size_t width = first == std::string::npos ? 4 : std::min(end, name.size()) - first;
+    std::string number = std::to_string(frame);
+    if (number.size() < width) number.insert(0, width - number.size(), '0');
+    if (first != std::string::npos) {
+        name.replace(first, width, number);
+        return path.parent_path() / fromUtf8(name);
+    }
+    return path.parent_path() / fromUtf8(toUtf8(path.stem()) + "_" + number + toUtf8(path.extension()));
+}
+
 }  // namespace ff

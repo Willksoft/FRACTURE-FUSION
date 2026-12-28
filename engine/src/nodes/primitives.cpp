@@ -90,6 +90,62 @@ Geometry makeGrid(CookContext& c) {
     return Geometry::fromPolygons(std::move(points), std::move(starts), std::move(vertices));
 }
 
+Geometry makeCylinder(CookContext& c) {
+    const int segments = c.getInt("segments"), rings = c.getInt("rings");
+    const double low = c.getFloat("radius"), high = c.getFloat("top_radius"), height = c.getFloat("height");
+    const Vec3 center = c.getVec3("center");
+    const bool caps = c.getBool("caps");
+
+    std::vector<Vec3> points;
+    std::vector<int32_t> starts{0}, vertices, first;
+    // Un extremo sin radio es un solo punto: la punta de un cono.
+    const auto isTip = [&](int r) { return (r == 0 && low == 0) || (r == rings && high == 0); };
+    for (int r = 0; r <= rings; ++r) {
+        const double t = double(r) / rings, radius = low + (high - low) * t;
+        first.push_back(int32_t(points.size()));
+        for (int s = 0; s < (isTip(r) ? 1 : segments); ++s) {
+            const double around = 2 * kPi * s / segments;
+            points.push_back(center + Vec3d(radius * std::cos(around), (t - 0.5) * height, -radius * std::sin(around)).cast<float>());
+        }
+    }
+    const auto at = [&](int r, int s) { return first[size_t(r)] + (isTip(r) ? 0 : s % segments); };
+    if (low == 0 && high == 0) throw CookError("Al menos un extremo debe tener radio");
+    for (int r = 0; r < rings; ++r)
+        for (int s = 0; s < segments; ++s) {
+            vertices.push_back(at(r, s));
+            if (!isTip(r)) vertices.push_back(at(r, s + 1));
+            vertices.push_back(at(r + 1, s + 1));
+            if (!isTip(r + 1)) vertices.push_back(at(r + 1, s));
+            starts.push_back(int32_t(vertices.size()));
+        }
+    for (int r : {0, rings}) {
+        if (!caps || isTip(r)) continue;
+        for (int s = 0; s < segments; ++s) vertices.push_back(at(r, r == 0 ? segments - 1 - s : s));
+        starts.push_back(int32_t(vertices.size()));
+    }
+    return Geometry::fromPolygons(std::move(points), std::move(starts), std::move(vertices));
+}
+
+Geometry makeTorus(CookContext& c) {
+    const int segments = c.getInt("segments"), sides = c.getInt("sides");
+    const double radius = c.getFloat("radius"), thickness = c.getFloat("thickness");
+    const Vec3 center = c.getVec3("center");
+    std::vector<Vec3> points;
+    std::vector<int32_t> starts{0}, vertices;
+    for (int i = 0; i < segments; ++i)
+        for (int j = 0; j < sides; ++j) {
+            const double a = 2 * kPi * i / segments, b = 2 * kPi * j / sides, r = radius + thickness * std::cos(b);
+            points.push_back(center + Vec3d(r * std::cos(a), thickness * std::sin(b), r * std::sin(a)).cast<float>());
+        }
+    for (int i = 0; i < segments; ++i)
+        for (int j = 0; j < sides; ++j) {
+            const int i1 = (i + 1) % segments, j1 = (j + 1) % sides;
+            vertices.insert(vertices.end(), {i * sides + j, i * sides + j1, i1 * sides + j1, i1 * sides + j});
+            starts.push_back(int32_t(vertices.size()));
+        }
+    return Geometry::fromPolygons(std::move(points), std::move(starts), std::move(vertices));
+}
+
 }  // namespace
 
 void registerPrimitives(Registry& registry) {
@@ -115,6 +171,24 @@ void registerPrimitives(Registry& registry) {
                              ParamSpec::integer("columns", "Columnas", 10, 1, 200).limits(1, 2000),
                              ParamSpec::integer("rows", "Filas", 10, 1, 200).limits(1, 2000)},
                   .cook = makeGrid, .externalKey = {}});
+    registry.add({.id = "cylinder", .label = "Cilindro", .category = category::create,
+                  .description = "Cilindro, tubo abierto o cono, si un radio es cero.", .inputs = {},
+                  .params = {ParamSpec::real("radius", "Radio de abajo", 0.5, 0, 5).limits(0, 1e5),
+                             ParamSpec::real("top_radius", "Radio de arriba", 0.5, 0, 5).limits(0, 1e5),
+                             ParamSpec::real("height", "Altura", 1, 0.1, 10).limits(1e-3, 1e5),
+                             ParamSpec::vector("center", "Centro", Vec3(0, 0, 0), -5, 5),
+                             ParamSpec::integer("segments", "Lados", 32, 3, 128).limits(3, 4000),
+                             ParamSpec::integer("rings", "Divisiones de altura", 1, 1, 50).limits(1, 2000),
+                             ParamSpec::boolean("caps", "Tapas", true)},
+                  .cook = makeCylinder});
+    registry.add({.id = "torus", .label = "Rosquilla", .category = category::create,
+                  .description = "Anillo cerrado, de sección circular.", .inputs = {},
+                  .params = {ParamSpec::real("radius", "Radio", 1, 0.1, 5).limits(1e-3, 1e5),
+                             ParamSpec::real("thickness", "Radio del tubo", 0.3, 0.01, 2).limits(1e-4, 1e5),
+                             ParamSpec::vector("center", "Centro", Vec3(0, 0, 0), -5, 5),
+                             ParamSpec::integer("segments", "Divisiones", 48, 3, 200).limits(3, 2000),
+                             ParamSpec::integer("sides", "Lados del tubo", 16, 3, 64).limits(3, 1000)},
+                  .cook = makeTorus});
 }
 
 }  // namespace ff::nodes

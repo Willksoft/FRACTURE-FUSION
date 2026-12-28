@@ -1,5 +1,10 @@
 #include "ff/mesh_ops.h"
 
+#include "ff/nearest.h"
+#include "parallel.h"
+
+#include <cmath>
+
 #include <algorithm>
 #include <numeric>
 
@@ -163,6 +168,108 @@ Pieces connectedPieces(const Geometry& geometry) {
         pieces.ofPrim.push_back(prim.empty() ? 0 : pieces.ofPoint[size_t(prim[0])]);
     }
     return pieces;
+}
+
+std::vector<Vec3> cornerNormals(const Geometry& g, const TriMesh& mesh, float smoothAngle) {
+    const auto& points = g.positions();
+    const auto* insides = g.prims.find<int32_t>(attr::inside);
+    const auto isInside = [&](size_t prim) { return insides && (*insides)[prim] != 0; };
+
+    // Normal de cada cara, con longitud proporcional a su área.
+    std::vector<Vec3> weighted(g.primCount()), normals(g.primCount());
+    parallelFor(g.primCount(), 256, [&](size_t i) {
+        const auto prim = g.prim(i);
+        Vec3d n = Vec3d::Zero();
+        for (size_t k = 1; k + 1 < prim.size(); ++k) {
+            const Vec3d a = points[size_t(prim[0])].cast<double>();
+            n += (points[size_t(prim[k])].cast<double>() - a).cross(points[size_t(prim[k + 1])].cast<double>() - a);
+        }
+        const double length = n.norm();
+        weighted[i] = n.cast<float>();
+        normals[i] = length > 0 ? Vec3((n / length).cast<float>()) : Vec3(0, 1, 0);
+    });
+
+    // Caras que tocan cada punto, en una lista compacta.
+    std::vector<int32_t> firstPrim(points.size() + 1, 0), primsOf(g.vertexCount());
+    for (int32_t v : g.vertices()) ++firstPrim[size_t(v) + 1];
+    for (size_t i = 1; i < firstPrim.size(); ++i) firstPrim[i] += firstPrim[i - 1];
+    {
+        std::vector<int32_t> next(firstPrim.begin(), firstPrim.end() - 1);
+        for (size_t i = 0; i < g.primCount(); ++i)
+            for (int32_t v : g.prim(i)) primsOf[size_t(next[size_t(v)]++)] = int32_t(i);
+    }
+
+    const float smoothest = std::cos(smoothAngle * float(kPi) / 180);
+    const auto cornerNormal = [&](size_t prim, int32_t point) {
+        if (isInside(prim)) return normals[prim];  // los cortes son planos
+        Vec3 sum = Vec3::Zero();
+        for (int32_t k = firstPrim[size_t(point)]; k < firstPrim[size_t(point) + 1]; ++k) {
+            const auto other = size_t(primsOf[size_t(k)]);
+            if (!isInside(other) && normals[other].dot(normals[prim]) >= smoothest) sum += weighted[other];
+        }
+        const float length = sum.norm();
+        return length > 0 ? Vec3(sum / length) : normals[prim];
+    };
+
+    std::vector<Vec3> corners(mesh.tris.size() * 3);
+    parallelFor(mesh.tris.size(), 256, [&](size_t t) {
+        for (size_t k = 0; k < 3; ++k) corners[3 * t + k] = cornerNormal(size_t(mesh.sourcePrim[t]), mesh.tris[t][k]);
+    });
+    return corners;
+}
+
+Geometry welded(const Geometry& g, float distance) {
+    const Nearest nearest(g);
+    std::vector<int32_t> target(g.pointCount(), -1), rows, index(g.pointCount(), -1);
+    for (size_t i = 0; i < target.size(); ++i) {
+        if (target[i] >= 0) continue;
+        index[i] = int32_t(rows.size());
+        rows.push_back(int32_t(i));
+        target[i] = int32_t(i);
+        for (int32_t j : nearest.pointsWithin(g.positions()[i], distance))
+            if (target[size_t(j)] < 0) target[size_t(j)] = int32_t(i);
+    }
+    std::vector<int32_t> starts{0}, vertices, primRows, face;
+    for (size_t i = 0; i < g.primCount(); ++i) {
+        face.clear();
+        for (int32_t v : g.prim(i)) {
+            const int32_t w = index[size_t(target[size_t(v)])];
+            if (face.empty() || face.back() != w) face.push_back(w);
+        }
+        while (face.size() > 1 && face.front() == face.back()) face.pop_back();
+        std::vector<int32_t> distinct = face;
+        std::sort(distinct.begin(), distinct.end());
+        if (std::unique(distinct.begin(), distinct.end()) - distinct.begin() < 3) continue;
+        vertices.insert(vertices.end(), face.begin(), face.end());
+        starts.push_back(int32_t(vertices.size()));
+        primRows.push_back(int32_t(i));
+    }
+    Geometry out;
+    out.points = g.points.gather(rows);
+    out.setTopology(std::move(starts), std::move(vertices));
+    out.prims = g.prims.gather(primRows);
+    out.detail = g.detail;
+    out.volumes = g.volumes;
+    return out;
+}
+
+AttributeTable mixed(const AttributeTable& table, const RowMix& mix) {
+    std::vector<int32_t> firsts(mix.size(), -1);
+    for (size_t i = 0; i < firsts.size(); ++i)
+        if (mix.starts[i] < mix.starts[i + 1]) firsts[i] = mix.rows[size_t(mix.starts[i])];
+    AttributeTable out = table.gather(firsts);
+    const auto blend = [&]<class T>(const std::vector<T>& from, std::vector<T>& to, T zero) {
+        parallelFor(to.size(), 2048, [&](size_t i) {
+            T sum = zero;
+            for (auto k = size_t(mix.starts[i]); k < size_t(mix.starts[i + 1]); ++k) sum += mix.weights[k] * from[size_t(mix.rows[k])];
+            to[i] = sum;
+        });
+    };
+    for (const std::string& name : table.names()) {
+        if (const auto* f = table.find<float>(name)) blend(*f, out.edit<float>(name), 0.f);
+        if (const auto* v = table.find<Vec3>(name)) blend(*v, out.edit<Vec3>(name), Vec3(Vec3::Zero()));
+    }
+    return out;
 }
 
 }  // namespace ff

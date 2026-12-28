@@ -1,13 +1,17 @@
 // Línea de comandos: abre proyectos, los calcula, los exporta y los dibuja sin ventana.
 #include "ff/cooker.h"
 #include "ff/files.h"
-#include "ff/obj_io.h"
+#include "ff/mesh_io.h"
 #include "ff/project_io.h"
 #include "ff/render/offscreen.h"
+#include "ff/render/path_tracer.h"
+#include "ff/render/render_nodes.h"
+#include "ff/script.h"
 
 #include <charconv>
 #include <iostream>
 #include <map>
+#include <optional>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -22,13 +26,20 @@ constexpr const char* kUsage =
     "Uso:\n"
     "  ffusion-cli nodes                              Lista los nodos y sus parámetros\n"
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
-    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría\n"
-    "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen\n"
+    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl o ply) o la imagen (png, jpg o hdr)\n"
+    "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
     "  --set NODO.PARÁMETRO=VALOR Cambia un valor sin tocar el proyecto (X,Y,Z en vectores)\n"
+    "  --frame N                  Fotograma de la animación (1 si no se indica)\n"
+    "  --frames A-B               Varios fotogramas, en archivos numerados\n"
     "  --size ANCHOxALTO          Tamaño de la imagen (1280x720 si no se indica)\n"
+    "  --final                    Render final, con luces y materiales (no usa la tarjeta gráfica)\n"
+    "  --samples N                Calidad del render final (64 si no se indica)\n"
+    "  --no-denoise               Deja el grano del render final sin limpiar\n"
+    "  --allow-scripts            Ejecuta el código Python que traiga el proyecto\n"
+    "  --extensions CARPETA       Carga los nodos en Python de esa carpeta\n"
     "  --pieces                   Pinta cada pieza de un color\n"
     "  --wire                     Dibuja también las aristas\n";
 
@@ -49,7 +60,10 @@ struct Arguments {
     std::string command, project, output, node;
     std::vector<std::string> sets;
     int width = 1280, height = 720;
-    bool pieces = false, wire = false;
+    int firstFrame = 1, lastFrame = 1;
+    int samples = 64;
+    bool pieces = false, wire = false, final = false, denoise = true, scripts = false;
+    std::vector<std::string> extensions;
 };
 
 Arguments parseArguments(const std::vector<std::string>& args) {
@@ -65,7 +79,21 @@ Arguments parseArguments(const std::vector<std::string>& args) {
         if (arg == "-o") a.output = next();
         else if (arg == "--node") a.node = next();
         else if (arg == "--set") a.sets.push_back(next());
-        else if (arg == "--pieces") a.pieces = true;
+        else if (arg == "--frame") a.firstFrame = a.lastFrame = parseNumber<int>(next());
+        else if (arg == "--frames") {
+            const std::string& range = next();
+            const size_t dash = range.find('-');
+            if (dash == std::string::npos) throw UsageError("Los fotogramas se escriben como 1-120");
+            a.firstFrame = parseNumber<int>(std::string_view(range).substr(0, dash));
+            a.lastFrame = parseNumber<int>(std::string_view(range).substr(dash + 1));
+        } else if (arg == "--final") a.final = true;
+        else if (arg == "--allow-scripts") a.scripts = true;
+        else if (arg == "--extensions") a.extensions.push_back(next());
+        else if (arg == "--no-denoise") a.denoise = false;
+        else if (arg == "--samples") {
+            a.samples = parseNumber<int>(next());
+            if (a.samples < 1) throw UsageError("Hace falta al menos una muestra");
+        } else if (arg == "--pieces") a.pieces = true;
         else if (arg == "--wire") a.wire = true;
         else if (arg == "--size") {
             const std::string& size = next();
@@ -77,6 +105,7 @@ Arguments parseArguments(const std::vector<std::string>& args) {
         else if (a.project.empty()) a.project = arg;
         else throw UsageError("Sobra «" + arg + "»");
     }
+    if (a.firstFrame < 1 || a.lastFrame < a.firstFrame) throw UsageError("Los fotogramas empiezan en 1 y van en orden");
     return a;
 }
 
@@ -129,6 +158,9 @@ int run(const std::vector<std::string>& args) {
         return 0;
     }
     const Arguments a = parseArguments(args);
+    registerRenderNodes();
+    for (const auto& folder : a.extensions)
+        for (const auto& problem : loadExtensions(fromUtf8(folder))) std::cerr << "aviso: " << problem << "\n";
     if (a.command == "nodes") {
         listNodes();
         return 0;
@@ -141,31 +173,54 @@ int run(const std::vector<std::string>& args) {
     const auto path = fromUtf8(a.project);
     LoadedProject project = loadProject(path);
     for (const auto& warning : project.warnings) std::cerr << "aviso: " << warning << "\n";
+    project.graph.allowScripts(a.scripts);
+    if (hasScripts(project.graph) && !a.scripts)
+        std::cerr << "aviso: el proyecto trae código Python; para ejecutarlo, añade --allow-scripts\n";
     for (const auto& set : a.sets) applySet(project.graph, set);
     const NodeId target = a.node.empty() ? project.graph.displayNode() : findNode(project.graph, a.node);
     if (target == kNoNode) throw UsageError("El proyecto no tiene ningún nodo que mostrar");
 
-    const CookResult result = Cooker().cook(project.graph, target, std::filesystem::absolute(path).parent_path());
-    std::ostream& log = a.command == "info" ? std::cout : std::cerr;
-    for (const auto& [id, report] : result.reports) {
-        const std::string name = project.graph.find(id)->name;
-        if (report.state == NodeReport::State::Error) log << "error en «" << name << "»: " << report.message << "\n";
-        else if (report.state == NodeReport::State::Warning) log << "aviso en «" << name << "»: " << report.message << "\n";
-        if (a.command == "info" && report.state != NodeReport::State::Blocked && report.state != NodeReport::State::Error)
-            std::cout << name << ": " << report.points << " puntos, " << report.prims << " caras, " << report.milliseconds << " ms\n";
+    const auto folder = std::filesystem::absolute(path).parent_path();
+    Cooker cooker;
+    std::optional<OffscreenRenderer> renderer;
+    OrbitCamera camera;
+    const RenderMeshOptions look{.color = a.pieces ? ColorMode::Pieces : ColorMode::Material};
+    if (a.command == "render") {
+        // El encuadre es el del primer fotograma, para que no salte durante la animación.
+        const CookResult start = cooker.cook(project.graph, target, folder, {}, 1);
+        if (!a.final && !(start.geometry && start.geometry->picture)) renderer.emplace();
+        if (start.geometry)
+            camera.frame(buildRenderMesh(*start.geometry, look).bounds, float(a.width) / float(std::max(a.height, 1)));
     }
-    if (!result.geometry) throw std::runtime_error("No se ha podido calcular el resultado");
-
-    if (a.command == "export") {
-        saveObj(*result.geometry, fromUtf8(a.output));
-    } else if (a.command == "render") {
-        const RenderMesh mesh = buildRenderMesh(*result.geometry, {.color = a.pieces ? ColorMode::Pieces : ColorMode::Material});
-        OffscreenRenderer renderer;
-        OrbitCamera camera;
-        camera.frame(mesh.bounds, float(a.width) / float(std::max(a.height, 1)));
-        savePng(renderer.render(mesh, camera, a.width, a.height, {.wireframe = a.wire}), fromUtf8(a.output));
+    for (int frame = a.firstFrame; frame <= a.lastFrame; ++frame) {
+        const CookResult result = cooker.cook(project.graph, target, folder, {}, frame);
+        std::ostream& log = a.command == "info" ? std::cout : std::cerr;
+        if (a.command == "info" && a.lastFrame > a.firstFrame) std::cout << "Fotograma " << frame << "\n";
+        for (const auto& [id, report] : result.reports) {
+            const std::string name = project.graph.find(id)->name;
+            if (report.state == NodeReport::State::Error) log << "error en «" << name << "»: " << report.message << "\n";
+            else if (report.state == NodeReport::State::Warning && frame == a.firstFrame)
+                log << "aviso en «" << name << "»: " << report.message << "\n";
+            if (a.command == "info" && report.state != NodeReport::State::Blocked && report.state != NodeReport::State::Error)
+                std::cout << name << ": ";
+            if (a.command == "info" && report.state != NodeReport::State::Blocked && report.state != NodeReport::State::Error) {
+                if (report.width) std::cout << "imagen de " << report.width << "x" << report.height << ", " << report.milliseconds << " ms\n";
+                else std::cout << report.points << " puntos, " << report.prims << " caras, " << report.milliseconds << " ms\n";
+            }
+        }
+        if (!result.geometry) throw std::runtime_error("No se ha podido calcular el resultado");
+        if (a.command == "info") continue;
+        auto file = fromUtf8(a.output);
+        if (a.lastFrame > a.firstFrame) file = numberedFile(file, frame);
+        if (a.command == "export") saveResult(*result.geometry, file);
+        else if (result.geometry->picture) savePicture(*result.geometry->picture, file);
+        else if (a.final) {
+            PathTracer tracer(result.geometry, camera, a.width, a.height);
+            while (tracer.samples() < a.samples) tracer.addSample();
+            savePng(tracer.image(a.denoise), file);
+        } else savePng(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), file);
+        std::cout << "Guardado: " << toUtf8(file) << "\n";
     }
-    if (a.command != "info") std::cout << "Guardado: " << a.output << "\n";
     return 0;
 }
 

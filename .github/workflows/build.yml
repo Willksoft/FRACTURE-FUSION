@@ -29,6 +29,7 @@ jobs:
       - name: Pruebas
         env:
           FF_REQUIRE_VULKAN: 1  # Mesa dibuja por software
+          FF_REQUIRE_PYTHON: 1
         run: ctest --preset linux -j4
 
   windows:
@@ -55,6 +56,8 @@ jobs:
           cmake --preset windows
       - run: cmake --build --preset windows --parallel
       - run: ctest --preset windows -j4
+        env:
+          FF_REQUIRE_PYTHON: 1
       - name: Preparar la carpeta
         run: |
           cmake --install build --config Release --prefix dist

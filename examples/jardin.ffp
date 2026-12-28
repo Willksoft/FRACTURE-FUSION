@@ -1,0 +1,251 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 13,
+  "timeline": {
+    "last": 120,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "terrain",
+      "name": "prado",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "style": "hills",
+        "resolution": 96,
+        "size": 14.0,
+        "height": 1.0,
+        "features": 1.2,
+        "detail": 4,
+        "erosion": 0.0,
+        "colors": false
+      }
+    },
+    {
+      "id": 2,
+      "type": "material",
+      "name": "tierra",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "color": [
+          0.16,
+          0.2,
+          0.07
+        ],
+        "roughness": 1.0
+      }
+    },
+    {
+      "id": 3,
+      "type": "grow",
+      "name": "hierba",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "count": 140000,
+        "length": 0.32,
+        "width": 0.016,
+        "segments": 4,
+        "gravity": 0.7
+      }
+    },
+    {
+      "id": 4,
+      "type": "sweep",
+      "name": "briznas",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "sides": 2
+      }
+    },
+    {
+      "id": 5,
+      "type": "lsystem",
+      "name": "ramas",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "center": [
+          0.5,
+          0.35,
+          -0.5
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "sweep",
+      "name": "corteza",
+      "position": [
+        220,
+        120
+      ],
+      "inputs": [
+        5
+      ],
+      "params": {
+        "sides": 10
+      }
+    },
+    {
+      "id": 7,
+      "type": "material",
+      "name": "madera",
+      "position": [
+        220,
+        240
+      ],
+      "inputs": [
+        6
+      ],
+      "params": {
+        "color": [
+          0.32,
+          0.21,
+          0.13
+        ],
+        "roughness": 0.9
+      }
+    },
+    {
+      "id": 8,
+      "type": "lsystem",
+      "name": "puntas",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "output": "leaves",
+        "center": [
+          0.5,
+          0.35,
+          -0.5
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "sphere",
+      "name": "hoja",
+      "position": [
+        660,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.5,
+        "segments": 6,
+        "rings": 4
+      }
+    },
+    {
+      "id": 10,
+      "type": "copy_to_points",
+      "name": "hojas",
+      "position": [
+        440,
+        120
+      ],
+      "inputs": [
+        9,
+        8
+      ],
+      "params": {
+        "variation": 0.4,
+        "scale": 1.3
+      }
+    },
+    {
+      "id": 11,
+      "type": "material",
+      "name": "otoño",
+      "position": [
+        440,
+        240
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "color": [
+          0.75,
+          0.32,
+          0.08
+        ],
+        "roughness": 0.6
+      }
+    },
+    {
+      "id": 12,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        2,
+        4,
+        7,
+        11
+      ],
+      "params": {}
+    },
+    {
+      "id": 13,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        12
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          1.5,
+          2.6,
+          10.5
+        ],
+        "target": [
+          0.4,
+          2.6,
+          0
+        ],
+        "fov": 40.0,
+        "sun_height": 30.0,
+        "ground": false
+      }
+    }
+  ]
+}

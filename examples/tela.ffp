@@ -1,0 +1,197 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 10,
+  "timeline": {
+    "last": 96,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.75,
+        "center": [
+          0,
+          1.05,
+          0
+        ],
+        "segments": 48,
+        "rings": 32
+      }
+    },
+    {
+      "id": 2,
+      "type": "cylinder",
+      "name": "base",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.9,
+        "top_radius": 0.9,
+        "height": 0.3,
+        "center": [
+          0,
+          0.15,
+          0
+        ],
+        "segments": 64
+      }
+    },
+    {
+      "id": 3,
+      "type": "merge",
+      "name": "obstáculos",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1,
+        2
+      ],
+      "params": {}
+    },
+    {
+      "id": 4,
+      "type": "grid",
+      "name": "paño",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size_x": 3.4,
+        "size_z": 3.4,
+        "columns": 90,
+        "rows": 90,
+        "center": [
+          0.1,
+          2.1,
+          0.05
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "cloth",
+      "name": "tela",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        4,
+        3
+      ],
+      "params": {
+        "thickness": 0.018,
+        "bend": 0.15
+      }
+    },
+    {
+      "id": 6,
+      "type": "subdivide",
+      "name": "suavizar",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        5
+      ],
+      "params": {}
+    },
+    {
+      "id": 7,
+      "type": "material",
+      "name": "terciopelo",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        6
+      ],
+      "params": {
+        "color": [
+          0.55,
+          0.03,
+          0.06
+        ],
+        "roughness": 0.55
+      }
+    },
+    {
+      "id": 8,
+      "type": "material",
+      "name": "piedra",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "color": [
+          0.8,
+          0.75,
+          0.65
+        ],
+        "roughness": 0.5
+      }
+    },
+    {
+      "id": 9,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        7,
+        8
+      ],
+      "params": {}
+    },
+    {
+      "id": 10,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        720
+      ],
+      "inputs": [
+        9
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          3.6,
+          3.0,
+          5.2
+        ],
+        "target": [
+          0,
+          0.75,
+          0
+        ],
+        "fov": 36.0
+      }
+    }
+  ]
+}

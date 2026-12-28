@@ -1,30 +1,47 @@
 #include "ff/cooker.h"
 
+#include "ff/animation.h"
 #include "hash.h"
 
+#include <algorithm>
 #include <chrono>
 #include <new>
+#include <set>
 
 namespace ff {
 namespace {
 
+void addValue(Hasher& h, const ParamValue& value) {
+    std::visit(
+        [&](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, std::string>)
+                h.add(std::string_view(v));
+            else if constexpr (std::is_same_v<T, Vec3>)
+                for (int i = 0; i < 3; ++i) h.add(double(v[i]));
+            else
+                h.add(double(v));
+        },
+        value);
+}
+
+/// Identifica la receta de un nodo y de todo lo que hay antes, sin el fotograma.
 uint64_t keyOf(const Node& node, const NodeType& type, const CookContext& context,
                const std::map<NodeId, uint64_t>& inputKeys) {
     Hasher h;
     h.add(std::string_view(node.type));
     for (const auto& [name, value] : node.params) {
         h.add(std::string_view(name));
-        std::visit(
-            [&](const auto& v) {
-                using T = std::decay_t<decltype(v)>;
-                if constexpr (std::is_same_v<T, std::string>)
-                    h.add(std::string_view(v));
-                else if constexpr (std::is_same_v<T, Vec3>)
-                    for (int i = 0; i < 3; ++i) h.add(double(v[i]));
-                else
-                    h.add(double(v));
-            },
-            value);
+        addValue(h, value);
+    }
+    h.add(uint64_t(node.keys.size()));
+    for (const auto& [name, keys] : node.keys) {
+        h.add(std::string_view(name));
+        h.add(uint64_t(keys.size()));
+        for (const Keyframe& k : keys) {
+            h.add(uint64_t(k.frame));
+            addValue(h, k.value);
+        }
     }
     h.add(uint64_t(node.inputs.size()));
     for (NodeId input : node.inputs) h.add(input == kNoNode ? 0 : inputKeys.at(input));
@@ -65,68 +82,185 @@ void Cooker::store(Entry entry) {
 void Cooker::clearCache() {
     entries_.clear();
     index_.clear();
+    simulations_.clear();
     used_ = 0;
 }
 
-CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem::path& baseDir,
-                        std::stop_token stop) {
-    CookResult result;
-    std::map<NodeId, std::shared_ptr<const Geometry>> done;
-    std::map<NodeId, uint64_t> keys;
+void Cooker::trimSimulations() {
+    // La más reciente se conserva siempre: es la que se está viendo.
+    size_t bytes = 0;
+    for (auto it = simulations_.begin(); it != simulations_.end();) {
+        bytes += it->simulation->byteSize();
+        if (it != simulations_.begin() && bytes > limit_) it = simulations_.erase(it);
+        else ++it;
+    }
+}
 
-    for (NodeId id : graph.upstream(target)) {
-        if (stop.stop_requested()) {
-            result.cancelled = true;
-            return result;
-        }
+struct Cooker::Run {
+    using GeometryPtr = std::shared_ptr<const Geometry>;
+
+    Cooker& cooker;
+    const Graph& graph;
+    const std::filesystem::path& baseDir;
+    std::stop_token stop;
+    CookResult& out;
+
+    struct Info {
+        uint64_t key = 0;     ///< Receta, sin el fotograma.
+        bool timed = false;   ///< El resultado cambia con el fotograma.
+        std::map<int, GeometryPtr> done;
+        std::map<int, std::string> warnings;
+    };
+    std::map<NodeId, Info> infos;
+
+    CookContext context(const ParamMap& params, std::vector<GeometryPtr> inputs, int frame) const {
+        return CookContext(params, std::move(inputs), baseDir, stop, {frame, graph.timeline().fps}, graph.scriptsAllowed());
+    }
+
+    void prepare(NodeId id) {
         const Node& node = *graph.find(id);
         const NodeType& type = graph.typeOf(node);
+        Info& info = infos[id];
+        std::map<NodeId, uint64_t> inputKeys;
+        info.timed = !node.keys.empty() || type.simulate || (type.usesTime && type.usesTime(node.params));
+        for (NodeId input : node.inputs)
+            if (input != kNoNode) {
+                inputKeys[input] = infos.at(input).key;
+                info.timed = info.timed || infos.at(input).timed;
+            }
+        info.key = keyOf(node, type, context(node.params, {}, 1), inputKeys);
+    }
+
+    std::vector<GeometryPtr> inputsAt(const Node& node, int frame) {
+        std::vector<GeometryPtr> inputs;
+        for (NodeId input : node.inputs) inputs.push_back(input == kNoNode ? nullptr : evaluate(input, frame));
+        return inputs;
+    }
+
+    /// Resultado de un nodo en un fotograma. Lanza CookError si no se puede calcular.
+    GeometryPtr evaluate(NodeId id, int frame) {
+        Info& info = infos.at(id);
+        const int slot = info.timed ? frame : 0;
+        if (const auto it = info.done.find(slot); it != info.done.end()) return it->second;
+        if (stop.stop_requested()) throw Cancelled{};
+        const Node& node = *graph.find(id);
+        const NodeType& type = graph.typeOf(node);
+        NodeReport& report = out.reports[id];
+
+        Hasher h;
+        h.add(info.key);
+        if (info.timed) {
+            h.add(uint64_t(frame));
+            h.add(uint64_t(graph.timeline().fps));
+        }
+        std::string warnings;
+        GeometryPtr geometry;
+        report.cached = false;
+        if (const Entry* hit = cooker.lookup(h.value())) {
+            report.cached = true;
+            geometry = hit->geometry;
+            warnings = hit->warnings;
+        } else {
+            const ParamMap params = paramsAt(node, frame);
+            auto inputs = inputsAt(node, frame);
+            const auto start = std::chrono::steady_clock::now();
+            if (type.simulate) {
+                SimEntry& sim = simulate(node, type, info.key, frame);
+                CookContext c = context(params, std::move(inputs), frame);
+                geometry = std::make_shared<const Geometry>(sim.simulation->result(c));
+                warnings = sim.warnings;
+            } else {
+                CookContext c = context(params, std::move(inputs), frame);
+                geometry = std::make_shared<const Geometry>(type.cook(c));
+                warnings = c.warnings();
+            }
+            report.milliseconds +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            cooker.store({h.value(), geometry, warnings, geometry->byteSize()});
+        }
+        // Una simulación larga pasa por muchos fotogramas; solo interesan los últimos.
+        if (info.timed && info.done.size() > 2) info.done.erase(info.done.begin());
+        info.warnings[slot] = std::move(warnings);
+        return info.done[slot] = geometry;
+    }
+
+    SimEntry& simulate(const Node& node, const NodeType& type, uint64_t recipe, int frame) {
+        Hasher h;
+        h.add(recipe);
+        h.add(uint64_t(graph.timeline().fps));
+        const uint64_t key = h.value();
+        auto& all = cooker.simulations_;
+        auto it = std::find_if(all.begin(), all.end(), [&](const SimEntry& s) { return s.key == key; });
+        if (it == all.end()) {
+            const ParamMap params = paramsAt(node, 1);
+            CookContext c = context(params, inputsAt(node, 1), 1);
+            auto simulation = type.simulate(c);
+            all.push_front({key, std::move(simulation), c.warnings(), 1});
+        } else {
+            all.splice(all.begin(), all, it);
+        }
+        // Las simulaciones de las que depende esta también se ponen al frente de
+        // la lista, así que se guarda la referencia y no la posición.
+        SimEntry& sim = all.front();
+        while (sim.frames < frame) {
+            if (stop.stop_requested()) throw Cancelled{};
+            const int next = sim.frames + 1;
+            const ParamMap params = paramsAt(node, next);
+            CookContext c = context(params, inputsAt(node, next), next);
+            try {
+                sim.simulation->step(c);
+            } catch (...) {
+                // A medio paso el estado no es fiable: habrá que empezar de nuevo.
+                all.remove_if([&](const SimEntry& s) { return s.key == key; });
+                throw;
+            }
+            ++sim.frames;
+            if (cooker.onSimulated) cooker.onSimulated(sim.frames);
+        }
+        return sim;
+    }
+};
+
+CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem::path& baseDir, std::stop_token stop,
+                        int frame) {
+    CookResult result;
+    frame = std::max(frame, 1);
+    Run run{*this, graph, baseDir, stop, result, {}};
+    std::set<NodeId> failed;
+    for (NodeId id : graph.upstream(target)) {
+        const Node& node = *graph.find(id);
         NodeReport& report = result.reports[id];
         const auto fail = [&](std::string message) {
             report.state = NodeReport::State::Error;
             report.message = std::move(message);
+            failed.insert(id);
         };
-
-        std::vector<std::shared_ptr<const Geometry>> inputs;
-        bool blocked = false;
-        for (NodeId input : node.inputs) {
-            inputs.push_back(input == kNoNode ? nullptr : done[input]);
-            blocked = blocked || (input != kNoNode && !inputs.back());
-        }
-        if (blocked) {
-            report.state = NodeReport::State::Blocked;
-            report.message = "Falla un nodo anterior";
-            continue;
-        }
-        if (auto missing = missingInput(node, type); !missing.empty()) {
-            fail(std::move(missing));
-            continue;
-        }
-
-        CookContext context(node.params, std::move(inputs), baseDir, stop);
         try {
-            const uint64_t key = keys[id] = keyOf(node, type, context, keys);
-            std::string warnings;
-            if (const Entry* hit = lookup(key)) {
-                report.cached = true;
-                done[id] = hit->geometry;
-                warnings = hit->warnings;
-            } else {
-                const auto start = std::chrono::steady_clock::now();
-                const auto geometry = std::make_shared<const Geometry>(type.cook(context));
-                report.milliseconds =
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-                done[id] = geometry;
-                warnings = context.warnings();
-                store({key, geometry, warnings, geometry->byteSize()});
+            run.prepare(id);
+            if (std::any_of(node.inputs.begin(), node.inputs.end(), [&](NodeId n) { return failed.contains(n); })) {
+                report.state = NodeReport::State::Blocked;
+                report.message = "Falla un nodo anterior";
+                failed.insert(id);
+                continue;
             }
-            report.points = done[id]->pointCount();
-            report.prims = done[id]->primCount();
-            if (!warnings.empty()) {
+            if (auto missing = missingInput(node, graph.typeOf(node)); !missing.empty()) {
+                fail(std::move(missing));
+                continue;
+            }
+            const auto geometry = run.evaluate(id, frame);
+            report.points = geometry->pointCount();
+            report.prims = geometry->primCount();
+            if (geometry->picture) {
+                report.width = geometry->picture->width;
+                report.height = geometry->picture->height;
+            }
+            if (auto& w = run.infos[id].warnings[run.infos[id].timed ? frame : 0]; !w.empty()) {
                 report.state = NodeReport::State::Warning;
-                report.message = std::move(warnings);
+                report.message = w;
             }
+            if (id == target) result.geometry = geometry;
         } catch (const Cancelled&) {
+            trimSimulations();
             result.cancelled = true;
             return result;
         } catch (const std::bad_alloc&) {
@@ -135,7 +269,18 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
             fail(e.what());
         }
     }
-    if (const auto it = done.find(target); it != done.end()) result.geometry = it->second;
+    // Aunque todo salga de la caché, se informa de hasta dónde está simulado.
+    if (result.geometry)
+        for (const auto& [id, info] : run.infos) {
+            if (!graph.typeOf(*graph.find(id)).simulate) continue;
+            Hasher h;
+            h.add(info.key);
+            h.add(uint64_t(graph.timeline().fps));
+            for (const SimEntry& s : simulations_)
+                if (s.key == h.value())
+                    result.simulatedTo = result.simulatedTo == 0 ? s.frames : std::min(result.simulatedTo, s.frames);
+        }
+    trimSimulations();
     return result;
 }
 
