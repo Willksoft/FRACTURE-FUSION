@@ -93,8 +93,8 @@ private:
     void keepVolume();
     void yield(float dt, float plastic);
     void pushFromAir(float dt, const SoftSettings& s);
-    void collide(const SoftSettings& s, const SoftObstacle& obstacle);
-    void separate();
+    void collide(const SoftSettings& s, const SoftObstacle& obstacle, const std::stop_token& stop);
+    void separate(const std::stop_token& stop);
     bool tearApart(float limit);
 
     std::vector<Vec3> before_;

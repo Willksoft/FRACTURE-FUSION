@@ -4,6 +4,9 @@
 #include "ff/mesh_io.h"
 #include "ff/picture.h"
 
+#include <chrono>
+#include <thread>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -416,4 +419,34 @@ TEST_CASE("Guardar imagen se ofrece para exportar") {
     REQUIRE(type);
     CHECK(type->exportsFile);
     CHECK(type->findParam("path")->image);
+}
+
+TEST_CASE("imagen: mover una imagen grande se puede cancelar", "[images]") {
+    Bench b;
+    const NodeId big = b.add("image_color", {{"width", 4000}, {"height", 3000}});
+    b.cook(big);
+    const NodeId tiny = b.add("image_transform", {{"scale", 0.01}}, {big});
+    std::stop_source stop;
+    std::chrono::steady_clock::time_point asked;
+    std::jthread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        asked = std::chrono::steady_clock::now();
+        stop.request_stop();
+    });
+    b.cooker.cook(b.graph, tiny, {}, stop.get_token());
+    later.join();
+    CHECK(std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(500));
+}
+
+TEST_CASE("imagen: reescribir un fotograma de una secuencia se nota", "[images]") {
+    TempDir dir;
+    for (const char* n : {"t_1.png", "t_2.png"}) savePng(Image{1, 1, {255, 0, 0, 255}}, dir.path / n);
+    Bench b;
+    const NodeId in = b.add("image_load", {{"path", toUtf8(dir.path / "t_1.png")}, {"sequence", true}});
+    const auto red = [&] { return b.cooker.cook(b.graph, in, {}, {}, 2).geometry->picture->color[0].x(); };
+    CHECK(red() == 1);
+    const auto folder = std::filesystem::last_write_time(dir.path);
+    savePng(Image{2, 1, {0, 0, 0, 255, 0, 0, 0, 255}}, dir.path / "t_2.png");
+    std::filesystem::last_write_time(dir.path, folder);
+    CHECK(red() == 0);
 }

@@ -97,6 +97,27 @@ std::filesystem::path sequenceFile(const std::filesystem::path& path, int frame)
     return numberedFile(path.parent_path() / fromUtf8(name + toUtf8(path.extension())), frame);
 }
 
+/// Resume las fechas de todas las imágenes de la secuencia: al calcular la clave
+/// de un nodo no se sabe qué fotograma se pedirá.
+uint64_t sequenceStamp(const std::filesystem::path& path) {
+    const auto pattern = [](const std::filesystem::path& p) {
+        std::string name = toUtf8(p.filename());
+        std::erase_if(name, [](char c) { return c == '#' || (c >= '0' && c <= '9'); });
+        return name;
+    };
+    const std::string wanted = pattern(path);
+    uint64_t sum = 0;
+    std::error_code error;
+    for (std::filesystem::directory_iterator it(path.parent_path(), error), end; !error && it != end; it.increment(error)) {
+        if (pattern(it->path()) != wanted) continue;
+        Hasher h;
+        h.add(toUtf8(it->path().filename()));
+        h.add(stampOf(it->path()));
+        sum += h.value();  // el orden de la carpeta no importa
+    }
+    return sum;
+}
+
 Vec4 over(const Vec4& a, const Vec4& b) { return a + b * (1 - std::clamp(a.w(), 0.f, 1.f)); }
 
 Geometry merge(CookContext& c) {
@@ -194,7 +215,7 @@ Geometry transform(CookContext& c) {
     back << std::cos(turn), -std::sin(turn), std::sin(turn), std::cos(turn);
     back /= scale;
     const Vec2 to = center + Vec2(move.x() * float(in.width), -move.y() * float(in.height));
-    return deliver(c, resampled(in, in.width, in.height, back, center - back * to));
+    return deliver(c, resampled(in, in.width, in.height, back, center - back * to, c.stopToken()));
 }
 
 Geometry resize(CookContext& c) {
@@ -206,7 +227,7 @@ Geometry resize(CookContext& c) {
     if (fit == "whole") step.setConstant(step.maxCoeff());
     else if (fit == "fill") step.setConstant(step.minCoeff());
     const Vec2 offset = (Vec2(float(in.width), float(in.height)) - step.cwiseProduct(Vec2(float(w), float(h)))) / 2;
-    return deliver(c, resampled(in, w, h, step.asDiagonal(), offset));
+    return deliver(c, resampled(in, w, h, step.asDiagonal(), offset, c.stopToken()));
 }
 
 /// Tamaño de lo que dibuja un nodo: el de la imagen conectada o el escrito.
@@ -291,13 +312,7 @@ void registerImages(Registry& registry) {
              return deliver(c, loadPicture(path));
          },
          .externalKey = [](const CookContext& c) {
-             uint64_t folder = 0;
-             if (c.getBool("sequence") && !c.getString("path").empty()) {
-                 // Volver a renderizar una secuencia cambia la fecha de su carpeta.
-                 std::error_code error;
-                 const auto time = std::filesystem::last_write_time(c.getPath("path").parent_path(), error);
-                 if (!error) folder = uint64_t(time.time_since_epoch().count());
-             }
+             const uint64_t folder = c.getBool("sequence") && !c.getString("path").empty() ? sequenceStamp(c.getPath("path")) : 0;
              Hasher h;
              h.add(filesKey(c, {"path"}));
              h.add(folder);

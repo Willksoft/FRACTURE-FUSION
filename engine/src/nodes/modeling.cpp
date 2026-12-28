@@ -249,6 +249,7 @@ Geometry repeat(CookContext& c) {
     for (size_t f = 0; f < facePiece.size(); ++f)
         if (!out.prim(f).empty()) facePiece[f] = pointPiece[size_t(out.prim(f)[0])];
     out.points.edit<int32_t>(attr::piece) = std::move(pointPiece);
+    separateCurves(out, g.pointCount());
     return out;
 }
 
@@ -257,13 +258,18 @@ Geometry mirror(CookContext& c) {
     const int axis = c.getString("axis") == "x" ? 0 : c.getString("axis") == "y" ? 1 : 2;
     const auto at = float(c.getFloat("position"));
     const float touch = 1e-5f * std::max(g.bounds().diagonal(), 1e-3f);
+    const auto* curve = g.points.find<int32_t>(attr::curve);
+    const auto* piece = g.points.find<int32_t>(attr::piece);
+    std::set<int32_t> joined;
     // Los puntos del plano se comparten entre las dos mitades, que quedan unidas.
+    // Los de las curvas no: cada una necesita los suyos, seguidos.
     std::vector<int32_t> pointRows, primRows, starts{0}, vertices, twin(g.pointCount());
     std::vector<Vec3> positions = g.positions();
     for (size_t i = 0; i < g.pointCount(); ++i) pointRows.push_back(int32_t(i));
     for (size_t i = 0; i < g.pointCount(); ++i) {
         Vec3 p = positions[i];
-        if (std::abs(p[axis] - at) <= touch) {
+        if (std::abs(p[axis] - at) <= touch && !(curve && (*curve)[i] >= 0)) {
+            if (piece) joined.insert((*piece)[i]);
             twin[i] = int32_t(i);
             continue;
         }
@@ -290,6 +296,17 @@ Geometry mirror(CookContext& c) {
     out.setTopology(std::move(starts), std::move(vertices));
     out.prims = g.prims.gather(primRows);
     out.detail = g.detail;
+    // El reflejo de una pieza es otra pieza, salvo que las dos se toquen en el plano.
+    if (piece && !piece->empty()) {
+        const auto free = uint32_t(*std::max_element(piece->begin(), piece->end())) + 1;
+        const auto renumber = [&](std::vector<int32_t>& ids, size_t from) {
+            for (size_t i = from; i < ids.size(); ++i)
+                if (!joined.contains(ids[i])) ids[i] = int32_t(uint32_t(ids[i]) + free);
+        };
+        renumber(out.points.edit<int32_t>(attr::piece), g.pointCount());
+        if (out.prims.find<int32_t>(attr::piece)) renumber(out.prims.edit<int32_t>(attr::piece), out.primCount() / 2);
+    }
+    separateCurves(out, g.pointCount());
     return out;
 }
 
@@ -392,6 +409,16 @@ Geometry remesh(CookContext& c) {
             for (int32_t v : out.prim(f)) p += out.positions()[size_t(v)] / float(out.prim(f).size());
             rows[f] = nearest.surface(p).prim;
         });
+        if (const auto* rest = g.points.find<Vec3>(attr::rest)) {
+            // Cada punto recuerda de qué lugar de la superficie original viene: ahí está su imagen.
+            std::vector<Vec3> origins(out.pointCount());
+            parallelFor(origins.size(), 256, [&](size_t i) {
+                const Nearest::Surface s = nearest.surface(out.positions()[i]);
+                origins[i].setZero();
+                for (size_t k = 0; k < 3; ++k) origins[i] += (*rest)[size_t(s.points[k])] * s.weights[Eigen::Index(k)];
+            });
+            out.points.edit<Vec3>(attr::rest) = std::move(origins);
+        }
         out.prims = g.prims.gather(rows);
         out.prims.remove(attr::piece);
     }

@@ -121,3 +121,43 @@ TEST_CASE("terreno: respeta el tamaño, se repite y la erosión lo desgasta", "[
     Bench other;
     CHECK(other.geometry(other.add("terrain", {{"resolution", 128}, {"erosion", 1.0}, {"size", 100.0}, {"height", 20.0}})).positions() == e.positions());
 }
+
+TEST_CASE("curvas: repetir, unir y reflejar no las empalma entre sí", "[growth]") {
+    Bench b;
+    const NodeId line = b.add("curve");
+    const auto faces = [&](NodeId in) { return b.geometry(b.add("sweep", {{"sides", 8}}, {in})).primCount(); };
+    const size_t one = faces(line);
+    REQUIRE(one > 0);
+    CHECK(faces(b.add("repeat", {{"count", 3}, {"translate", Vec3(3, 0, 0)}}, {line})) == 3 * one);
+    CHECK(faces(b.add("merge", {}, {line, b.add("transform", {{"translate", Vec3(3, 0, 0)}}, {line})})) == 2 * one);
+    CHECK(faces(b.add("mirror", {{"position", 5.0}}, {line})) == 2 * one);
+    CHECK(faces(b.add("copy_to_points", {}, {line, b.add("box")})) == 8 * one);
+    CHECK(faces(b.add("merge", {}, {b.add("box"), line})) == one);
+    CHECK(faces(b.add("merge", {}, {line, b.add("box")})) == one);
+}
+
+TEST_CASE("terreno: la lluvia nunca sale de las alturas que había", "[growth]") {
+    Bench b;
+    for (const auto& [resolution, rain] : {std::pair{16, 3.0}, {32, 3.0}, {64, 50.0}}) {
+        INFO(resolution);
+        const auto box = [&, n = resolution](double erosion) {
+            return b.geometry(b.add("terrain", {{"resolution", n}, {"erosion", erosion}})).bounds();
+        };
+        const Bounds before = box(0), after = box(rain);
+        CHECK(after.min.y() >= before.min.y() - 1e-3f);
+        CHECK(after.max.y() <= before.max.y() + 1e-3f);
+        CHECK(after.size().y() > 0.3f * before.size().y());
+    }
+}
+
+TEST_CASE("booleana: combinar con algo vacío", "[growth]") {
+    Bench b;
+    const NodeId box = b.add("box"), none = b.add("delete", {{"condition", "1"}}, {b.add("box")});
+    const auto faces = [&](const char* op, NodeId x, NodeId y) { return b.geometry(b.add("boolean", {{"operation", op}}, {x, y})).primCount(); };
+    CHECK(faces("union", box, none) == 6);
+    CHECK(faces("subtract", box, none) == 6);
+    CHECK(faces("intersect", box, none) == 0);
+    CHECK(faces("union", none, box) == 6);
+    CHECK(faces("subtract", none, box) == 0);
+    CHECK(faces("intersect", none, box) == 0);
+}

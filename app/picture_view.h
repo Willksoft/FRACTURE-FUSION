@@ -31,6 +31,7 @@ private:
     double scale() const;  ///< Píxeles de pantalla por píxel de la imagen.
 
     QImage image_;
+    QSize framed_;  ///< Tamaño de la última imagen, aunque ya no se vea.
     double zoom_ = 1;  ///< 1: la imagen entera.
     QPointF offset_, last_;
 };

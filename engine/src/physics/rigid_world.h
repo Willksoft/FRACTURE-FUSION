@@ -50,6 +50,8 @@ public:
     using Forces = std::function<void(const std::vector<PieceState>&, std::vector<Push>&)>;
     float mass(int32_t piece) const;
 
+    /// Lleva el obstáculo a su sitio de golpe, sin empujar.
+    void placeObstacle(const Eigen::Isometry3f& obstacle);
     /// Avanza un fotograma. El obstáculo se mueve hasta la posición indicada.
     void step(double seconds, const Eigen::Isometry3f& obstacle, const Forces& forces = {});
     std::vector<PieceState> state() const;

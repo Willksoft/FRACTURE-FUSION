@@ -1,5 +1,7 @@
 #include "cook_helpers.h"
 
+#include <chrono>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -155,4 +157,53 @@ TEST_CASE("cuerpos rígidos: lo ligero flota en el agua y lo pesado se hunde", "
     // La mitad de densa que el agua: queda medio hundida.
     CHECK(height(500) == Approx(2).margin(0.1));
     CHECK(height(3000) == Approx(0.25).margin(0.05));
+}
+
+namespace {
+/// Mueve un nodo en línea recta entre dos fotogramas.
+NodeId moving(Stage& s, NodeId in, Vec3 from, Vec3 to, int last) {
+    const NodeId t = s.add("transform", {{"translate", from}}, {in});
+    s.graph.setKey(t, "translate", 1, from);
+    s.graph.setKey(t, "translate", last, to);
+    return t;
+}
+}  // namespace
+
+TEST_CASE("tela: una lámina que sube la levanta sin que la atraviese", "[soft]") {
+    Stage s;
+    const NodeId plate = moving(s, s.sheet(0, 4, 4), Vec3(0, 0.4f, 0), Vec3(0, 1.6f, 0), 25);
+    const NodeId cloth = s.add("cloth", {{"ground", false}}, {s.sheet(0.6f, 12, 1), plate});
+    CHECK(s.at(cloth, 25).bounds().min.y() > 1.55f);
+}
+
+TEST_CASE("simulación: lo que se movió antes de empezar no golpea", "[soft]") {
+    Stage s;
+    const NodeId wall = moving(s, s.add("box"), Vec3(-5, 0.5f, 0), Vec3(3, 0.5f, 0), 20);
+    const NodeId ball = s.add("sphere", {{"radius", 0.4}, {"rings", 8}, {"segments", 12}, {"center", Vec3(0, 0.5f, 0)}});
+    for (const char* kind : {"soft_bodies", "rigid_bodies"}) {
+        INFO(kind);
+        const NodeId sim = s.add(kind, {{"start_frame", 20}}, {ball, wall});
+        CHECK(std::abs(s.at(sim, 23).bounds().center().x()) < 0.05f);
+    }
+    const NodeId flag = s.add("cloth", {{"pin", "corners"}, {"ground", false}, {"start_frame", 20}},
+                              {moving(s, s.sheet(3, 8), Vec3(0, 0, 0), Vec3(3, 0, 0), 20)});
+    CHECK(s.at(flag, 20).bounds().center().x() == Approx(3).margin(0.01));
+    CHECK(s.at(flag, 22).bounds().center().x() == Approx(3).margin(0.05));
+}
+
+TEST_CASE("cuerpo blando: muchos objetos no gastan memoria de más", "[soft]") {
+    Stage s;
+    const NodeId ball = s.add("sphere", {{"radius", 0.4}, {"rings", 16}, {"segments", 32}, {"center", Vec3(0, 1, 0)}});
+    const NodeId row = s.add("repeat", {{"count", 400}, {"translate", Vec3(1, 0, 0)}}, {ball});
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(s.at(s.add("soft_bodies", {{"detail", 1}}, {row}), 1).pointCount() == s.at(row, 1).pointCount());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+}
+
+TEST_CASE("tela: con mucho grosor y malla fina sigue siendo rápida", "[soft]") {
+    Stage s;
+    const NodeId ball = s.add("sphere", {{"radius", 0.5}, {"rings", 300}, {"segments", 300}, {"center", Vec3(0, 2, 0)}});
+    const auto start = std::chrono::steady_clock::now();
+    s.at(s.add("cloth", {{"thickness", 0.1}, {"substeps", 5}}, {ball}), 3);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
 }

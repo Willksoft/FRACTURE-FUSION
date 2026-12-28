@@ -46,6 +46,12 @@ struct Env {
     bool removed = false;
     int loops = 0;
     const CookContext* context = nullptr;
+    unsigned work = 0, patience = 256;  ///< Órdenes hechas, y cada cuántas se mira si hay que parar.
+
+    /// Se cuenta todo el trabajo, no el de cada elemento: muchos bucles cortos también tardan.
+    void tick() {
+        if (++work % patience == 0) context->checkCancelled();
+    }
 };
 
 double finite(double x) { return std::isfinite(x) ? x : 0; }
@@ -95,7 +101,10 @@ template <class Fn>
 struct FnStmt final : Stmt {
     Fn fn;
     explicit FnStmt(Fn f) : fn(std::move(f)) {}
-    Flow run(Env& e) const override { return fn(e); }
+    Flow run(Env& e) const override {
+        e.tick();
+        return fn(e);
+    }
 };
 template <class Fn>
 StmtPtr statement(Fn fn) { return std::make_unique<FnStmt<Fn>>(std::move(fn)); }
@@ -104,7 +113,7 @@ struct Program {
     std::vector<StmtPtr> body;
     ExprPtr condition;
     std::vector<Column> columns;
-    size_t variables = 0;
+    size_t variables = 0, length = 0;  ///< Cuántas variables, y cuántas piezas tiene el código.
     // Datos auxiliares, que solo se calculan si el código los usa.
     std::vector<Vec3> centers, normals;
     std::map<size_t, std::unique_ptr<Nearest>> nearest;
@@ -217,9 +226,13 @@ private:
 
     void finish() {
         out_.variables = variables_.size();
+        out_.length = tokens_.size();
+        if (std::count_if(out_.columns.begin(), out_.columns.end(), [](const Column& c) { return c.written; }) > 100)
+            throw CookError("El código cambia demasiados atributos. El máximo es 100");
         // Las columnas se piden al final: crear una puede mover las demás.
         for (Column& c : out_.columns)
             if (c.written) {
+                context_.checkCancelled();
                 const AttributeData* old = table().data(c.name);
                 const size_t same = c.type == 'f' ? 0 : c.type == 'v' ? 1 : 2;
                 if (old && old->index() != same) {
@@ -786,8 +799,8 @@ private:
     StmtPtr loop(ExprPtr test, StmtPtr step, StmtPtr body, int line) {
         return statement([test = std::move(test), step = std::move(step), body = std::move(body), line](Env& e) {
             while (!test || test->num(e) != 0) {
-                if (++e.loops % 1024 == 0) e.context->checkCancelled();
-                if (e.loops > kMaxLoops) fail(line, "este bucle no acaba, o da más de un millón de vueltas");
+                e.tick();
+                if (++e.loops > kMaxLoops) fail(line, "este bucle no acaba, o da más de un millón de vueltas");
                 const Flow f = body->run(e);
                 if (f == Flow::Break) break;
                 if (f == Flow::Done) return f;
@@ -989,11 +1002,14 @@ void forEachElement(CookContext& c, const Program& program, size_t count, const 
         Env e;
         e.columns = &program.columns;
         e.context = &c;
+        // Una orden larga puede costar tanto como muchas cortas.
+        e.patience = unsigned(std::clamp<size_t>(20000 / (program.length + 1), 1, 256));
         for (size_t i = block * kBlock; i < std::min(count, (block + 1) * kBlock); ++i) {
             e.vars.assign(program.variables, Vec3d::Zero());
             e.element = i;
             e.removed = false;
             e.loops = 0;
+            e.tick();
             fn(e, i);
         }
     });

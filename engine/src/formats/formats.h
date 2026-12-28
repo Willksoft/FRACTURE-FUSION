@@ -29,6 +29,8 @@ inline const Vec2 kNoUv = Vec2::Constant(std::numeric_limits<float>::quiet_NaN()
 Geometry assemble(Parts parts, const ImportOptions& options);
 
 void warn(const ImportOptions& options, std::string text);
+/// Anota un archivo del que depende el resultado, exista o no.
+void needs(const ImportOptions& options, const std::filesystem::path& file);
 
 /// Materiales distintos de una geometría y el que usa cada cara.
 struct Palette {

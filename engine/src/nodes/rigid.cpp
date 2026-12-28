@@ -94,12 +94,14 @@ public:
     }
 
     void step(CookContext& c) override {
+        Eigen::Isometry3f move = Eigen::Isometry3f::Identity();
+        if (c.hasInput(1)) move = rigidFit(obstacle_.positions(), c.input(1).positions());
         if (c.frame() <= startFrame_) {
+            // Lo que se mueve antes de empezar no golpea nada.
+            world_->placeObstacle(move);
             frames_.push_back(frames_.back());
             return;
         }
-        Eigen::Isometry3f move = Eigen::Isometry3f::Identity();
-        if (c.hasInput(1)) move = rigidFit(obstacle_.positions(), c.input(1).positions());
         if (c.hasInput(2) && c.input(2).primCount() > 0) world_->step(c.frameSeconds(), move, water(c));
         else world_->step(c.frameSeconds(), move);
         frames_.push_back(world_->state());

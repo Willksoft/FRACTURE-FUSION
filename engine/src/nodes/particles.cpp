@@ -290,6 +290,7 @@ Geometry copyToPoints(CookContext& c) {
     g.points.edit<int32_t>(attr::piece) = std::move(piece);
     g.prims.edit<int32_t>(attr::piece) = std::move(primPiece);
     if (velocity) g.points.edit<Vec3>(attr::velocity) = std::move(speeds);
+    separateCurves(g, n);
     return g;
 }
 

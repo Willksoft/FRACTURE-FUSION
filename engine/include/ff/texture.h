@@ -58,6 +58,8 @@ public:
     explicit TextureMap(const Geometry& geometry);
     const Vec3& rest(int32_t point) const { return (*rest_)[size_t(point)]; }
     Vec2 at(size_t prim, const Vec3& rest) const;
+    /// Lo mismo para las esquinas de un trozo de la cara, continuas entre sí.
+    void piece(size_t prim, std::span<const Vec3> rests, Vec2* out) const;
     /// Cada cuánto se repite la coordenada horizontal al dar la vuelta, o 0 si no da vueltas.
     float turnLength(size_t prim) const;
     /// Cierto en los polos, donde la coordenada horizontal no significa nada.

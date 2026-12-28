@@ -12,9 +12,10 @@ PictureView::PictureView(QWidget* parent) : QWidget(parent) { setMinimumSize(320
 
 void PictureView::setPicture(const Picture& picture) {
     const Image im = picture.image();
-    const QSize before = image_.size();
     image_ = QImage(im.rgba.data(), im.width, im.height, im.width * 4, QImage::Format_RGBA8888).copy();
-    if (image_.size() != before) fit();
+    // Tras corregir un error se conserva el encuadre.
+    if (image_.size() != framed_) fit();
+    framed_ = image_.size();
     update();
 }
 

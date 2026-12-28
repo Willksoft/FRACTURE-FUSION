@@ -105,7 +105,7 @@ std::vector<Vec4> focused(const Picture& p, float distance, float range, float r
     return out;
 }
 
-Picture resampled(const Picture& p, int width, int height, const Eigen::Matrix2f& matrix, const Vec2& offset) {
+Picture resampled(const Picture& p, int width, int height, const Eigen::Matrix2f& matrix, const Vec2& offset, const std::stop_token& stop) {
     Picture out(width, height);
     const float inf = std::numeric_limits<float>::infinity();
     if (!p.depth.empty()) out.depth.assign(out.color.size(), inf);
@@ -115,6 +115,7 @@ Picture resampled(const Picture& p, int width, int height, const Eigen::Matrix2f
     // Píxeles del original que separan dos lecturas: el borde se suaviza en ese ancho.
     const Vec2 step = (matrix.cwiseAbs() * Vec2(1.f / float(nx), 1.f / float(ny))).cwiseMax(1e-6f);
     tbb::parallel_for(0, height, [&](int y) {
+        if (stop.stop_requested()) return;
         for (int x = 0; x < width; ++x) {
             Vec4 sum = Vec4::Zero();
             for (int j = 0; j < ny; ++j)

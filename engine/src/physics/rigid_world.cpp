@@ -380,6 +380,12 @@ float RigidWorld::mass(int32_t piece) const {
     return shape ? shape->GetMassProperties().mMass : 0;
 }
 
+void RigidWorld::placeObstacle(const Eigen::Isometry3f& obstacle) {
+    if (impl_->obstacle.IsInvalid()) return;
+    impl_->physics.GetBodyInterface().SetPositionAndRotation(impl_->obstacle, JPH::RVec3(toJolt(Vec3(obstacle.translation()))),
+                                                            toJolt(Eigen::Quaternionf(obstacle.rotation()).normalized()), JPH::EActivation::DontActivate);
+}
+
 void RigidWorld::step(double seconds, const Eigen::Isometry3f& obstacle, const Forces& forces) {
     Impl& w = *impl_;
     auto& interface = w.physics.GetBodyInterface();

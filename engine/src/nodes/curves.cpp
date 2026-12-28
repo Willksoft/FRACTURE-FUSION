@@ -124,7 +124,7 @@ Geometry sweep(CookContext& c) {
     for (size_t i = 0; i < g.pointCount();) {
         size_t j = i;
         while (j < g.pointCount() && (*id)[j] == (*id)[i]) ++j;
-        if (j - i >= 2) runs.push_back({i, j - i, closed && (*closed)[i] && j - i >= 3});
+        if (j - i >= 2 && (*id)[i] >= 0) runs.push_back({i, j - i, closed && (*closed)[i] && j - i >= 3});
         i = j;
     }
     // Cada curva sabe de antemano dónde van sus puntos y caras.
@@ -290,6 +290,14 @@ Geometry grow(CookContext& c) {
 }
 
 }  // namespace
+
+void separateCurves(Geometry& copies, size_t rowsPerCopy) {
+    if (!copies.points.find<int32_t>(attr::curve) || rowsPerCopy == 0 || copies.pointCount() == 0) return;
+    auto& ids = copies.points.edit<int32_t>(attr::curve);
+    const auto each = uint32_t(std::max(-1, *std::max_element(ids.begin(), ids.end()))) + 1;
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (ids[i] >= 0) ids[i] = int32_t((uint32_t(ids[i]) + uint32_t(i / rowsPerCopy) * each) & 0x7fffffffu);
+}
 
 void registerCurves(Registry& registry) {
     registry.add({.id = "curve", .label = "Curva", .category = category::create,

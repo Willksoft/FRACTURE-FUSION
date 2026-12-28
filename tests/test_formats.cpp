@@ -243,3 +243,97 @@ TEST_CASE("formatos: el nodo de importar lee todos y ajusta el tamaño sin mover
     for (const Vec2& uv : cornerUvs(g)) most = std::max(most, uv.maxCoeff());
     CHECK(most > 0.4f);
 }
+
+TEST_CASE("formatos: un PLY con dos listas de puntos o números imposibles se rechaza", "[formats]") {
+    TempDir dir;
+    const auto two = dir.write("dos.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+                                          "element vertex 1\nproperty float x\nproperty uchar red\nelement face 1\n"
+                                          "property list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n5 200\n3 0 1 2\n");
+    CHECK_THROWS_AS(loadMesh(two), CookError);
+    const auto odd = dir.write("nan.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 nan 0\n");
+    CHECK_THROWS_AS(loadMesh(odd), CookError);
+}
+
+TEST_CASE("formatos: un GLTF no puede repetir un objeto en dos sitios", "[formats]") {
+    TempDir dir;
+    std::string nodes;
+    for (int i = 0; i < 30; ++i) nodes += "{\"children\":[" + std::to_string(i + 1) + "," + std::to_string(i + 1) + "]},";
+    const auto path = dir.write("bomba.gltf", "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[" + nodes + "{}]}");
+    CHECK_THROWS_AS(loadMesh(path), CookError);
+}
+
+TEST_CASE("formatos: el metal se conserva en GLB aunque haya imagen de rugosidad", "[formats]") {
+    TempDir dir;
+    savePng(Image{1, 1, {64, 64, 64, 255}}, dir.path / "gris.png");
+    Geometry g = unitCube();
+    Material m{Vec3(1, 1, 1), 1, 1, 0, 0};
+    m.roughTexture = textures::add(dir.path / "gris.png");
+    setMaterial(g, m, "all");
+    saveMesh(g, dir.path / "a.glb");
+    const Material back = Materials(loadMesh(dir.path / "a.glb")).prim(0);
+    CHECK_THAT(back.metal, WithinAbs(1, 1e-3));
+    CHECK_THAT(textures::get(back.roughTexture)->sample({0.5f, 0.5f}).y(), WithinAbs(64 / 255., 1e-3));
+}
+
+TEST_CASE("formatos: muchos colores van en los puntos del GLB, no en miles de materiales", "[formats]") {
+    TempDir dir;
+    Bench b;
+    Geometry g = b.geometry(b.add("grid", {{"rows", 30}, {"columns", 30}}));
+    std::vector<Material> all;
+    std::vector<int32_t> which;
+    for (size_t f = 0; f < g.primCount(); ++f) {
+        all.push_back({Vec3(float(f % 30) / 30, float(f / 30) / 30, 0.5f), 0.4f, 0, 0, 0});
+        which.push_back(int32_t(f));
+    }
+    setMaterials(g, all, which);
+    saveMesh(g, dir.path / "a.glb");
+    const std::string raw = readFile(dir.path / "a.glb");
+    CHECK(raw.find("COLOR_0") != std::string::npos);
+    CHECK(raw.size() < 200'000);
+    const Geometry back = loadMesh(dir.path / "a.glb");
+    REQUIRE(back.primCount() == 2 * g.primCount());
+    const Materials look(back);
+    for (size_t f = 0; f < back.primCount(); ++f) {
+        REQUIRE((look.prim(f).color - all[f / 2].color).norm() < 0.01f);
+        REQUIRE_THAT(look.prim(f).roughness, WithinAbs(0.4, 1e-3));
+    }
+}
+
+TEST_CASE("formatos: el relieve de otros programas no se toma por metros", "[formats]") {
+    TempDir dir;
+    savePng(Image{1, 1, {90, 90, 90, 255}}, dir.path / "relieve.png");
+    savePng(Image{1, 1, {128, 128, 255, 255}}, dir.path / "normal.png");
+    dir.write("a.mtl", "# Blender\nnewmtl a\nmap_Bump -bm 1.000000 relieve.png\nnewmtl b\nmap_Bump -bm 1.000000 normal.png\n");
+    const auto path = dir.write("a.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nusemtl a\nf 1 2 3\nusemtl b\nf 2 4 3\n");
+    std::vector<std::string> warnings;
+    const Geometry g = loadMesh(path, {.warnings = &warnings});
+    const Materials look(g);
+    CHECK(look.prim(0).bumpTexture > 0);
+    CHECK_THAT(look.prim(0).bump, WithinAbs(0.01, 1e-5));
+    CHECK(look.prim(1).bumpTexture == 0);
+    CHECK(warnings.size() == 1);
+}
+
+TEST_CASE("formatos: exportar a OBJ no pisa las imágenes de al lado", "[formats]") {
+    TempDir dir;
+    saveMesh(painted(dir), dir.path / "a.glb");
+    const Geometry g = loadMesh(dir.path / "a.glb");
+    dir.write("silla_textura1.png", "mía");
+    saveMesh(g, dir.path / "silla.obj");
+    saveMesh(g, dir.path / "silla.obj");
+    CHECK(readFile(dir.path / "silla_textura1.png") == "mía");
+    CHECK(std::filesystem::exists(dir.path / "silla_textura2.png"));
+    CHECK_FALSE(std::filesystem::exists(dir.path / "silla_textura3.png"));
+}
+
+TEST_CASE("formatos: al cambiar los materiales se vuelve a leer la malla", "[formats]") {
+    TempDir dir;
+    dir.write("a.mtl", "newmtl m\nKd 1 0 0\n");
+    const auto path = dir.write("a.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n");
+    Bench b;
+    const NodeId in = b.add("import_obj", {{"path", toUtf8(path)}});
+    CHECK(Materials(b.geometry(in)).prim(0).color.x() == 1);
+    CHECK(b.cook(in).reports.at(in).cached);
+    dir.write("a.mtl", "newmtl m\nKd 0 1 0.5\n");
+    CHECK(Materials(b.geometry(in)).prim(0).color.x() == 0);
+}

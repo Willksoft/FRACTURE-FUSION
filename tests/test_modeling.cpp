@@ -2,6 +2,8 @@
 
 #include "ff/nearest.h"
 
+#include <set>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -187,4 +189,21 @@ TEST_CASE("cercanía: punto y superficie más próximos", "[modeling]") {
         CHECK(near.pointsWithin(p, 1.5f).size() == size_t(std::count_if(g.positions().begin(), g.positions().end(), [&](const Vec3& q) { return (q - p).norm() <= 1.5f; })));
     }
     CHECK(Nearest(Geometry()).point(Vec3::Zero()) == -1);
+}
+
+TEST_CASE("modelado: al reflejar, cada trozo suelto tiene su propio número", "[modeling]") {
+    Bench b;
+    const NodeId broken = b.add("voronoi_fracture", {{"pieces", 5}}, {b.add("box")});
+    const auto distinct = [&](double at) {
+        const Geometry g = b.geometry(b.add("mirror", {{"position", at}}, {broken}));
+        const auto& points = *g.points.find<int32_t>(attr::piece);
+        const auto& faces = *g.prims.find<int32_t>(attr::piece);
+        for (size_t f = 0; f < g.primCount(); ++f)
+            for (int32_t v : g.prim(f)) REQUIRE(points[size_t(v)] == faces[f]);
+        return std::set<int32_t>(points.begin(), points.end()).size();
+    };
+    CHECK(distinct(2) == 10);
+    // Lo que toca el plano se une con su reflejo y sigue siendo una sola pieza.
+    CHECK(distinct(0.5) < 10);
+    CHECK(distinct(0.5) >= 5);
 }

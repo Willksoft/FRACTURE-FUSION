@@ -1,7 +1,12 @@
 #include "ff/mesh_ops.h"
+#include "ff/nearest.h"
+#include "ff/texture.h"
 #include "nodes/nodes.h"
 
 #include <manifold/manifold.h>
+
+#include <array>
+#include <limits>
 
 namespace ff::nodes {
 namespace {
@@ -10,12 +15,12 @@ using manifold::Manifold;
 using manifold::MeshGL64;
 
 /// Objeto de Manifold que recuerda de qué cara sale cada triángulo.
-Manifold solid(const Geometry& input, const char* which, uint32_t& id) {
+/// `g` puede salir con menos caras: las que se quedan en nada al soldar.
+Manifold solid(Geometry& g, const char* which, uint32_t& id) {
     // Los puntos repetidos dejarían abierta una malla que por fuera está cerrada.
-    Geometry g = input;
     TriMesh mesh = triangulate(g);
     if (!mesh.tris.empty() && !isClosed(mesh.tris)) {
-        g = welded(input, 1e-6f * input.bounds().diagonal());
+        g = welded(g, 1e-6f * g.bounds().diagonal());
         mesh = triangulate(g);
     }
     if (mesh.tris.empty() || !isClosed(mesh.tris))
@@ -35,15 +40,43 @@ Manifold solid(const Geometry& input, const char* which, uint32_t& id) {
     return out;
 }
 
+/// Dónde estaba al principio cada lugar de la superficie de un objeto.
+struct Source {
+    const Geometry& g;
+    TextureMap map;
+    TriMesh mesh = triangulate(g);
+    std::vector<size_t> first;  ///< Primer triángulo de cada cara.
+
+    explicit Source(const Geometry& from) : g(from), map(from), first(from.primCount() + 1, 0) {
+        for (int32_t f : mesh.sourcePrim) ++first[size_t(f) + 1];
+        for (size_t f = 0; f + 1 < first.size(); ++f) first[f + 1] += first[f];
+    }
+    Vec3 restAt(size_t prim, const Vec3& p) const {
+        Vec3 best = p;
+        float most = std::numeric_limits<float>::infinity();
+        for (size_t t = first[prim]; t < first[prim + 1]; ++t) {
+            const auto& tri = mesh.tris[t];
+            const auto corner = [&](int k) -> const Vec3& { return g.positions()[size_t(tri[size_t(k)])]; };
+            const Vec3 w = closestOnTriangle(p, corner(0), corner(1), corner(2));
+            const float away = (corner(0) * w.x() + corner(1) * w.y() + corner(2) * w.z() - p).squaredNorm();
+            if (!(away < most)) continue;
+            most = away;
+            best = map.rest(tri[0]) * w.x() + map.rest(tri[1]) * w.y() + map.rest(tri[2]) * w.z();
+        }
+        return best;
+    }
+};
+
 Geometry combine(CookContext& c) {
-    const Geometry &a = c.input(0), &b = c.input(1);
-    if (b.primCount() == 0) return a;
+    Geometry a = c.input(0), b = c.input(1);
+    const std::string& op = c.getString("operation");
+    if (b.primCount() == 0) return op == "intersect" ? Geometry{} : a;
+    if (a.primCount() == 0) return op == "union" ? b : Geometry{};
     uint32_t idA = 0, idB = 0;
     const Manifold first = solid(a, "El primero", idA);
     c.checkCancelled();
     const Manifold second = solid(b, "El segundo", idB);
     c.checkCancelled();
-    const std::string& op = c.getString("operation");
     const Manifold result = first.Boolean(second, op == "union"      ? manifold::OpType::Add
                                                   : op == "subtract" ? manifold::OpType::Subtract
                                                                      : manifold::OpType::Intersect);
@@ -77,6 +110,19 @@ Geometry combine(CookContext& c) {
     both.append(b.prims);
     out.prims = both.gather(rows);
     out.prims.remove(attr::piece);
+    if (a.points.find<Vec3>(attr::rest) || b.points.find<Vec3>(attr::rest)) {
+        // Cada objeto trae su imagen de otra posición: se calcula en cada esquina.
+        const Source sources[] = {Source(a), Source(b)};
+        std::vector<Vec2> uvs(out.vertexCount());
+        for (size_t f = 0; f < out.primCount(); ++f) {
+            const bool fromB = cut[f];
+            const auto prim = size_t(rows[f]) - (fromB ? a.primCount() : 0);
+            std::array<Vec3, 3> rests;
+            for (size_t k = 0; k < 3; ++k) rests[k] = sources[fromB].restAt(prim, out.positions()[size_t(out.prim(f)[k])]);
+            sources[fromB].map.piece(prim, rests, &uvs[3 * f]);
+        }
+        setCornerUvs(out, uvs);
+    }
     if (op == "subtract" && c.getBool("mark_cuts")) {
         auto& inside = out.prims.edit<int32_t>(attr::inside);
         for (size_t i = 0; i < cut.size(); ++i)

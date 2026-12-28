@@ -16,7 +16,7 @@ std::vector<Vec4> focused(const Picture& picture, float distance, float range, f
 
 /// Imagen de otro tamaño en la que cada punto `p` toma el color que había en
 /// `matrix * p + offset`, en píxeles. Donde no había imagen queda transparente.
-Picture resampled(const Picture& picture, int width, int height, const Eigen::Matrix2f& matrix, const Vec2& offset);
+Picture resampled(const Picture& picture, int width, int height, const Eigen::Matrix2f& matrix, const Vec2& offset, const std::stop_token& stop);
 
 /// Opacidad de un texto centrado en `center`, en píxeles. `size` es la altura de
 /// la letra. `align` va de 0, izquierda, a 1, derecha.

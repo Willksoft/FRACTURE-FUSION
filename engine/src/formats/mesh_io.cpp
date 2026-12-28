@@ -73,13 +73,20 @@ void warn(const ImportOptions& options, std::string text) {
     if (options.warnings) options.warnings->push_back(std::move(text));
 }
 
+void needs(const ImportOptions& options, const std::filesystem::path& file) {
+    if (options.files) options.files->push_back(file);
+}
+
 Geometry assemble(Parts parts, const ImportOptions& options) {
     for (const Vec3& p : parts.positions)
-        if (!(p.cwiseAbs().maxCoeff() < 1e18f)) throw CookError("El archivo tiene coordenadas imposibles");
+        if (!(p.cwiseAbs().array() < 1e18f).all()) throw CookError("El archivo tiene coordenadas imposibles");
     const auto count = int64_t(parts.positions.size());
     if (count > std::numeric_limits<int32_t>::max()) throw CookError("El archivo tiene demasiados puntos");
     for (int32_t v : parts.vertices)
         if (v < 0 || v >= count) throw CookError("El archivo está dañado: una cara usa un punto que no existe");
+    if ((!parts.pointColors.empty() && parts.pointColors.size() != parts.positions.size()) ||
+        (!parts.uvs.empty() && parts.uvs.size() != parts.vertices.size()))
+        throw CookError("El archivo está dañado: faltan colores o coordenadas de textura");
     if (options.zUp)
         for (Vec3& p : parts.positions) p = Vec3(p.x(), p.z(), -p.y());
 
@@ -167,6 +174,7 @@ std::string extensionOf(const std::filesystem::path& path) {
 Geometry loadMesh(const std::filesystem::path& path, const ImportOptions& options) {
     const std::string kind = extensionOf(path);
     try {
+        formats::needs(options, path);
         const std::string bytes = readFile(path);
         if (kind == "stl") return formats::assemble(formats::readStl(bytes), options);
         if (kind == "ply") return formats::assemble(formats::readPly(bytes), options);

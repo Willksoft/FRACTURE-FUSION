@@ -39,11 +39,28 @@ void erode(CookContext& c, Heights& map, double amount, uint64_t seed) {
     const auto drops = size_t(amount * double(map.n) * double(map.n));
     const auto last = float(map.n - 2);
     // Arranca o suelta tierra alrededor de un punto. Lo que cae fuera del borde se pierde.
-    const auto spread = [&](int cx, int cz, float quantity) {
+    // Ni se cava por debajo de `level` ni se rellena por encima: así la lluvia
+    // siempre suaviza, por fuerte que sea. Devuelve lo que se ha movido de verdad.
+    const auto spread = [&](int cx, int cz, float quantity, float level) {
+        float moved = 0;
         for (const Brush& k : brush) {
             const int px = cx + k.x, pz = cz + k.z;
-            if (px >= 0 && pz >= 0 && px < map.n && pz < map.n) map.at(px, pz) += quantity * k.weight;
+            const float part = quantity * k.weight;
+            if (px < 0 || pz < 0 || px >= map.n || pz >= map.n) {
+                moved += part;
+                continue;
+            }
+            float& h = map.at(px, pz);
+            const float room = level - h, change = part > 0 ? std::clamp(room, 0.f, part) : std::clamp(room, part, 0.f);
+            h += change;
+            moved += change;
         }
+        return moved;
+    };
+    const auto heightAt = [&](float x, float z) {
+        const int ix = int(x), iz = int(z);
+        const float u = x - float(ix), v = z - float(iz);
+        return map.at(ix, iz) * (1 - u) * (1 - v) + map.at(ix + 1, iz) * u * (1 - v) + map.at(ix, iz + 1) * (1 - u) * v + map.at(ix + 1, iz + 1) * u * v;
     };
     for (size_t i = 0; i < drops; ++i) {
         if (i % 4096 == 0) c.checkCancelled();
@@ -62,25 +79,20 @@ void erode(CookContext& c, Heights& map, double amount, uint64_t seed) {
             x += dx / length;
             z += dz / length;
             if (!(x >= 0 && z >= 0 && x < last && z < last)) break;
-            const int nx = int(x), nz = int(z);
-            const float nu = x - float(nx), nv = z - float(nz);
-            const float after = map.at(nx, nz) * (1 - nu) * (1 - nv) + map.at(nx + 1, nz) * nu * (1 - nv) +
-                                map.at(nx, nz + 1) * (1 - nu) * nv + map.at(nx + 1, nz + 1) * nu * nv;
+            const float after = heightAt(x, z);
             const float fall = after - height, capacity = std::max(-fall, 2.f / float(map.n * map.n)) * speed * water * 4;
             if (soil > capacity || fall > 0) {
                 const float leave = fall > 0 ? std::min(fall, soil) : (soil - capacity) * 0.3f;
-                soil -= leave;
-                spread(ix, iz, leave);
+                soil -= spread(ix, iz, leave, std::max(height, after));
             } else {
                 const float take = std::min((capacity - soil) * 0.3f, -fall);
-                spread(ix, iz, -take);
-                soil += take;
+                soil -= spread(ix, iz, -take, after);
             }
             speed = std::sqrt(std::max(speed * speed - fall * 4, 0.01f));
             water *= 0.98f;
         }
         // Al secarse deja lo que llevaba.
-        if (x >= 0 && z >= 0 && x < last && z < last) spread(int(x), int(z), soil);
+        if (x >= 0 && z >= 0 && x < last && z < last) spread(int(x), int(z), soil, heightAt(x, z));
     }
     for (float& h : map.h) h *= float(map.n);
 }

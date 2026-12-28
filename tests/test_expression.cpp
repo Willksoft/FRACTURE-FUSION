@@ -1,5 +1,8 @@
 #include "cook_helpers.h"
 
+#include <chrono>
+#include <thread>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -118,4 +121,33 @@ TEST_CASE("expresión: un número imposible no llega a las posiciones", "[expres
     Lab b;
     const Geometry g = b.geometry(b.code("@P.x = log(-1); @P.y = exp(10000);"));
     for (const Vec3& p : g.positions()) CHECK(p.allFinite());
+}
+
+TEST_CASE("expresión: se puede cancelar aunque los bucles sean cortos y lentos", "[expression]") {
+    Lab b;
+    std::string body;
+    for (int i = 0; i < 100; ++i) body += "x = x + vnoise(@P * 3, 12);";
+    const NodeId id = b.code("x = @P; for (j = 0; j < 1000; j++) {" + body + "} @P = x;", {}, {b.add("grid", {{"rows", 60}, {"columns", 60}})});
+    std::stop_source stop;
+    std::chrono::steady_clock::time_point asked;
+    std::jthread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        asked = std::chrono::steady_clock::now();
+        stop.request_stop();
+    });
+    b.cooker.cook(b.graph, id, {}, stop.get_token());
+    CHECK(stop.stop_requested());
+    later.join();
+    CHECK(std::chrono::steady_clock::now() - asked < std::chrono::seconds(1));
+}
+
+TEST_CASE("expresión: no se pueden crear atributos sin límite", "[expression]") {
+    Lab b;
+    const auto many = [&](int n) {
+        std::string text;
+        for (int i = 0; i < n; ++i) text += "v@a" + std::to_string(i) + " = 1;";
+        return b.code(text);
+    };
+    CHECK(b.geometry(many(50)).points.find<Vec3>("a49"));
+    CHECK_THAT(b.error(many(1000)), ContainsSubstring("atributos"));
 }

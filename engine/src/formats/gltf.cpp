@@ -13,6 +13,8 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <set>
+#include <tuple>
 #include <unordered_map>
 
 namespace ff::formats {
@@ -20,6 +22,7 @@ namespace {
 
 using Json = nlohmann::json;
 constexpr uint32_t kMagic = 0x46546C67, kJson = 0x4E4F534A, kBin = 0x004E4942;
+constexpr size_t kMostCorners = 200'000'000;
 constexpr const char* kDamaged = "El archivo GLTF está dañado";
 
 std::string decodeBase64(std::string_view text) {
@@ -102,6 +105,7 @@ private:
             if (comma == std::string::npos) throw CookError(kDamaged);
             return decodeBase64(std::string_view(uri).substr(comma + 1));
         }
+        needs(options_, folder_ / fromUtf8(decodePercent(uri)));
         return readFile(folder_ / fromUtf8(decodePercent(uri)));
     }
 
@@ -121,7 +125,7 @@ private:
         const Json& a = accessors[i];
         const size_t count = index(a, "count", 0), type = index(a, "componentType", 0);
         const std::string shape = a.at("type").get<std::string>();
-        if (shape != (width == 1 ? "SCALAR" : width == 2 ? "VEC2" : "VEC3")) throw CookError(kDamaged);
+        if (shape != (width == 1 ? "SCALAR" : width == 2 ? "VEC2" : width == 3 ? "VEC3" : "VEC4")) throw CookError(kDamaged);
         if (a.contains("sparse")) throw CookError("El archivo usa datos dispersos, que no se pueden leer");
         const size_t one = type == 5120 || type == 5121 ? 1 : type == 5122 || type == 5123 ? 2 : type == 5125 || type == 5126 ? 4 : 0;
         if (one == 0) throw CookError(kDamaged);
@@ -169,7 +173,10 @@ private:
             size_t stride = 0;
             if (!im.contains("uri")) id = textures::add(std::string(view(index(im, "bufferView", SIZE_MAX), stride)), "textura " + std::to_string(source + 1));
             else if (const auto uri = im.at("uri").get<std::string>(); uri.starts_with("data:")) id = textures::add(resource(uri), "textura " + std::to_string(source + 1));
-            else id = textures::add(folder_ / fromUtf8(decodePercent(uri)));
+            else {
+                needs(options_, folder_ / fromUtf8(decodePercent(uri)));
+                id = textures::add(folder_ / fromUtf8(decodePercent(uri)));
+            }
         } catch (const std::runtime_error& e) {
             warn(options_, e.what());
         }
@@ -215,7 +222,8 @@ private:
 
     void visit(size_t i, const Eigen::Matrix4d& parent, int depth) {
         const Json& nodes = list("nodes");
-        if (i >= nodes.size() || depth > 100 || ++visits_ > 1000000) throw CookError(kDamaged);
+        // Cada objeto cuelga de un solo sitio. Si no, un archivo diminuto podría pedir millones de copias.
+        if (i >= nodes.size() || depth > 100 || !visited_.insert(i).second) throw CookError(kDamaged);
         const Json& n = nodes[i];
         Eigen::Matrix4d local = Eigen::Matrix4d::Identity();
         if (n.contains("matrix")) {
@@ -247,6 +255,32 @@ private:
             for (size_t child : n.at("children").get<std::vector<size_t>>()) visit(child, world, depth + 1);
     }
 
+    /// Color de cada punto, en luz.
+    std::vector<Vec3> colors(size_t accessor) const {
+        const Json& all = list("accessors");
+        if (accessor >= all.size()) throw CookError(kDamaged);
+        const size_t width = all[accessor].at("type") == "VEC4" ? 4 : 3;
+        const auto raw = values(accessor, width);
+        std::vector<Vec3> out(raw.size() / width);
+        for (size_t i = 0; i < out.size(); ++i)
+            for (size_t k = 0; k < 3; ++k) out[i][Eigen::Index(k)] = float(std::clamp(raw[i * width + k], 0., 1.));
+        return out;
+    }
+
+    /// El material multiplicado por el color de los puntos. Aquí el color es de cada cara.
+    int32_t painted(int32_t material, const Vec3& tint) {
+        if ((tint - Vec3::Ones()).norm() < 1e-3f || !tint.allFinite()) return material;
+        const auto [it, isNew] = tinted_.try_emplace({material, tint.x(), tint.y(), tint.z()}, int32_t(out_.materials.size()));
+        if (isNew) {
+            Material m;
+            if (material >= 0) m = out_.materials[size_t(material)];
+            else m.color = Vec3::Ones();
+            m.color = toDisplay(toLinear(m.color).cwiseProduct(tint));
+            out_.materials.push_back(m);
+        }
+        return it->second;
+    }
+
     void primitive(const Json& p, const Eigen::Matrix4d& world) {
         const size_t mode = index(p, "mode", 4);
         if (mode != 0 && mode < 4) return;  // líneas
@@ -254,7 +288,7 @@ private:
         if (!attributes.contains("POSITION")) return;
         const auto positions = values(index(attributes, "POSITION", 0), 3);
         const size_t count = positions.size() / 3, base = out_.positions.size();
-        if (base + count > size_t(std::numeric_limits<int32_t>::max())) throw CookError("El archivo tiene demasiados puntos");
+        if (base + count > kMostCorners) throw CookError("El archivo tiene demasiados puntos");
         for (size_t i = 0; i < count; ++i) {
             const Eigen::Vector4d q = world * Eigen::Vector4d(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2], 1);
             out_.positions.push_back(q.head<3>().cast<float>());
@@ -265,8 +299,10 @@ private:
         if (p.contains("indices")) order = values(index(p, "indices", 0), 1);
         else
             for (size_t i = 0; i < count; ++i) order.push_back(double(i));
+        if (out_.vertices.size() + 3 * order.size() > kMostCorners) throw CookError("El archivo tiene demasiadas caras");
+        const std::vector<Vec3> tints = attributes.contains("COLOR_0") ? colors(index(attributes, "COLOR_0", 0)) : std::vector<Vec3>{};
         const size_t given = index(p, "material", SIZE_MAX);
-        const int32_t material = given < out_.materials.size() ? int32_t(given) : -1;
+        const int32_t material = given < list("materials").size() ? int32_t(given) : -1;
         // Una escala negativa da la vuelta a las caras.
         const bool mirrored = world.topLeftCorner<3, 3>().determinant() < 0;
         const auto face = [&](size_t a, size_t b, size_t c) {
@@ -277,7 +313,13 @@ private:
                 out_.vertices.push_back(int32_t(base + v));
                 out_.uvs.push_back(2 * v + 1 < uvs.size() ? Vec2(float(uvs[2 * v]), 1 - float(uvs[2 * v + 1])) : kNoUv);
             }
-            out_.closeFace(material);
+            Vec3 tint = Vec3::Ones();
+            if (!tints.empty()) {
+                tint.setZero();
+                for (size_t k : {a, b, c})
+                    if (order[k] < double(tints.size())) tint += tints[size_t(order[k])] / 3;
+            }
+            out_.closeFace(painted(material, tint));
         };
         if (mode == 4)
             for (size_t k = 0; k + 2 < order.size(); k += 3) face(k, k + 1, k + 2);
@@ -294,7 +336,8 @@ private:
     const ImportOptions& options_;
     std::vector<std::string> buffers_;
     std::map<size_t, int32_t> images_;
-    size_t visits_ = 0;
+    std::set<size_t> visited_;
+    std::map<std::tuple<int32_t, float, float, float>, int32_t> tinted_;
     Parts out_;
 };
 
@@ -329,7 +372,6 @@ std::string writeGlb(const Geometry& g) {
     const TriMesh mesh = triangulate(g);
     const std::vector<Vec3> normals = cornerNormals(g, mesh);
     const std::vector<Vec2> uvs = cornerUvs(g);
-    const Palette palette = paletteOf(g);
     const auto& points = g.positions();
 
     Json doc = {{"asset", {{"version", "2.0"}, {"generator", "FRACTURE-FUSION"}}}, {"scene", 0}};
@@ -351,11 +393,17 @@ std::string writeGlb(const Geometry& g) {
     };
     const auto bytesOf = [](const auto& v) { return std::string_view(reinterpret_cast<const char*>(v.data()), v.size() * sizeof v[0]); };
 
-    std::map<int32_t, size_t> written;
-    const auto image = [&](int32_t id) -> Json {
-        const auto [it, isNew] = written.try_emplace(id, images.size());
+    std::map<std::pair<int32_t, bool>, size_t> written;
+    const auto image = [&](int32_t id, bool rough = false) -> Json {
+        const auto [it, isNew] = written.try_emplace({id, rough}, images.size());
         if (isNew) {
             std::string bytes = textures::source(id).bytes;
+            if (rough) {
+                // El verde es la rugosidad y el azul multiplica al metal, que aquí va aparte.
+                Image im = decodeImage(bytes, "textura");
+                for (size_t i = 0; i < im.rgba.size(); i += 4) im.rgba[i] = im.rgba[i + 2] = im.rgba[i + 3] = 255;
+                bytes = encodePng(im);
+            }
             const bool jpeg = bytes.starts_with("\xff\xd8");
             if (!jpeg && !bytes.starts_with("\x89PNG")) bytes = encodePng(decodeImage(bytes, "textura"));
             images.push_back({{"bufferView", addView(bytes, 0)}, {"mimeType", jpeg ? "image/jpeg" : "image/png"}});
@@ -363,6 +411,28 @@ std::string writeGlb(const Geometry& g) {
         }
         return {{"index", it->second}};
     };
+    // Con muchos colores lisos, como en un escaneado, el color va en los puntos:
+    // un material por color daría miles de partes que ningún programa mueve con soltura.
+    Palette palette = paletteOf(g);
+    std::vector<Vec3> tint;
+    if (palette.materials.size() > 64) {
+        std::map<std::tuple<float, float, float>, int32_t> plain;
+        std::vector<Material> kept;
+        std::vector<int32_t> to;
+        for (Material m : palette.materials) {
+            const bool simple = !m.texture && !m.roughTexture && !m.bumpTexture && m.emission <= 0;
+            tint.push_back(simple ? Vec3(toLinear(m.color).cwiseMin(1.f)) : Vec3(Vec3::Ones()));
+            if (simple) m.color = Vec3::Ones();
+            const auto next = int32_t(kept.size());
+            const int32_t at = simple ? plain.try_emplace({m.roughness, m.metal, m.glass}, next).first->second : next;
+            if (at == next) kept.push_back(m);
+            to.push_back(at);
+        }
+        std::vector<Vec3> ofPrim;
+        for (int32_t& i : palette.ofPrim) ofPrim.push_back(tint[size_t(i)]), i = to[size_t(i)];
+        tint = std::move(ofPrim);
+        palette.materials = std::move(kept);
+    }
     std::vector<std::string> extensions;
     const auto extension = [&](Json& m, const char* name, Json value) {
         m["extensions"][name] = std::move(value);
@@ -373,7 +443,7 @@ std::string writeGlb(const Geometry& g) {
         const auto color = [](const Vec3& v) { return Json::array({v.x(), v.y(), v.z()}); };
         Json p = {{"baseColorFactor", {c.x(), c.y(), c.z(), 1}}, {"metallicFactor", m.metal}, {"roughnessFactor", m.roughness}};
         if (m.texture) p["baseColorTexture"] = image(m.texture);
-        if (m.roughTexture) p["metallicRoughnessTexture"] = image(m.roughTexture);
+        if (m.roughTexture) p["metallicRoughnessTexture"] = image(m.roughTexture, true);
         Json out = {{"pbrMetallicRoughness", std::move(p)}, {"doubleSided", true}};
         if (m.emission > 0) {
             out["emissiveFactor"] = color(c);
@@ -398,7 +468,7 @@ std::string writeGlb(const Geometry& g) {
     };
     struct Corner {
         int32_t point;
-        std::array<float, 5> rest;
+        std::array<float, 8> rest;  ///< Normal, imagen y color.
         bool operator==(const Corner&) const = default;
     };
     struct CornerHash {
@@ -415,7 +485,7 @@ std::string writeGlb(const Geometry& g) {
     for (const auto& [number, parts] : groups) {
         Json primitives = Json::array();
         for (const auto& [material, tris] : parts) {
-            std::vector<float> p, n, uv;
+            std::vector<float> p, n, uv, rgb;
             std::vector<uint32_t> order;
             std::unordered_map<Corner, uint32_t, CornerHash> known;
             const Material& m = palette.materials[size_t(material)];
@@ -426,9 +496,10 @@ std::string writeGlb(const Geometry& g) {
                     const int32_t v = mesh.tris[t][size_t(k)];
                     Vec3 normal = normals[3 * t + size_t(k)];
                     if (!(std::abs(normal.norm() - 1) < 1e-3f)) normal = Vec3::UnitY();
+                    const Vec3 c = tint.empty() ? Vec3(Vec3::Ones()) : tint[size_t(mesh.sourcePrim[t])];
                     const Vec2 at = mapped ? uvOf(t, k) : Vec2(0, 1);
                     // + 0 convierte el menos cero en cero, que es el mismo valor con otros bits.
-                    const Corner corner{v, {normal.x() + 0.f, normal.y() + 0.f, normal.z() + 0.f, at.x() + 0.f, 1 - at.y()}};
+                    const Corner corner{v, {normal.x() + 0.f, normal.y() + 0.f, normal.z() + 0.f, at.x() + 0.f, 1 - at.y(), c.x(), c.y(), c.z()}};
                     const auto [it, isNew] = known.try_emplace(corner, uint32_t(known.size()));
                     order.push_back(it->second);
                     if (!isNew) continue;
@@ -436,13 +507,15 @@ std::string writeGlb(const Geometry& g) {
                     box.expand(q);
                     p.insert(p.end(), {q.x(), q.y(), q.z()});
                     n.insert(n.end(), corner.rest.begin(), corner.rest.begin() + 3);
-                    uv.insert(uv.end(), corner.rest.begin() + 3, corner.rest.end());
+                    uv.insert(uv.end(), corner.rest.begin() + 3, corner.rest.begin() + 5);
+                    rgb.insert(rgb.end(), corner.rest.begin() + 5, corner.rest.end());
                 }
             Json attributes = {{"POSITION", addAccessor(bytesOf(p), 34962, 5126, known.size(), "VEC3")}};
             accessors.back()["min"] = {box.min.x(), box.min.y(), box.min.z()};
             accessors.back()["max"] = {box.max.x(), box.max.y(), box.max.z()};
             attributes["NORMAL"] = addAccessor(bytesOf(n), 34962, 5126, known.size(), "VEC3");
             if (mapped) attributes["TEXCOORD_0"] = addAccessor(bytesOf(uv), 34962, 5126, known.size(), "VEC2");
+            if (!tint.empty()) attributes["COLOR_0"] = addAccessor(bytesOf(rgb), 34962, 5126, known.size(), "VEC3");
             const size_t indices = addAccessor(bytesOf(order), 34963, 5125, order.size(), "SCALAR");
             primitives.push_back({{"attributes", std::move(attributes)}, {"indices", indices}, {"material", material}});
         }

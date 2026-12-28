@@ -284,7 +284,7 @@ void MainWindow::onCooked(const CookOutput& output) {
     } else {
         viewport_->setMesh(output.mesh);
         // Mientras se corrige un error se sigue en la misma vista.
-        if (output.mesh) views_->setCurrentWidget(viewport_);
+        if (output.mesh || output.node == kNoNode) views_->setCurrentWidget(viewport_);
         else pictureView_->clear();
     }
     geometry_ = output.mesh ? output.result.geometry : nullptr;

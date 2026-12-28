@@ -209,3 +209,14 @@ TEST_CASE("material: al cambiar el archivo de la imagen se vuelve a calcular", "
     CHECK(after != before);
     CHECK(textures::get(after)->width() == 3);
 }
+
+TEST_CASE("uv: combinar y remallar conservan la imagen de un objeto que se movió", "[textures]") {
+    Bench b;
+    const NodeId uv = b.add("uv", {{"width", 10.0}, {"height", 10.0}}, {b.add("box", {{"size", Vec3(10, 10, 10)}})});
+    const NodeId small = b.add("transform", {{"scale", Vec3(0.2f, 0.2f, 0.2f)}, {"translate", Vec3(4, 0, 0)}}, {uv});
+    const Vec3 where(4.3f, 0.4f, 1);
+    const Vec2 expected = uvAt(b.geometry(small), where);
+    const NodeId hole = b.add("box", {{"size", Vec3(0.5f, 0.5f, 5)}, {"center", Vec3(3.5f, -0.5f, 0)}});
+    for (const char* op : {"subtract", "union"}) CHECK(close(uvAt(b.geometry(b.add("boolean", {{"operation", op}}, {small, hole})), where), expected, 1e-3f));
+    CHECK(close(uvAt(b.geometry(b.add("remesh", {{"resolution", 40}}, {small})), where), expected, 2e-2f));
+}

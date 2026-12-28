@@ -14,6 +14,18 @@
 namespace ff::formats {
 namespace {
 
+/// Cierto si la imagen es azulada como un mapa de normales, y no gris como uno de relieve.
+bool isNormalMap(int32_t id) {
+    const auto t = textures::get(id);
+    if (!t) return false;
+    double sum[3] = {};
+    const auto& rgba = t->image().rgba;
+    for (size_t i = 0; i < rgba.size(); ++i)
+        if (i % 4 < 3) sum[i % 4] += rgba[i];
+    const double n = double(rgba.size()) / 4;
+    return sum[2] / n > 180 && std::abs(sum[0] / n - 128) < 30 && std::abs(sum[1] / n - 128) < 30;
+}
+
 /// Lector de un archivo ya cargado en memoria, palabra a palabra.
 class ObjParser {
 public:
@@ -148,12 +160,16 @@ private:
 
     void readMaterials(const std::string& name) {
         std::string text;
+        needs(options_, folder_ / fromUtf8(name));
         try {
             text = readFile(folder_ / fromUtf8(name));
         } catch (const std::runtime_error&) {
             return warn(options_, "No se encuentra el archivo de materiales «" + name + "»");
         }
         ObjParser file(text, folder_, options_);
+        // Solo nuestros archivos dan el relieve en metros. En los demás es una
+        // fuerza sin unidad, y 1 es lo normal.
+        const float reliefUnit = text.starts_with("# FRACTURE-FUSION") ? 1.f : 0.01f;
         Material* m = nullptr;
         Vec3 light = Vec3::Zero();
         const auto finish = [&] {
@@ -186,8 +202,13 @@ private:
             else if (word == "map_Kd") m->texture = file.readImage(nullptr);
             else if (word == "map_Pr") m->roughTexture = file.readImage(nullptr);
             else if (word == "map_Bump" || word == "map_bump" || word == "bump") {
-                m->bump = 0.01f;
-                m->bumpTexture = file.readImage(&m->bump);
+                float strength = 0.01f / reliefUnit;
+                m->bumpTexture = file.readImage(&strength);
+                m->bump = strength * reliefUnit;
+                if (isNormalMap(m->bumpTexture)) {
+                    warn(options_, "Los mapas de normales no se usan; para dar relieve, pon una imagen de relieve en un nodo «Material»");
+                    m->bumpTexture = 0;
+                }
             }
         }
         finish();
@@ -220,6 +241,7 @@ private:
         }
         std::string name = restOfLine();
         std::replace(name.begin(), name.end(), '\\', '/');
+        needs(options_, folder_ / fromUtf8(name));
         try {
             return textures::add(folder_ / fromUtf8(name));
         } catch (const std::runtime_error& e) {
@@ -269,16 +291,28 @@ void writeObj(const Geometry& g, const std::filesystem::path& path) {
             for (float v : values) list += ' ', numberTo(list, v);
             list += '\n';
         };
+        std::map<int32_t, std::filesystem::path> saved;
+        // Una imagen que venía dentro de otro archivo se guarda al lado, sin pisar ninguna distinta.
+        const auto keep = [&](int32_t id, const std::string& bytes) {
+            if (const auto it = saved.find(id); it != saved.end()) return it->second;
+            const std::string ending = bytes.starts_with("\xff\xd8") ? ".jpg" : ".png";
+            for (size_t k = saved.size() + 1;; ++k) {
+                const auto file = stem(("_textura" + std::to_string(k) + ending).c_str());
+                if (std::any_of(saved.begin(), saved.end(), [&](const auto& s) { return s.second == file.filename(); })) continue;
+                std::error_code error;
+                if (std::filesystem::exists(file, error)) {
+                    if (std::filesystem::file_size(file, error) != bytes.size() || readFile(file) != bytes) continue;
+                } else writeFileSafely(file, bytes);
+                return saved[id] = file.filename();
+            }
+        };
         const auto image = [&](const std::string& name, int32_t id) {
             if (!id) return;
             const textures::Source source = textures::source(id);
             std::error_code error;
             std::filesystem::path file;
             if (source.path.empty()) {
-                // Venía dentro de otro archivo: se guarda al lado.
-                file = stem(("_" + std::to_string(id) + (source.bytes.starts_with("\xff\xd8") ? ".jpg" : ".png")).c_str());
-                writeFileSafely(file, source.bytes);
-                file = file.filename();
+                file = keep(id, source.bytes);
             } else {
                 file = std::filesystem::relative(source.path, std::filesystem::absolute(path).parent_path(), error);
                 if (error || file.empty()) file = source.path;

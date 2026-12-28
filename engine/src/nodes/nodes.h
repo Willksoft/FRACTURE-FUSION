@@ -4,6 +4,10 @@
 
 namespace ff::nodes {
 
+/// Separa los números de curva de cada copia: `rowsPerCopy` puntos seguidos son una.
+/// Sin esto, el final de una se empalmaría con el principio de la siguiente.
+void separateCurves(Geometry& copies, size_t rowsPerCopy);
+
 // Cada archivo de esta carpeta registra sus nodos. Para añadir uno nuevo basta
 // con escribir su función y llamarla desde builtin.cpp.
 void registerPrimitives(Registry& registry);
@@ -34,6 +38,8 @@ void registerExpression(Registry& registry);
 
 /// Fecha y tamaño de los archivos de esos parámetros: si cambian, hay que volver a leerlos.
 uint64_t filesKey(const CookContext& context, std::initializer_list<std::string_view> params);
+/// Fecha y tamaño de un archivo, resumidos.
+uint64_t stampOf(const std::filesystem::path& path);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);

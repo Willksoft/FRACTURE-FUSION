@@ -61,11 +61,14 @@ std::vector<char> pinned(CookContext& c, const Geometry& g) {
 class SoftSimulation : public Simulation {
 public:
     void step(CookContext& c) override {
+        obstacle_.set(c.hasInput(1) ? c.input(1) : Geometry{});
         if (c.frame() <= startFrame_) {
-            frames_.push_back(frames_.back());
+            // Mientras espera, todo está donde diga la entrada: al empezar no hay saltos.
+            obstacle_.move(1);
+            place(c.input(0));
+            store();
             return;
         }
-        obstacle_.set(c.hasInput(1) ? c.input(1) : Geometry{});
         if (const int release = c.getInt("release_frame"); release > 0 && c.frame() >= release) free();
         follow(c.input(0));
         world_.step(float(c.frameSeconds()), settings_, obstacle_, c.stopToken());
@@ -84,6 +87,8 @@ protected:
     };
 
     virtual void free() = 0;
+    /// Pone todo donde esté la entrada, sin velocidad añadida.
+    virtual void place(const Geometry& now) = 0;
     /// Lleva lo sujeto a donde esté ahora la geometría de entrada.
     virtual void follow(const Geometry& now) = 0;
 
@@ -149,6 +154,12 @@ public:
         const auto thickness = float(c.getFloat("thickness"));
         world_.radius.assign(original_, thickness);
         world_.buildCloth();
+        // Con más grosor que separación entre puntos, cada uno chocaría con miles.
+        std::vector<float> spacing(original_, 0);
+        for (const auto& l : world_.links)
+            if (l.edge)
+                for (int32_t p : {l.a, l.b}) spacing[size_t(p)] = std::max(spacing[size_t(p)], l.rest);
+        for (size_t i = 0; i < original_; ++i) world_.radius[i] = std::min(thickness, spacing[i]);
         for (size_t i = 0; i < pin.size(); ++i)
             if (pin[i]) world_.w[size_t(particleOf_[i])] = 0, held_.push_back(int32_t(i));
         begin(c);
@@ -188,6 +199,11 @@ private:
         if (held_.empty()) return;
         held_.clear();
         world_.releaseAll();
+    }
+    void place(const Geometry& now) override {
+        if (now.pointCount() != start_.pointCount()) return;
+        for (size_t i = 0; i < particleOf_.size(); ++i) world_.x[size_t(particleOf_[i])] = now.positions()[i];
+        world_.goal = world_.x;
     }
     void follow(const Geometry& now) override {
         if (now.pointCount() != start_.pointCount()) return;
@@ -229,8 +245,18 @@ public:
         const float young = 20000 * std::pow(10.f, 2.7f * float(c.getFloat("firmness")));
         const auto density = float(c.getFloat("density"));
 
-        std::vector<TriMesh> parts(size_t(bodies), TriMesh{mesh.points, {}, {}});
-        for (size_t t = 0; t < mesh.tris.size(); ++t) parts[size_t(bodyOf[size_t(mesh.tris[t][0])])].tris.push_back(mesh.tris[t]);
+        // Cada cuerpo se queda solo con sus puntos.
+        std::vector<TriMesh> parts(static_cast<size_t>(bodies));
+        std::vector<int32_t> local(start_.pointCount());
+        for (size_t i = 0; i < start_.pointCount(); ++i) {
+            auto& points = parts[size_t(bodyOf[i])].points;
+            local[i] = int32_t(points.size());
+            points.push_back(mesh.points[i]);
+        }
+        for (const auto& t : mesh.tris) {
+            auto& part = parts[size_t(bodyOf[size_t(t[0])])];
+            part.tris.push_back({local[size_t(t[0])], local[size_t(t[1])], local[size_t(t[2])]});
+        }
         surface_.resize(start_.pointCount());
         pointsOf_.resize(size_t(bodies));
         for (size_t i = 0; i < start_.pointCount(); ++i) pointsOf_[size_t(bodyOf[i])].push_back(int32_t(i));
@@ -384,11 +410,19 @@ private:
     }
     void follow(const Geometry& now) override {
         if (mass_.empty() || now.pointCount() != start_.pointCount()) return;
-        // Lo sujeto acompaña al movimiento medio de la entrada.
+        const Vec3 move = moved(now);
+        for (const auto& [node, unused] : mass_) world_.goal[size_t(node)] = world_.rest[size_t(node)] + move;
+    }
+    void place(const Geometry& now) override {
+        if (now.pointCount() != start_.pointCount()) return;
+        const Vec3 move = moved(now);
+        for (size_t i = 0; i < world_.x.size(); ++i) world_.x[i] = world_.goal[i] = world_.rest[i] + move;
+    }
+    /// Movimiento medio de la entrada: los objetos la acompañan enteros.
+    Vec3 moved(const Geometry& now) const {
         Vec3d move = Vec3d::Zero();
         for (size_t i = 0; i < now.pointCount(); ++i) move += (now.positions()[i] - start_.positions()[i]).cast<double>();
-        for (const auto& [node, unused] : mass_)
-            world_.goal[size_t(node)] = world_.rest[size_t(node)] + (move / double(now.pointCount())).cast<float>();
+        return (move / double(now.pointCount())).cast<float>();
     }
 
     std::vector<SoftWorld::Skin> surface_;

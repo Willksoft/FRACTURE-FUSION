@@ -11,6 +11,7 @@ struct ImportOptions {
     bool fit = false;  ///< Centra el objeto y lo escala a 2 unidades.
     bool zUp = false;  ///< En el archivo, el eje Z apunta hacia arriba.
     std::vector<std::string>* warnings = nullptr;  ///< Aquí se anota lo que no se ha podido usar.
+    std::vector<std::filesystem::path>* files = nullptr;  ///< Y aquí, los archivos leídos: también materiales e imágenes.
 };
 
 /// Extensiones que se pueden leer y escribir, sin punto.

@@ -22,6 +22,7 @@ void SoftObstacle::set(const Geometry& now) {
     to_ = now.positions();
     moving_ = from_ != to_;
     shape_ = now;
+    if (same) shape_.editPositions() = from_;  // Todavía no se ha movido.
     if (!same) {
         const TriMesh mesh = triangulate(now);
         tris_.assign(mesh.tris.begin(), mesh.tris.end());
@@ -244,7 +245,7 @@ void SoftWorld::yield(float dt, float plastic) {
     }
 }
 
-void SoftWorld::collide(const SoftSettings& s, const SoftObstacle& obstacle) {
+void SoftWorld::collide(const SoftSettings& s, const SoftObstacle& obstacle, const std::stop_token& stop) {
     const bool cloth = skin.empty();
     const size_t count = cloth ? x.size() : skin.size();
     struct Contact {
@@ -259,6 +260,7 @@ void SoftWorld::collide(const SoftSettings& s, const SoftObstacle& obstacle) {
         return sum;
     };
     parallelFor(count, 256, [&](size_t i) {
+        if (stop.stop_requested()) return;
         const Vec3 p = blend(x, i), was = blend(before_, i);
         if (s.ground && p.y() < s.groundHeight + s.thickness)
             contacts[i][0] = {Vec3::UnitY(), Vec3::Zero(), p, s.groundHeight + s.thickness - p.y()};
@@ -298,7 +300,8 @@ void SoftWorld::collide(const SoftSettings& s, const SoftObstacle& obstacle) {
         }
 }
 
-void SoftWorld::separate() {
+void SoftWorld::separate(const std::stop_token& stop) {
+    constexpr size_t kMostNeighbours = 200;
     float largest = 0;
     std::vector<int32_t> active;
     for (size_t i = 0; i < x.size(); ++i)
@@ -323,6 +326,7 @@ void SoftWorld::separate() {
 
     std::vector<std::vector<std::pair<int32_t, float>>> close(active.size());
     parallelFor(active.size(), 256, [&](size_t k) {
+        if (stop.stop_requested()) return;
         const auto i = size_t(active[k]);
         const Eigen::Vector3i c = cellOf(x[i]);
         std::array<size_t, 27> seen;
@@ -332,7 +336,7 @@ void SoftWorld::separate() {
             // Dos celdas pueden caer en el mismo sitio de la tabla.
             if (std::find(seen.begin(), seen.begin() + ptrdiff_t(count), bucket) != seen.begin() + ptrdiff_t(count)) continue;
             seen[count++] = bucket;
-            for (int32_t e = begin[bucket]; e < begin[bucket + 1]; ++e) {
+            for (int32_t e = begin[bucket]; e < begin[bucket + 1] && close[k].size() < kMostNeighbours; ++e) {
                 const auto j = size_t(list[size_t(e)]);
                 if (j <= i || (!body.empty() && body[i] == body[j])) continue;
                 float reach = radius[i] + radius[j];
@@ -387,8 +391,8 @@ void SoftWorld::step(float seconds, const SoftSettings& s, SoftObstacle& obstacl
         solveLinks(dt);
         keepVolume();
         if (s.plastic > 0) yield(dt, s.plastic);
-        if (s.selfCollide) separate();
-        collide(s, obstacle);
+        if (s.selfCollide) separate(stop);
+        collide(s, obstacle, stop);
         for (size_t i = 0; i < x.size(); ++i) v[i] = (x[i] - before_[i]) / dt * keep;
         if (s.tear > 0) tearApart(s.tear);
     }

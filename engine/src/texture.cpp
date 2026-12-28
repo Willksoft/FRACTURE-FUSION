@@ -242,27 +242,28 @@ void projectTexture(Geometry& g, const ProjectionOptions& s) {
     }
 }
 
+void TextureMap::piece(size_t prim, std::span<const Vec3> rests, Vec2* out) const {
+    const float turn = turnLength(prim);
+    Vec3 middle = Vec3::Zero();
+    if (turn != 0)
+        for (const Vec3& r : rests) middle += r / float(rests.size());
+    const float reference = turn != 0 ? at(prim, middle).x() : 0;
+    for (size_t k = 0; k < rests.size(); ++k) {
+        out[k] = at(prim, rests[k]);
+        if (turn == 0) continue;
+        // En los polos no hay un ángulo propio: vale el del centro de la cara.
+        if (onAxis(prim, rests[k])) out[k].x() = reference;
+        out[k].x() -= std::round((out[k].x() - reference) / turn) * turn;
+    }
+}
+
 std::vector<Vec2> cornerUvs(const Geometry& g) {
     const TextureMap map(g);
     std::vector<Vec2> out(g.vertexCount());
     parallelFor(g.primCount(), 1024, [&](size_t f) {
-        const auto prim = g.prim(f);
-        const auto first = size_t(g.primStarts()[f]);
-        const float turn = map.turnLength(f);
-        if (turn == 0) {
-            for (size_t k = 0; k < prim.size(); ++k) out[first + k] = map.at(f, map.rest(prim[k]));
-            return;
-        }
-        Vec3 middle = Vec3::Zero();
-        for (int32_t v : prim) middle += map.rest(v) / float(prim.size());
-        const float reference = map.at(f, middle).x();
-        for (size_t k = 0; k < prim.size(); ++k) {
-            Vec2 uv = map.at(f, map.rest(prim[k]));
-            // En los polos no hay un ángulo propio: vale el del centro de la cara.
-            if (map.onAxis(f, map.rest(prim[k]))) uv.x() = reference;
-            uv.x() -= std::round((uv.x() - reference) / turn) * turn;
-            out[first + k] = uv;
-        }
+        std::vector<Vec3> rests;
+        for (int32_t v : g.prim(f)) rests.push_back(map.rest(v));
+        map.piece(f, rests, out.data() + g.primStarts()[f]);
     });
     return out;
 }

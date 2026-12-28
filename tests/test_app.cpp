@@ -587,6 +587,14 @@ private Q_SLOTS:
         window->editor().edit("volver", [&](Graph& g) { g.setDisplayNode(box); });
         QVERIFY(settled());
         QTRY_VERIFY(!view.isVisible());
+
+        // Al borrar la imagen que se veía no se queda un panel negro.
+        window->editor().edit("imagen", [&](Graph& g) { g.setDisplayNode(color); });
+        QVERIFY(settled());
+        QTRY_VERIFY(view.isVisible());
+        window->editor().edit("borrar", [&](Graph& g) { g.removeNode(color); });
+        QVERIFY(settled());
+        QTRY_VERIFY(!view.isVisible());
     }
     void losEjemplosEncuentranSusTexturas() {
         QAction* example = nullptr;

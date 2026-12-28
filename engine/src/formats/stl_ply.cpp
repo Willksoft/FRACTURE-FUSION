@@ -155,6 +155,7 @@ Parts readPly(std::string_view bytes) {
     for (const Element& e : elements) {
         const bool vertex = e.name == "vertex", face = e.name == "face";
         if (e.properties.empty()) continue;
+        if (vertex && !out.positions.empty()) throw CookError("El archivo PLY está dañado: tiene dos listas de puntos");
         bool colors = false, uvs = false;
         for (const Property& p : e.properties) {
             colors |= channel(p.name) >= 0;
