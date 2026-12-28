@@ -11,18 +11,24 @@ namespace {
 /// Cierto si dos grafos dan el mismo resultado en ese nodo. Mover o renombrar
 /// nodos, o tocar los que no intervienen, no lo cambia.
 bool sameResult(const Graph& a, const Graph& b, NodeId target) {
+    if (a.dependsOnTime(target) && a.timeline().fps != b.timeline().fps) return false;
     const auto needed = a.upstream(target);
     if (needed != b.upstream(target)) return false;
     return std::all_of(needed.begin(), needed.end(), [&](NodeId id) {
         const Node &x = *a.find(id), &y = *b.find(id);
-        return x.type == y.type && x.params == y.params && x.inputs == y.inputs;
+        return x.type == y.type && x.params == y.params && x.inputs == y.inputs && x.keys == y.keys;
     });
 }
 
 }  // namespace
 
 CookController::CookController(QObject* parent)
-    : QObject(parent), thread_([this](std::stop_token quit) { run(quit); }) {}
+    : QObject(parent) {
+    cooker_.onSimulated = [this](int frame) {
+        QMetaObject::invokeMethod(this, [this, frame] { Q_EMIT simulated(frame); }, Qt::QueuedConnection);
+    };
+    thread_ = std::jthread([this](std::stop_token quit) { run(quit); });
+}
 
 CookController::~CookController() {
     thread_.request_stop();
@@ -34,11 +40,12 @@ CookController::~CookController() {
 }
 
 void CookController::request(const Graph& graph, NodeId node, const std::filesystem::path& baseDir, ColorMode color,
-                             bool force) {
+                             int frame, bool force) {
     if (!force && last_ && last_->node == node && last_->baseDir == baseDir && last_->color == color &&
+        (last_->frame == frame || !graph.dependsOnTime(node)) &&
         sameResult(last_->graph, graph, node))
         return;
-    last_ = Job{graph, node, baseDir, color, {}};
+    last_ = Job{graph, node, baseDir, color, {}, frame, frame};
     {
         const std::lock_guard lock(mutex_);
         if (!next_) ++pending_;  // si había otra esperando, esta ocupa su lugar
@@ -50,11 +57,11 @@ void CookController::request(const Graph& graph, NodeId node, const std::filesys
 }
 
 void CookController::exportObj(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
-                               const std::filesystem::path& file) {
+                               const std::filesystem::path& file, int first, int last) {
     ++exporting_;
     {
         const std::lock_guard lock(mutex_);
-        exports_.push_back(Job{graph, node, baseDir, ColorMode::Material, file});
+        exports_.push_back(Job{graph, node, baseDir, ColorMode::Material, file, first, std::max(first, last)});
     }
     wake_.notify_all();
     Q_EMIT started();
@@ -97,13 +104,16 @@ void CookController::work(const Job& job, std::stop_token stop) {
     out.node = job.node;
     QString error;
     try {
-        if (job.node != kNoNode) out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop);
+        for (int frame = job.frame; job.node != kNoNode && frame <= job.lastFrame; ++frame) {
+            out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop, frame);
+            if (out.result.cancelled || !out.result.geometry) break;
+            if (!job.exportFile.empty())
+                saveObj(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
+        }
         if (job.exportFile.empty()) {
             if (out.result.geometry)
                 out.mesh = std::make_shared<RenderMesh>(buildRenderMesh(*out.result.geometry, {.color = job.color}));
-        } else if (out.result.geometry) {
-            saveObj(*out.result.geometry, job.exportFile);
-        } else {
+        } else if (!out.result.geometry) {
             error = tr("No se puede exportar porque hay nodos con errores.");
             for (const auto& [id, report] : out.result.reports)
                 if (report.state == NodeReport::State::Error) error = QString::fromStdString(report.message);

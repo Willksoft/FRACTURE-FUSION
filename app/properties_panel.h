@@ -18,6 +18,8 @@ public:
     explicit PropertiesPanel(Editor& editor, QWidget* parent = nullptr);
 
     void setNode(int node);
+    /// Fotograma que se está viendo: los valores animados muestran el que tienen en él.
+    void setFrame(int frame);
     void setReport(const NodeReport* report);
 
 Q_SIGNALS:
@@ -34,6 +36,7 @@ private:
     std::string builtType_;
     std::vector<std::function<void(const Node&)>> refreshers_;
     bool refreshing_ = false;
+    int frame_ = 1;
     QScrollArea* scroll_;
     QLabel* report_;
 };

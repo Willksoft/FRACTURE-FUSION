@@ -43,6 +43,9 @@ public:
     size_t cacheByteSize() const { return used_; }
     void clearCache();
 
+    /// Se llama en el hilo de cálculo tras simular cada fotograma.
+    std::function<void(int frame)> onSimulated = {};
+
 private:
     struct Entry {
         uint64_t key;

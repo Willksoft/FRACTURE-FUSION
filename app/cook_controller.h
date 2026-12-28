@@ -34,10 +34,11 @@ public:
     /// Pide calcular un nodo. Si llegan varias peticiones, solo cuenta la última.
     /// No hace nada si el cambio no afecta al resultado, salvo con `force`.
     void request(const Graph& graph, NodeId node, const std::filesystem::path& baseDir, ColorMode color,
-                 bool force = false);
+                 int frame = 1, bool force = false);
     /// Calcula un nodo y lo guarda como OBJ. No se cancela con otras peticiones.
+    /// Con varios fotogramas, guarda un archivo numerado por cada uno.
     void exportObj(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
-                   const std::filesystem::path& file);
+                   const std::filesystem::path& file, int first = 1, int last = 0);
 
     bool busy() const { return pending_ > 0; }
     bool exporting() const { return exporting_ > 0; }
@@ -45,6 +46,7 @@ public:
 Q_SIGNALS:
     void started();
     void finished(const ff::CookOutput& output);
+    void simulated(int frame);  ///< Avance de una simulación larga.
     void exported(const QString& file, const QString& error);
 
 private:
@@ -54,6 +56,7 @@ private:
         std::filesystem::path baseDir;
         ColorMode color = ColorMode::Material;
         std::filesystem::path exportFile;  ///< Vacía si solo es para mostrar.
+        int frame = 1, lastFrame = 1;
     };
     void run(std::stop_token quit);
     void work(const Job& job, std::stop_token stop);
@@ -76,3 +79,5 @@ private:
 };
 
 }  // namespace ff
+
+Q_DECLARE_METATYPE(ff::CookOutput)

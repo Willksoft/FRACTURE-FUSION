@@ -48,6 +48,22 @@ if(objects)
   message(FATAL_ERROR "El nodo «caja» no debería tener piezas")
 endif()
 
+# Un proyecto antiguo sin tiempo da lo mismo en cualquier fotograma, y las
+# secuencias se numeran.
+run(ok export ${EXAMPLES}/muro-bola.ffp --frames 2-4 -o cae.obj)
+file(MD5 ${WORK}/cae_0002.obj two)
+file(MD5 ${WORK}/cae_0004.obj four)
+if(two STREQUAL four)
+  message(FATAL_ERROR "La animación no avanza")
+endif()
+run(ok export ${EXAMPLES}/muro-bola.ffp --frame 4 -o cuatro.obj)
+file(MD5 ${WORK}/cuatro.obj alone)
+if(NOT alone STREQUAL four)
+  message(FATAL_ERROR "Un fotograma suelto debe ser igual que en la secuencia")
+endif()
+run(error export ${EXAMPLES}/muro-bola.ffp --frames 5-2 -o a.obj)
+run(error export ${EXAMPLES}/muro-bola.ffp --frame 0 -o a.obj)
+
 run(error)
 run(error bailar)
 run(error info)

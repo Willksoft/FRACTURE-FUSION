@@ -123,7 +123,8 @@ private:
 class Simulation {
 public:
     virtual ~Simulation() = default;
-    /// Calcula el fotograma `c.frame()`, el siguiente al último calculado.
+    /// Calcula el fotograma `c.frame()`, el siguiente al último calculado. Si
+    /// lanza una excepción, la simulación se descarta y habrá que repetirla.
     virtual void step(CookContext& c) = 0;
     /// Geometría de un fotograma ya calculado, `c.frame()`.
     virtual Geometry result(CookContext& c) const = 0;

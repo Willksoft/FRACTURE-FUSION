@@ -3,6 +3,7 @@
 #include "main_window.h"
 #include "node_palette.h"
 #include "properties_panel.h"
+#include "timeline_bar.h"
 #include "viewport.h"
 
 #include "ff/files.h"
@@ -356,6 +357,77 @@ private Q_SLOTS:
         QTest::keyClick(palette->findChild<QLineEdit*>(), Qt::Key_Return);
         QCOMPARE(graph().nodes().size(), size_t(2));
         QCOMPARE(graph().nodes().rbegin()->second.inputs, std::vector<NodeId>{box});
+    }
+
+    /// Caja que cae sobre el suelo.
+    NodeId fallingBox() {
+        clear();
+        const NodeId box = scene().addNode("box", {0, 0}), sim = scene().addNode("rigid_bodies", {0, 150}, box);
+        window->editor().edit("Alta", [&](Graph& g) { g.setParam(box, "center", Vec3(0, 5, 0)); });
+        scene().display(sim);
+        return sim;
+    }
+
+    void recorrerLaLineaDeTiempoMueveLaSimulacion() {
+        fallingBox();
+        QSignalSpy cooked(&window->cooking(), &CookController::finished);
+        auto& ruler = window->timeline().ruler();
+        QTest::mouseClick(&ruler, Qt::LeftButton, {}, QPoint(int(ruler.xOf(20)), 20));
+        QCOMPARE(window->timeline().frame(), 20);
+        QVERIFY(settled());
+        const auto out = cooked.last()[0].value<CookOutput>();
+        QVERIFY(out.result.geometry->bounds().center().y() < 4);
+        QCOMPARE(ruler.simulated, 20);
+        QVERIFY(!window->editor().document().canUndo() || window->editor().document().undoLabel() == "Alta");
+    }
+
+    void reproducirAvanzaVuelveAEmpezarYPara() {
+        fallingBox();
+        window->editor().edit("Corta", [](Graph& g) { g.setTimeline({6, 60}); });
+        QVERIFY(settled());
+        std::vector<int> frames;
+        connect(&window->timeline(), &TimelineBar::frameChanged, window.get(), [&](int f) { frames.push_back(f); });
+        window->timeline().setPlaying(true);
+        QVERIFY(QTest::qWaitFor([&] { return frames.size() >= 9; }, 5000));
+        window->timeline().setPlaying(false);
+        QCOMPARE(frames[0], 2);
+        QCOMPARE(frames[4], 6);
+        QCOMPARE(frames[5], 1);  // no se salta ninguno
+        const size_t count = frames.size();
+        QTest::qWait(80);
+        QCOMPARE(frames.size(), count);
+    }
+
+    void lasClavesAnimanUnValor() {
+        clear();
+        const NodeId sphere = scene().addNode("sphere", {0, 0});
+        scene().select({sphere});
+        auto* radius = control<QDoubleSpinBox>("radius");
+        QTest::mouseClick(control<QToolButton>("radius.key"), Qt::LeftButton);
+        window->timeline().setFrame(11);
+        radius->setValue(3);  // con una clave puesta, cambiarlo crea otra
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));
+        window->timeline().setFrame(6);
+        QVERIFY(std::abs(radius->value() - 2) < 1e-4);
+        QCOMPARE(window->timeline().ruler().keys, (std::set<int>{1, 11}));
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));  // mirar no añade claves
+        window->timeline().setFrame(11);
+        QTest::mouseClick(control<QToolButton>("radius.key"), Qt::LeftButton);
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(1));
+        window->editor().undo();
+        QCOMPARE(graph().find(sphere)->keys.at("radius").size(), size_t(2));
+    }
+
+    void cambiarLaDuracionSeDeshace() {
+        clear();
+        auto* last = window->timeline().findChild<QSpinBox*>("timeline.last");
+        last->setValue(50);
+        QCOMPARE(graph().timeline().last, 50);
+        window->timeline().setFrame(50);
+        window->editor().undo();
+        QCOMPARE(last->value(), 120);
+        last->setValue(10);
+        QCOMPARE(window->timeline().frame(), 10);
     }
 
     void cerrarConCambiosPregunta() {

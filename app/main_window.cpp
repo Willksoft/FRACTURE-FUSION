@@ -4,6 +4,7 @@
 #include "ff/files.h"
 #include "ff/project_io.h"
 #include "properties_panel.h"
+#include "timeline_bar.h"
 #include "viewport.h"
 
 #include <QAbstractButton>
@@ -20,6 +21,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
 
 #include <algorithm>
 #include <utility>
@@ -56,7 +58,14 @@ MainWindow::MainWindow() {
     lower->setSizes({420, 480});
     lower->setChildrenCollapsible(false);
     auto* main = new QSplitter(Qt::Horizontal);
-    main->addWidget(viewport_);
+    timeline_ = new TimelineBar;
+    auto* left = new QWidget;
+    auto* leftLayout = new QVBoxLayout(left);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->setSpacing(0);
+    leftLayout->addWidget(viewport_, 1);
+    leftLayout->addWidget(timeline_);
+    main->addWidget(left);
     main->addWidget(lower);
     main->setStretchFactor(0, 1);
     main->setSizes({920, 480});
@@ -75,17 +84,35 @@ MainWindow::MainWindow() {
 
     buildMenus();
     connect(&editor_, &Editor::replaced, this, [this] {
+        timeline_->setPlaying(false);
+        timeline_->setFrame(1);
+        timeline_->setSimulated(0);
         frameNext_ = true;
         cookNext_ = true;  // aunque el proyecto sea idéntico al anterior
     });
     connect(&editor_, &Editor::changed, this, [this] {
         updateTitle();
+        timeline_->setTimeline(editor_.graph().timeline());
+        showKeys();
         requestCook(std::exchange(cookNext_, false));
     });
     connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
     connect(scene_, &NodeScene::currentChanged, this, [this](int node) {
         properties_->setNode(node);
         showReport();
+        showKeys();
+    });
+    timeline_->waiting = [this] { return cooking_.busy(); };
+    connect(timeline_, &TimelineBar::frameChanged, this, [this](int frame) {
+        properties_->setFrame(frame);
+        requestCook();
+    });
+    connect(timeline_, &TimelineBar::timelineEdited, this, [this](const Timeline& t) {
+        editor_.edit(tr("Cambiar la duración"), [&](Graph& g) { g.setTimeline(t); });
+    });
+    connect(&cooking_, &CookController::simulated, this, [this](int frame) {
+        if (cooking_.busy()) timeline_->setSimulated(frame);
+        if (busyLabel_->isVisible()) busyLabel_->setText(tr("Simulando el fotograma %1…").arg(frame));
     });
     connect(properties_, &PropertiesPanel::exportRequested, this, [this](int node) { exportNode(node, false); });
     connect(&cooking_, &CookController::started, this, [this] { if (!busyTimer_.isActive()) busyTimer_.start(); });
@@ -133,6 +160,7 @@ void MainWindow::buildMenus() {
     add(file, tr("Guardar &como…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), [this] { saveAs(); });
     file->addSeparator();
     add(file, tr("&Exportar a OBJ…"), QKeySequence(Qt::CTRL | Qt::Key_E), [this] { exportNode(editor_.graph().displayNode(), true); });
+    add(file, tr("Exportar la a&nimación a OBJ…"), {}, [this] { exportNode(editor_.graph().displayNode(), true, true); });
     file->addSeparator();
     add(file, tr("&Salir"), QKeySequence(Qt::CTRL | Qt::Key_Q), [this] { close(); });
 
@@ -145,6 +173,12 @@ void MainWindow::buildMenus() {
     add(edit, tr("&Borrar\tSupr"), {}, [this] { scene_->removeSelected(); });
     edit->addSeparator();
     add(edit, tr("Re&calcular"), QKeySequence(Qt::Key_F5), [this] { requestCook(true); });
+
+    QMenu* animation = menuBar()->addMenu(tr("A&nimación"));
+    add(animation, tr("&Reproducir o parar"), QKeySequence(Qt::Key_Space), [this] { timeline_->setPlaying(!timeline_->playing()); });
+    add(animation, tr("&Principio"), QKeySequence(Qt::Key_Home), [this] { timeline_->setFrame(1); });
+    add(animation, tr("Fotograma &anterior"), QKeySequence(Qt::CTRL | Qt::Key_Left), [this] { timeline_->setFrame(timeline_->frame() - 1); });
+    add(animation, tr("Fotograma &siguiente"), QKeySequence(Qt::CTRL | Qt::Key_Right), [this] { timeline_->setFrame(timeline_->frame() + 1); });
 
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
     add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] { viewport_->frame(); });
@@ -173,13 +207,22 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::requestCook(bool force) {
-    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, force);
+    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, timeline_->frame(), force);
+}
+
+void MainWindow::showKeys() {
+    std::set<int> frames;
+    if (const Node* node = editor_.graph().find(scene_->currentNode()))
+        for (const auto& [name, keys] : node->keys)
+            for (const Keyframe& k : keys) frames.insert(k.frame);
+    timeline_->setKeys(std::move(frames));
 }
 
 void MainWindow::onCooked(const CookOutput& output) {
     if (busyLabel_->isVisible()) showBusy();
     scene_->setReports(output.result.reports);
     viewport_->setMesh(output.mesh);
+    timeline_->setSimulated(output.result.simulatedTo);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
     if (frameNext_ && !cooking_.busy() && output.mesh && output.mesh->bounds.valid()) {
         frameNext_ = false;
@@ -303,7 +346,7 @@ void MainWindow::openExample(const QString& resource) {
     if (openFile(fromUtf8(copy.toStdString()))) editor_.reset(editor_.graph(), {});  // es una copia sin guardar
 }
 
-void MainWindow::exportNode(NodeId id, bool askPath) {
+void MainWindow::exportNode(NodeId id, bool askPath, bool animation) {
     commitTyping();
     const Node* node = editor_.graph().find(id);
     if (!node) return showProblem(tr("Exportar"), tr("No se está mostrando ningún nodo."));
@@ -323,7 +366,8 @@ void MainWindow::exportNode(NodeId id, bool askPath) {
         if (chosen.isEmpty()) return;
         file = fromUtf8(chosen.toStdString());
     }
-    cooking_.exportObj(editor_.graph(), id, editor_.folder(), file);
+    if (animation) cooking_.exportObj(editor_.graph(), id, editor_.folder(), file, 1, editor_.graph().timeline().last);
+    else cooking_.exportObj(editor_.graph(), id, editor_.folder(), file, timeline_->frame());
 }
 
 bool MainWindow::confirmDiscard() {

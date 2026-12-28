@@ -1,6 +1,7 @@
 #include "properties_panel.h"
 
 #include "dialogs.h"
+#include "ff/animation.h"
 #include "ff/files.h"
 #include "theme.h"
 
@@ -13,6 +14,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -103,6 +105,12 @@ void PropertiesPanel::setNode(int node) {
     rebuild();
 }
 
+void PropertiesPanel::setFrame(int frame) {
+    if (frame == frame_) return;
+    frame_ = frame;
+    if (const Node* node = editor_.graph().find(node_); node && !node->keys.empty()) refresh();
+}
+
 void PropertiesPanel::setReport(const NodeReport* report) {
     const bool visible = report && !report->message.empty();
     report_->setVisible(visible);
@@ -115,8 +123,12 @@ void PropertiesPanel::setReport(const NodeReport* report) {
 void PropertiesPanel::change(const ParamSpec& spec, ParamValue value) {
     if (refreshing_) return;
     editor_.edit(tr("Cambiar %1").arg(text(spec.label).toLower()),
-                 [&](Graph& g) { g.setParam(node_, spec.name, value); },
-                 std::to_string(node_) + "." + spec.name);
+                 [&](Graph& g) {
+                     // Cambiar un valor animado fija su clave en este fotograma.
+                     if (g.find(node_)->keys.contains(spec.name)) g.setKey(node_, spec.name, frame_, value);
+                     else g.setParam(node_, spec.name, value);
+                 },
+                 std::to_string(node_) + "." + spec.name + "@" + std::to_string(frame_));
 }
 
 QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
@@ -174,7 +186,7 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
                 layout->addWidget(number, 1);
                 connect(number, &QDoubleSpinBox::valueChanged, this, [this, p, axis](double v) {
                     if (refreshing_) return;
-                    Vec3 value = std::get<Vec3>(editor_.graph().find(node_)->params.at(p->name));
+                    Vec3 value = std::get<Vec3>(paramsAt(*editor_.graph().find(node_), frame_).at(p->name));
                     value[axis] = float(v);
                     change(*p, value);
                 });
@@ -263,17 +275,52 @@ void PropertiesPanel::rebuild() {
         layout->addWidget(title);
         layout->addWidget(description);
         layout->addSpacing(6);
-        const auto addLabel = [&](const QString& label, const std::string& help) {
+        const auto keyButton = [&](const ParamSpec& spec) {
+            const ParamSpec* p = &spec;
+            auto* key = new QToolButton;
+            key->setObjectName(text(spec.name) + ".key");
+            key->setAutoRaise(true);
+            key->setFocusPolicy(Qt::NoFocus);
+            key->setFixedSize(20, 18);
+            connect(key, &QToolButton::clicked, this, [this, p] {
+                const Node& n = *editor_.graph().find(node_);
+                const auto it = n.keys.find(p->name);
+                const bool here = it != n.keys.end() &&
+                                  std::any_of(it->second.begin(), it->second.end(), [&](const Keyframe& k) { return k.frame == frame_; });
+                const ParamValue value = paramsAt(n, frame_).at(p->name);
+                editor_.edit(here ? tr("Quitar clave") : tr("Poner clave"), [&](Graph& g) {
+                    if (here) g.removeKey(node_, p->name, frame_);
+                    else g.setKey(node_, p->name, frame_, value);
+                });
+            });
+            refreshers_.push_back([this, key, p](const Node& n) {
+                const auto it = n.keys.find(p->name);
+                const bool animated = it != n.keys.end();
+                const bool here = animated && std::any_of(it->second.begin(), it->second.end(),
+                                                          [&](const Keyframe& k) { return k.frame == frame_; });
+                key->setText(here ? "◆" : "◇");
+                key->setStyleSheet(QString("QToolButton { border: none; padding: 0; color: %1; }")
+                                       .arg((animated ? theme::warning : theme::muted).name()));
+                key->setToolTip(here ? PropertiesPanel::tr("Quitar la clave de este fotograma")
+                                     : PropertiesPanel::tr("Fijar el valor en este fotograma para animarlo"));
+            });
+            return key;
+        };
+        const auto addLabel = [&](const QString& label, const std::string& help, const ParamSpec* spec = nullptr) {
             auto* l = new QLabel(label);
             l->setStyleSheet("color: #b9bdc6;");
             l->setToolTip(text(help).toHtmlEscaped());
             layout->addSpacing(5);
-            layout->addWidget(l);
+            if (!spec || !Graph::canAnimate(spec->type)) return layout->addWidget(l);
+            auto* row = new QHBoxLayout;
+            row->addWidget(l, 1);
+            row->addWidget(keyButton(*spec));
+            layout->addLayout(row);
         };
         addLabel(tr("Nombre"), {});
         layout->addWidget(name);
         for (const ParamSpec& spec : type.params) {
-            if (spec.type != ParamType::Bool) addLabel(text(spec.label), spec.help);
+            if (spec.type != ParamType::Bool) addLabel(text(spec.label), spec.help, &spec);
             else layout->addSpacing(5);
             QWidget* control = makeControl(spec);
             if (!spec.help.empty()) control->setToolTip(text(spec.help).toHtmlEscaped());
@@ -300,7 +347,9 @@ void PropertiesPanel::refresh() {
     }
     if (!node) return;
     refreshing_ = true;
-    for (const auto& update : refreshers_) update(*node);
+    Node shown = *node;
+    shown.params = paramsAt(*node, frame_);
+    for (const auto& update : refreshers_) update(shown);
     refreshing_ = false;
 }
 

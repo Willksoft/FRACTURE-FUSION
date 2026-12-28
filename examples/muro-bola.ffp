@@ -1,0 +1,119 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 7,
+  "timeline": {
+    "last": 96,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "muro",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          6,
+          3.2,
+          0.35
+        ],
+        "center": [
+          0,
+          1.6,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "voronoi_fracture",
+      "name": "fractura",
+      "position": [
+        0,
+        110
+      ],
+      "inputs": [
+        1,
+        0
+      ],
+      "params": {
+        "pieces": 220,
+        "seed": 4
+      }
+    },
+    {
+      "id": 3,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        260,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.45,
+        "center": [
+          0.4,
+          1.7,
+          4
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "set_velocity",
+      "name": "lanzar",
+      "position": [
+        260,
+        110
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "velocity": [
+          0,
+          1.2,
+          -26
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        130,
+        220
+      ],
+      "inputs": [
+        2,
+        4
+      ],
+      "params": {}
+    },
+    {
+      "id": 7,
+      "type": "rigid_bodies",
+      "name": "derrumbe",
+      "position": [
+        130,
+        330
+      ],
+      "inputs": [
+        5,
+        0
+      ],
+      "params": {
+        "strength": 6,
+        "spread": 0.6,
+        "anchor": true
+      }
+    }
+  ]
+}

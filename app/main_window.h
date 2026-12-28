@@ -12,6 +12,7 @@ class QLabel;
 namespace ff {
 
 class PropertiesPanel;
+class TimelineBar;
 class Viewport;
 
 class MainWindow : public QMainWindow {
@@ -29,6 +30,7 @@ public:
     NodeView& nodeView() { return *nodeView_; }
     PropertiesPanel& properties() { return *properties_; }
     Viewport& viewport() { return *viewport_; }
+    TimelineBar& timeline() { return *timeline_; }
     CookController& cooking() { return cooking_; }
 
 protected:
@@ -41,6 +43,7 @@ private:
     void onCooked(const CookOutput& output);
     void showReport();
     void showBusy();
+    void showKeys();
     /// Aplica lo que se esté escribiendo en el panel de propiedades.
     void commitTyping();
     void updateTitle();
@@ -50,7 +53,7 @@ private:
     bool saveAs();
     void open();
     void openExample(const QString& resource);
-    void exportNode(NodeId node, bool askPath);
+    void exportNode(NodeId node, bool askPath, bool animation = false);
     void showProblem(const QString& title, const QString& text);
 
     Editor editor_;
@@ -59,6 +62,7 @@ private:
     NodeView* nodeView_;
     PropertiesPanel* properties_;
     Viewport* viewport_;
+    TimelineBar* timeline_;
     QLabel *status_, *busyLabel_;
     QAction *undo_, *redo_;
     QTimer busyTimer_;

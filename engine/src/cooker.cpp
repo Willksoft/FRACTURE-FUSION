@@ -215,6 +215,7 @@ struct Cooker::Run {
                 throw;
             }
             ++sim.frames;
+            if (cooker.onSimulated) cooker.onSimulated(sim.frames);
         }
         return sim;
     }

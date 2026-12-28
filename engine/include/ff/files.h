@@ -17,4 +17,8 @@ std::string readFile(const std::filesystem::path& path);
 /// contenido anterior queda intacto. Lanza std::runtime_error.
 void writeFileSafely(const std::filesystem::path& path, std::string_view content);
 
+/// Archivo de un fotograma de una secuencia: «humo.png» da «humo_0012.png». Si
+/// el nombre tiene almohadillas, el número va en su lugar: «f####.png».
+std::filesystem::path numberedFile(const std::filesystem::path& path, int frame);
+
 }  // namespace ff
