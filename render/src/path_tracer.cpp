@@ -334,7 +334,7 @@ struct PathTracer::Impl {
         for (size_t i = 0; i < materials.size(); ++i) {
             materials[i] = looks.prim(i);
             materials[i].color = linear(materials[i].color);
-            for (int32_t* id : {&materials[i].texture, &materials[i].roughTexture, &materials[i].bumpTexture}) {
+            for (int32_t* id : {&materials[i].texture, &materials[i].roughTexture, &materials[i].bumpTexture, &materials[i].normalTexture}) {
                 if (*id <= 0) continue;
                 if (size_t(*id) >= images.size()) images.resize(size_t(*id) + 1);
                 auto& image = images[size_t(*id)];
@@ -404,22 +404,44 @@ struct PathTracer::Impl {
         return m;
     }
 
+    /// Cuánto cambia la coordenada de la imagen al avanzar por cada lado de un triángulo.
+    std::pair<Vec2, Vec2> imageChange(size_t i, float u, float v) const {
+        const Vec2 at = imageAt(i, u, v);
+        constexpr float kStep = 1.f / 256;
+        const float turn = map->turnLength(size_t(triMaterial[i]));
+        const auto change = [&](float du, float dv) {
+            Vec2 d = imageAt(i, u + du, v + dv) - at;
+            if (turn != 0) d.x() -= std::round(d.x() / turn) * turn;
+            return Vec2(d / kStep);
+        };
+        return {change(kStep, 0), change(0, kStep)};
+    }
+
+    /// Normal cambiada por el mapa de normales.
+    Vec3 detailed(const Hit& hit) const {
+        const auto i = size_t(hit.triangle);
+        const Material& m = materials[size_t(triMaterial[i])];
+        const Vec3 a = positions[size_t(tris[i][0])], e1 = positions[size_t(tris[i][1])] - a, e2 = positions[size_t(tris[i][2])] - a;
+        const auto [d1, d2] = imageChange(i, hit.u, hit.v);
+        // Direcciones de la superficie en las que crecen las dos coordenadas de la imagen.
+        const float turned = d1.x() * d2.y() - d1.y() * d2.x() < 0 ? -1.f : 1.f;
+        const Vec3& n = hit.normal;
+        Vec3 right = (e1 * d2.y() - e2 * d1.y()) * turned, up = (e2 * d1.x() - e1 * d2.x()) * turned;
+        right = (right - n * n.dot(right)).normalized();
+        up = (up - n * n.dot(up)).normalized();
+        const Vec3 c = images[size_t(m.normalTexture)]->sample(imageAt(i, hit.u, hit.v)) * (255 / 127.5f) - Vec3::Constant(128 / 127.5f);
+        const Vec3 bent = (right * c.x() * m.normalAmount + up * c.y() * m.normalAmount + n * std::max(c.z(), 0.01f)).normalized();
+        return bent.allFinite() && bent.dot(hit.face) > 0.05f ? bent : hit.normal;
+    }
+
     /// Normal inclinada por la imagen de relieve.
     Vec3 embossed(const Hit& hit) const {
         const auto i = size_t(hit.triangle);
         const Material& m = materials[size_t(triMaterial[i])];
         const Texture& image = *images[size_t(m.bumpTexture)];
         const Vec3 &a = positions[size_t(tris[i][0])], e1 = positions[size_t(tris[i][1])] - a, e2 = positions[size_t(tris[i][2])] - a;
-        // Cuánto cambia la coordenada de la imagen al avanzar un poco por cada lado.
         const Vec2 at = imageAt(i, hit.u, hit.v);
-        constexpr float kStep = 1.f / 256;
-        const float turn = map->turnLength(size_t(triMaterial[i]));
-        const auto change = [&](float u, float v) {
-            Vec2 d = imageAt(i, hit.u + u, hit.v + v) - at;
-            if (turn != 0) d.x() -= std::round(d.x() / turn) * turn;
-            return Vec2(d / kStep);
-        };
-        const Vec2 d1 = change(kStep, 0), d2 = change(0, kStep);
+        const auto [d1, d2] = imageChange(i, hit.u, hit.v);
         const float du = 0.5f / float(image.width()), dv = 0.5f / float(image.height());
         const float hu = (image.level(at + Vec2(du, 0)) - image.level(at - Vec2(du, 0))) / (2 * du);
         const float hv = (image.level(at + Vec2(0, dv)) - image.level(at - Vec2(0, dv))) / (2 * dv);
@@ -554,9 +576,10 @@ struct PathTracer::Impl {
         for (int bounce = 0; bounce < kBounces; ++bounce) {
             Hit hit = closest(ray);
             Material skinned;
-            if (hit.triangle >= 0 && (hit.material->texture || hit.material->roughTexture || hit.material->bumpTexture)) {
+            if (hit.triangle >= 0 && (hit.material->texture || hit.material->roughTexture || hit.material->bumpTexture || hit.material->normalTexture)) {
                 skinned = painted(size_t(hit.triangle), hit.u, hit.v);
                 if (skinned.bumpTexture) hit.normal = embossed(hit);
+                if (skinned.normalTexture) hit.normal = detailed(hit);
                 hit.material = &skinned;
             }
             if (bounce == 0 && hit.material) {

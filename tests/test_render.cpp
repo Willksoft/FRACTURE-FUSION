@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <array>
 #include <set>
 
 using namespace ff;
@@ -260,6 +261,41 @@ TEST_CASE("render: la vista 3D enseña las imágenes de los materiales", "[rende
     const uint8_t *left = im.pixel(26, 32), *right = im.pixel(38, 32);
     CHECK(left[0] > left[2] + 60);
     CHECK(right[2] > right[0] + 60);
+}
+
+TEST_CASE("render: la vista 3D usa los mapas de normales", "[render]") {
+    NEEDS_VULKAN();
+    TempDir dir;
+    savePng({1, 1, {210, 128, 220, 255}}, dir.path / "derecha.png");
+    savePng({1, 1, {128, 210, 220, 255}}, dir.path / "arriba.png");
+    Bench b;
+    const Geometry g = b.geometry(b.add("uv", {{"mode", std::string("box")}, {"fit", true}}, {b.add("box")}));
+    // Lo mismo que se vería con la cara inclinada de verdad.
+    const auto look = [&](const char* file, const Vec3& tilt) {
+        Geometry shown = g;
+        if (file) {
+            Material m;
+            m.normalTexture = textures::add(dir.path / file);
+            setMaterial(shown, m, "all");
+        }
+        RenderMesh mesh = buildRenderMesh(shown);
+        if (!file)
+            for (RenderVertex& v : mesh.triangles)
+                if (v.normal[2] > 30000)
+                    for (int k = 0; k < 3; ++k) v.normal[k] = int16_t(tilt.normalized()[k] * 32767);
+        OrbitCamera camera;
+        camera.target = Vec3(0, 0, 0);
+        camera.yaw = camera.pitch = 0;
+        camera.distance = 3;
+        const Image im = renderer->render(mesh, camera, 64, 64, {.grid = false});
+        return std::array<uint8_t, 4>{im.pixel(32, 32)[0], im.pixel(32, 32)[1], im.pixel(32, 32)[2], im.pixel(32, 32)[3]};
+    };
+    const auto plain = look(nullptr, Vec3(0, 0, 1));
+    const auto right = look("derecha.png", Vec3(0, 0, 1)), up = look("arriba.png", Vec3(0, 0, 1));
+    CHECK(sameColor(right.data(), look(nullptr, Vec3(82, 0, 92)).data(), 3));
+    CHECK(sameColor(up.data(), look(nullptr, Vec3(0, 82, 92)).data(), 3));
+    CHECK_FALSE(sameColor(right.data(), plain.data(), 3));
+    CHECK(right[3] == 255);
 }
 
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {

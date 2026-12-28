@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(FractureFusion VERSION 0.1.0 LANGUAGES CXX)
+project(FractureFusion VERSION 0.1.0 LANGUAGES C CXX)
 
 option(FF_BUILD_APP "Compila la aplicación con ventana (requiere Qt 6)" ON)
 option(FF_BUILD_TESTS "Compila las pruebas" ON)
@@ -62,6 +62,27 @@ function(ff_add_manifold)
   FetchContent_MakeAvailable(manifold)
 endfunction()
 ff_add_manifold()
+
+# Lector de FBX, y lector y escritor de EXR. Son archivos sueltos, sin CMake propio que haga falta.
+function(ff_add_readers)
+  FetchContent_Declare(ufbx
+    URL https://github.com/ufbx/ufbx/archive/refs/tags/v0.21.3.tar.gz
+    URL_HASH SHA256=6973c52c70114eb065f98a7e0e29a6588fb95440673eae4765a4eaf8609801b8
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_Declare(tinyexr
+    URL https://github.com/syoyo/tinyexr/archive/refs/tags/v1.0.12.tar.gz
+    URL_HASH SHA256=e3383703d6eaf175a3f36dfc23ec5c8a22e61ddc3acd05dd442cb33ce7af0d39
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_MakeAvailable(ufbx tinyexr)
+  add_library(ufbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+  target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+  add_library(tinyexr STATIC ${tinyexr_SOURCE_DIR}/tinyexr.cc ${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c)
+  target_include_directories(tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR} PRIVATE ${tinyexr_SOURCE_DIR}/deps/miniz)
+  if(NOT MSVC)
+    target_link_libraries(ufbx PRIVATE m)
+  endif()
+endfunction()
+ff_add_readers()
 
 add_subdirectory(engine)
 add_subdirectory(render)

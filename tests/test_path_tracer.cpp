@@ -274,6 +274,36 @@ TEST_CASE("render final: el relieve inclina la luz sin mover la superficie", "[p
     CHECK(look(0.6f, 90) < flat * 0.94);
 }
 
+TEST_CASE("render final: el mapa de normales inclina la luz", "[path]") {
+    TempDir dir;
+    // Mira hacia la derecha de la imagen, que en este plano es +X.
+    savePng(Image{1, 1, {200, 128, 230, 255}}, dir.path / "n.png");
+    const auto look = [&](float amount, float turn, bool flip = false) {
+        Material m;
+        m.roughness = 1;
+        m.normalTexture = textures::add(dir.path / "n.png");
+        m.normalAmount = amount;
+        Bench b;
+        Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("y")}, {"fit", true}, {"turn", flip ? 180. : 0.}}, {b.add("grid")}));
+        setMaterial(g, m, "all");
+        SceneSettings s = plainSky();
+        s.sky = 0;
+        s.sun = 1;
+        s.sunHeight = 45;
+        s.sunTurn = turn;
+        s.camera = Vec3(0, 2, 0.001f);
+        s.target = Vec3(0, 0, 0);
+        s.fov = 20;
+        return level(render(g, s, 8), 10, 10, 22, 22);
+    };
+    const double plain = look(0, 90);
+    const double right = look(1, 90), left = look(1, -90);
+    CHECK(right > plain * 1.06);
+    CHECK(left < plain * 0.94);
+    // Girar la imagen media vuelta gira también las normales.
+    CHECK(look(1, 90, true) < plain * 0.94);
+}
+
 TEST_CASE("render final: la imagen de rugosidad cambia el brillo", "[path]") {
     TempDir dir;
     savePng(Image{1, 1, {0, 0, 0, 255}}, dir.path / "n.png");

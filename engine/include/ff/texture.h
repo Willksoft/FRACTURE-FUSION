@@ -36,6 +36,11 @@ int32_t add(const std::filesystem::path& path);
 /// Imagen que venía dentro de otro archivo, sin descodificar.
 int32_t add(std::string bytes, const std::string& name);
 
+/// Mapa de normales de estilo DirectX, con el verde dado la vuelta.
+int32_t addFlipped(const std::filesystem::path& path);
+/// Cierto si la imagen es azulada como un mapa de normales, y no gris como una de relieve.
+bool isNormalMap(int32_t id);
+
 /// Nulo si no hay ninguna con ese número o su archivo ya no se puede leer.
 std::shared_ptr<const Texture> get(int32_t id);
 

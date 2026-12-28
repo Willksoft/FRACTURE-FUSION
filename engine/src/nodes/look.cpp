@@ -18,13 +18,18 @@ void registerLook(Registry& registry) {
                              ParamSpec::real("glass", "Vidrio o agua", 0, 0, 1).limits(0, 1),
                              ParamSpec::real("emission", "Luz propia", 0, 0, 20).limits(0, 1e5),
                              ParamSpec::imageFile("texture", "Imagen de color")
-                                 .tip("PNG, JPG, TGA, BMP o HDR. Con el nodo «Proyectar textura» se elige cómo se coloca."),
+                                 .tip("PNG, JPG, TGA, BMP, HDR o EXR. Con el nodo «Proyectar textura» se elige cómo se coloca."),
                              ParamSpec::boolean("tint", "Teñir la imagen con el color", false),
                              ParamSpec::imageFile("rough_texture", "Imagen de rugosidad")
                                  .tip("Lo claro es mate y lo oscuro, brillante. Sustituye a la rugosidad."),
                              ParamSpec::imageFile("bump_texture", "Imagen de relieve")
                                  .tip("Lo claro sobresale. Se ve en el render final."),
-                             ParamSpec::real("bump", "Altura del relieve (m)", 0.01, 0, 0.1).limits(-100, 100)},
+                             ParamSpec::real("bump", "Altura del relieve (m)", 0.01, 0, 0.1).limits(-100, 100),
+                             ParamSpec::imageFile("normal_texture", "Mapa de normales")
+                                 .tip("La imagen azulada que traen muchos materiales. Da detalle a la luz sin añadir caras."),
+                             ParamSpec::real("normal_amount", "Fuerza de las normales", 1, 0, 2).limits(-10, 10)
+                                 .tip("Si los bultos parecen hoyos, la imagen es de estilo DirectX: activa la casilla de abajo."),
+                             ParamSpec::boolean("normal_flip", "Verde hacia abajo (DirectX)", false)},
                   .cook = [](CookContext& c) {
                       Geometry g = c.input(0);
                       Material m{c.getVec3("color"), float(c.getFloat("roughness")), float(c.getFloat("metal")),
@@ -40,10 +45,18 @@ void registerLook(Registry& registry) {
                       if ((m.texture = image("texture")) && !c.getBool("tint")) m.color = Vec3::Ones();
                       if ((m.roughTexture = image("rough_texture"))) m.roughness = 1;
                       if ((m.bumpTexture = image("bump_texture"))) m.bump = float(c.getFloat("bump"));
+                      if (!c.getString("normal_texture").empty()) {
+                          try {
+                              m.normalTexture = c.getBool("normal_flip") ? textures::addFlipped(c.getPath("normal_texture")) : textures::add(c.getPath("normal_texture"));
+                          } catch (const std::runtime_error& e) {
+                              throw CookError(e.what());
+                          }
+                          m.normalAmount = float(c.getFloat("normal_amount"));
+                      }
                       setMaterial(g, m, c.getString("where"));
                       return g;
                   },
-                  .externalKey = [](const CookContext& c) { return filesKey(c, {"texture", "rough_texture", "bump_texture"}); }});
+                  .externalKey = [](const CookContext& c) { return filesKey(c, {"texture", "rough_texture", "bump_texture", "normal_texture"}); }});
     const SceneSettings d;
     registry.add({.id = "scene", .label = "Escena", .category = category::look,
                   .description = "Sol, cielo, suelo y cámara para el render final. Va al final, después de unir los objetos.",

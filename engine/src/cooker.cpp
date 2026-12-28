@@ -168,7 +168,8 @@ struct Cooker::Run {
                 SimEntry& sim = simulate(node, type, info.key, frame);
                 CookContext c = context(params, std::move(inputs), frame);
                 geometry = std::make_shared<const Geometry>(sim.simulation->result(c));
-                warnings = sim.warnings;
+                if (!sim.warnings.empty()) c.warn(sim.warnings);
+                warnings = c.warnings();
             } else {
                 CookContext c = context(params, std::move(inputs), frame);
                 geometry = std::make_shared<const Geometry>(type.cook(c));

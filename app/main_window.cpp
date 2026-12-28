@@ -117,6 +117,7 @@ MainWindow::MainWindow() {
         updateTitle();
         timeline_->setTimeline(editor_.graph().timeline());
         showKeys();
+        showHandles();
         requestCook(std::exchange(cookNext_, false));
     });
     connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
@@ -124,10 +125,20 @@ MainWindow::MainWindow() {
         properties_->setNode(node);
         showReport();
         showKeys();
+        showHandles();
+    });
+    connect(pictureView_, &PictureView::handleMoved, this, &MainWindow::moveHandle);
+    connect(pictureView_, &PictureView::handleReleased, this, [this] { editor_.endStep(); });
+    connect(pictureView_, &PictureView::handleAdded, this, [this](QPointF p) {
+        editRoto(tr("Añadir un punto"), [&](Roto& r, int frame, bool animated) { r.insert(frame, animated, Vec2(float(p.x()), float(p.y()))); });
+    });
+    connect(pictureView_, &PictureView::handleRemoved, this, [this](int i) {
+        editRoto(tr("Quitar un punto"), [&](Roto& r, int, bool) { r.remove(size_t(i)); });
     });
     timeline_->waiting = [this] { return cooking_.busy(); };
     connect(timeline_, &TimelineBar::frameChanged, this, [this](int frame) {
         properties_->setFrame(frame);
+        showHandles();
         requestCook();
     });
     connect(timeline_, &TimelineBar::timelineEdited, this, [this](const Timeline& t) {
@@ -256,7 +267,8 @@ void MainWindow::buildMenus() {
     add(help, tr("&Controles"), QKeySequence(Qt::Key_F1), [this] {
         QMessageBox::information(this, tr("Controles"), tr(
             "<b>Vista 3D</b><br>Girar: arrastrar · Desplazar: botón central o Mayús + arrastrar<br>"
-            "Acercar: rueda · Encuadrar: F<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
+            "Acercar: rueda · Encuadrar: F<br><br><b>Imagen</b><br>Mover: arrastrar · Acercar: rueda · Verla entera: Ctrl + F<br>"
+            "Puntos de «Recorte a mano» y «Seguir un punto»: arrastrarlos<br>Añadir o quitar un punto del recorte: doble clic<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
             "Conectar: arrastrar de un círculo a otro<br>Desconectar: soltar el cable en el vacío<br>"
             "Mostrar en la vista 3D: el ojo del nodo, doble clic o V<br>"
             "Desplazar: botón central · Acercar: rueda · Encuadrar: F"));
@@ -273,6 +285,66 @@ void MainWindow::showKeys() {
         for (const auto& [name, keys] : node->keys)
             for (const Keyframe& k : keys) frames.insert(k.frame);
     timeline_->setKeys(std::move(frames));
+}
+
+void MainWindow::showHandles() {
+    PictureHandles handles;
+    const Node* node = editor_.graph().find(scene_->currentNode());
+    if (node && node->type == "image_roto") {
+        try {
+            const Roto roto = Roto::parse(std::get<std::string>(node->params.at("shape")));
+            const auto points = std::get<bool>(node->params.at("animate")) ? roto.at(timeline_->frame()) : roto.keys().front().points;
+            for (const Vec2& p : points) handles.points.emplace_back(p.x(), p.y());
+            for (const Vec2& p : rotoOutline(points, std::get<bool>(node->params.at("smooth")))) handles.outline.emplace_back(p.x(), p.y());
+            handles.editable = true;
+        } catch (const CookError&) {
+            // El propio nodo explica qué está mal escrito.
+        }
+    } else if (node && node->type == "image_track" && timeline_->frame() == 1) {
+        // Lo que se sigue se elige en el primer fotograma.
+        const auto add = [&](const char* name) {
+            const Vec3 p = std::get<Vec3>(node->params.at(name));
+            handles.points.emplace_back(p.x(), p.y());
+        };
+        add("point");
+        if (std::get<bool>(node->params.at("two"))) add("point2");
+    }
+    pictureView_->setHandles(std::move(handles));
+}
+
+void MainWindow::editRoto(const QString& label, const std::function<void(Roto&, int, bool)>& fn, const std::string& mergeKey) {
+    const NodeId id = scene_->currentNode();
+    const Node* node = editor_.graph().find(id);
+    if (!node || node->type != "image_roto") return;
+    try {
+        Roto roto = Roto::parse(std::get<std::string>(node->params.at("shape")));
+        fn(roto, timeline_->frame(), std::get<bool>(node->params.at("animate")));
+        editor_.edit(label, [&](Graph& g) { g.setParam(id, "shape", roto.text()); }, mergeKey);
+    } catch (const CookError&) {
+        return;  // mientras se dibujaba, el texto ha dejado de entenderse
+    }
+}
+
+void MainWindow::moveHandle(int index, QPointF point) {
+    const NodeId id = scene_->currentNode();
+    const Node* node = editor_.graph().find(id);
+    if (!node) return;
+    const std::string key = std::to_string(id) + ".handle" + std::to_string(index) + "@" + std::to_string(timeline_->frame());
+    if (node->type == "image_roto") {
+        editRoto(tr("Mover un punto"), [&](Roto& r, int frame, bool animated) {
+            auto points = animated ? r.at(frame) : r.keys().front().points;
+            if (size_t(index) >= points.size()) return;
+            points[size_t(index)] = Vec2(float(point.x()), float(point.y()));
+            r.set(frame, animated, std::move(points));
+        }, key);
+    } else if (node->type == "image_track") {
+        const char* name = index == 0 ? "point" : "point2";
+        const Vec3 place(float(std::clamp(point.x(), -0.5, 0.5)), float(std::clamp(point.y(), -0.5, 0.5)), 0);
+        editor_.edit(tr("Mover un punto"), [&](Graph& g) {
+            if (g.find(id)->keys.contains(name)) g.setKey(id, name, timeline_->frame(), place);
+            else g.setParam(id, name, place);
+        }, key);
+    }
 }
 
 void MainWindow::onCooked(const CookOutput& output) {

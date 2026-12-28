@@ -596,6 +596,77 @@ private Q_SLOTS:
         QVERIFY(settled());
         QTRY_VERIFY(!view.isVisible());
     }
+    void losPuntosDelRecorteSeArrastranSobreLaImagen() {
+        NodeId roto = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId color = g.addNode("image_color");
+            g.setParam(color, "width", 200);
+            g.setParam(color, "height", 100);
+            roto = g.addNode("image_roto");
+            g.connect(color, roto, 0);
+            g.setDisplayNode(roto);
+        });
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QTRY_VERIFY(view.isVisible());
+        QVERIFY(view.handles().points.empty());  // solo con el nodo seleccionado
+        scene().select({roto});
+        QCOMPARE(view.handles().points.size(), size_t(4));
+        QVERIFY(view.handles().outline.size() > 4);
+
+        const auto points = [&] { return Roto::parse(std::get<std::string>(graph().find(roto)->params.at("shape"))).keys(); };
+        const auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(&view, Qt::LeftButton, {}, view.toView(from).toPoint());
+            for (int i = 1; i <= 4; ++i) {
+                const QPointF at = view.toView(from + (to - from) * i / 4.0);
+                QMouseEvent move(QEvent::MouseMove, at, view.mapToGlobal(at), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(&view, &move);
+            }
+            QTest::mouseRelease(&view, Qt::LeftButton, {}, view.toView(to).toPoint());
+        };
+        drag({-0.25, 0.25}, {-0.4, 0.4});
+        QVERIFY((points()[0].points[0] - Vec2(-0.4f, 0.4f)).norm() < 0.02f);
+        window->editor().undo();  // todo el arrastre se deshace de una vez
+        QCOMPARE(points()[0].points[0], Vec2(-0.25f, 0.25f));
+        QCOMPARE(view.handles().points[0], QPointF(-0.25, 0.25));
+
+        // Doble clic: añade un punto fuera de los que hay y quita el que toca.
+        QTest::mouseDClick(&view, Qt::LeftButton, {}, view.toView({0, 0.4}).toPoint());
+        QCOMPARE(points()[0].points.size(), size_t(5));
+        QTest::mouseDClick(&view, Qt::LeftButton, {}, view.toView(view.handles().points[1]).toPoint());
+        QCOMPARE(points()[0].points.size(), size_t(4));
+
+        // Animado, mover un punto guarda la forma en el fotograma que se ve.
+        window->editor().edit("animar", [&](Graph& g) { g.setParam(roto, "animate", true); });
+        window->timeline().setFrame(21);
+        drag({0.25, -0.25}, {0.4, -0.4});
+        QCOMPARE(points().size(), size_t(2));
+        QCOMPARE(points()[1].frame, 21);
+        window->timeline().setFrame(11);
+        QVERIFY(std::abs(view.handles().points[2].x() - 0.325) < 0.02);
+        window->timeline().setFrame(1);
+        QVERIFY(settled());
+    }
+    void elPuntoQueSeSigueSeArrastraEnElPrimerFotograma() {
+        NodeId track = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId words = g.addNode("image_text");
+            track = g.addNode("image_track");
+            g.connect(words, track, 0);
+            g.setDisplayNode(track);
+        });
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QTRY_VERIFY(view.isVisible());
+        scene().select({track});
+        QCOMPARE(view.handles().points.size(), size_t(1));
+        Q_EMIT view.handleMoved(0, {0.1, 0.9});
+        QCOMPARE(std::get<Vec3>(graph().find(track)->params.at("point")), Vec3(0.1f, 0.5f, 0));  // sin salirse
+        window->timeline().setFrame(2);
+        QVERIFY(view.handles().points.empty());
+        window->timeline().setFrame(1);
+        QVERIFY(settled());
+    }
     void losEjemplosEncuentranSusTexturas() {
         QAction* example = nullptr;
         for (QAction* a : window->findChildren<QAction*>())

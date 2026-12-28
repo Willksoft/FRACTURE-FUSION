@@ -30,8 +30,11 @@ Registry& shared() {
         nodes::registerLook(r);
         nodes::registerMerge(r);
         nodes::registerImages(r);
+        nodes::registerRotoTrack(r);
         nodes::registerPython(r);
         nodes::registerObj(r);
+        nodes::registerCharacter(r);
+        nodes::registerBones(r);
         return r;
     }();
     return registry;

@@ -12,6 +12,8 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 
 ![Render retocado con nodos de composición](docs/images/composicion.jpg)
 
+![Un personaje movido con huesos y recortado a mano](docs/images/personajes.jpg)
+
 ## Qué hace
 
 - **Modelar:** formas básicas, extruir, doblar, subdividir, remallar, reducir, repetir, reflejar, ruido y combinar formas (unir, restar, intersecar).
@@ -19,19 +21,20 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 - **Destruir:** fractura Voronoi y separar piezas.
 - **Simular:** cuerpos rígidos, telas, cuerpos blandos, partículas, humo y fuego, y líquidos en los que flotan los objetos.
 - **Animar:** línea de tiempo y fotogramas clave en cualquier valor numérico.
-- **Aspecto:** materiales (metal, vidrio, luz propia), texturas de color, rugosidad y relieve, sol, cielo y cámara.
+- **Personajes:** abre los de archivos GLTF y FBX con sus huesos, gestos y materiales, y mueve cualquier malla con huesos propios: girarlos o llevar la punta a un lugar.
+- **Aspecto:** materiales (metal, vidrio, luz propia), texturas de color, rugosidad y relieve, mapas de normales, sol, cielo y cámara.
 - **Render final:** trazado de caminos con el procesador, imagen a imagen o animación.
-- **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, texto y secuencias.
+- **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, recorte a mano animado, seguimiento de puntos en vídeo, estabilizar, texto y secuencias.
 - **Programar:** nodo de expresiones, rápido y sin permisos; nodo con código Python, nodos propios en archivos `.py` y proyectos desde un programa.
-- **Archivos:** lee OBJ, STL, PLY, GLB y GLTF; guarda OBJ, STL, PLY y GLB, también como secuencia. Imágenes en PNG, JPG y HDR.
+- **Archivos:** lee OBJ, STL, PLY, GLB, GLTF y FBX; guarda OBJ, STL, PLY, GLB y USD (`.usda`), también como secuencia. Imágenes en PNG, JPG, HDR y EXR, este con distancia y normales.
 
 Limitaciones actuales:
 
 - Las simulaciones, el render final y la composición usan el procesador, no la tarjeta gráfica.
-- No hay personajes: ni esqueletos, ni pieles, ni animación de archivos GLTF.
-- No lee ni guarda FBX, USD, Alembic, VDB ni EXR.
-- No hay mapas de normales, y el relieve no se guarda en GLB.
-- La composición no tiene seguimiento de vídeo ni recorte a mano; las máscaras son formas, colores o capas.
+- El esqueleto de un archivo no se puede retocar, solo reproducir; los huesos propios reparten la piel por cercanía, sin pintar pesos.
+- No lee USD, Alembic ni VDB, y no guarda animación en un solo archivo: se exporta un archivo por fotograma.
+- El relieve por altura no se guarda en GLB ni en USD; los mapas de normales, sí.
+- El vídeo se lee como secuencia de imágenes, no como MP4. El seguimiento es de uno o dos puntos, no de cámara 3D.
 - En Python no se pueden escribir simulaciones que dependan del fotograma anterior.
 
 ## Uso
@@ -72,6 +75,19 @@ romper o animar el objeto: desde ahí acompañan a cada trozo.
 que tienen una entrada «Máscara» solo actúan donde la máscara es clara. Con *Fondo transparente* se
 puede poner otro cielo detrás, y «Enfoque por distancia» cambia el foco sin repetir el render.
 Mientras se trabaja conviene un tamaño pequeño y pocas muestras; se suben para la imagen final.
+
+**Recorte a mano.** Con el nodo seleccionado, sus puntos se arrastran sobre la imagen. Doble clic añade
+uno, o quita el que esté debajo. Para ver lo que queda fuera, muestra el nodo anterior con su ojo. Con *Cambia con el tiempo*, la forma se guarda en el fotograma actual.
+
+**Seguir un punto.** En el fotograma 1, arrastra el punto hasta algo con contraste y reproduce. Después,
+elige si se mueve otra imagen con él o si el vídeo se queda quieto. Con dos puntos sigue también el giro y el tamaño.
+
+## Personajes
+
+«Importar personaje» lee un GLTF o un FBX y lo reproduce con la línea de tiempo. Para mover una malla
+propia: una «Curva» por puntos es la cadena de huesos; «Girar hueso» y «Llevar huesos a un lugar» la mueven,
+y «Mover con huesos» hace que la malla la siga. Una curva que empieza en el punto de otra se mueve con ella.
+*Archivo → Ejemplos → Baile* es un caso completo.
 
 ## Expresiones
 
@@ -138,7 +154,8 @@ C:\Qt\6.8.2\msvc2022_64\bin\windeployqt dist\fracture-fusion.exe
 ```
 
 Al configurar se descargan [Jolt Physics](https://github.com/jrouwe/JoltPhysics), para los cuerpos rígidos, y
-[Manifold](https://github.com/elalish/manifold), para combinar formas. La letra de los textos es DejaVu Sans
+[Manifold](https://github.com/elalish/manifold), para combinar formas, [ufbx](https://github.com/ufbx/ufbx), para leer FBX, y
+[TinyEXR](https://github.com/syoyo/tinyexr), para las imágenes EXR. La letra de los textos es DejaVu Sans
 ([licencia](engine/fonts/LICENSE-DejaVu.txt)).
 Cada pull request genera además un `.zip` para Windows en la pestaña *Actions*.
 

@@ -24,6 +24,7 @@ void registerLiquid(Registry& registry);
 void registerLook(Registry& registry);
 void registerUv(Registry& registry);
 void registerImages(Registry& registry);
+void registerRotoTrack(Registry& registry);
 void registerPython(Registry& registry);
 void registerRigid(Registry& registry);
 void registerModeling(Registry& registry);
@@ -34,12 +35,19 @@ void registerCurves(Registry& registry);
 void registerLSystem(Registry& registry);
 void registerTerrain(Registry& registry);
 void registerSoft(Registry& registry);
+void registerCharacter(Registry& registry);
+void registerBones(Registry& registry);
 void registerExpression(Registry& registry);
 
 /// Fecha y tamaño de los archivos de esos parámetros: si cambian, hay que volver a leerlos.
 uint64_t filesKey(const CookContext& context, std::initializer_list<std::string_view> params);
 /// Fecha y tamaño de un archivo, resumidos.
 uint64_t stampOf(const std::filesystem::path& path);
+
+/// Anota los archivos que se han leído para una malla: ella misma, sus materiales y sus imágenes.
+void rememberFiles(const std::filesystem::path& mesh, std::vector<std::filesystem::path> files);
+/// Cambia si cambia la malla del parámetro `path` o algo de lo que se leyó con ella.
+uint64_t meshKey(const CookContext& context);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);

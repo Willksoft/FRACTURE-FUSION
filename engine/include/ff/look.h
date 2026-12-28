@@ -15,6 +15,10 @@ struct Material {
     int32_t texture = 0, roughTexture = 0;
     int32_t bumpTexture = 0;  ///< Lo claro sobresale.
     float bump = 0;           ///< Altura del relieve entre negro y blanco, en metros.
+    int32_t normalTexture = 0;  ///< Mapa de normales, con el verde hacia arriba.
+    float normalAmount = 1;     ///< 0: liso. 1: como en la imagen.
+
+    bool usesImages() const { return texture || roughTexture || bumpTexture || normalTexture; }
 };
 
 /// Un tono distinto por pieza, entre 0 y 1, sin que coincidan las vecinas.
@@ -34,8 +38,8 @@ private:
         bool read(size_t row, Material& out) const;
         const std::vector<int32_t>* own;
         const std::vector<Vec3>* color;
-        const std::vector<float>*roughness, *metal, *emission, *glass, *bump;
-        const std::vector<int32_t>*texture, *roughTexture, *bumpTexture;
+        const std::vector<float>*roughness, *metal, *emission, *glass, *bump, *normalAmount;
+        const std::vector<int32_t>*texture, *roughTexture, *bumpTexture, *normalTexture;
     };
     Columns prims_, points_;
     const std::vector<int32_t>*piece_, *inside_;

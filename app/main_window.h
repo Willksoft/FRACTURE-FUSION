@@ -2,6 +2,7 @@
 
 #include "cook_controller.h"
 #include "ff/render/scene_renderer.h"
+#include "ff/roto.h"
 #include "node_scene.h"
 
 #include <QMainWindow>
@@ -55,6 +56,11 @@ private:
     void showReport();
     void showBusy();
     void showKeys();
+    /// Puntos del nodo seleccionado que se mueven sobre la imagen.
+    void showHandles();
+    void moveHandle(int index, QPointF point);
+    /// Cambia el contorno del nodo de recorte seleccionado.
+    void editRoto(const QString& label, const std::function<void(Roto&, int frame, bool animated)>& fn, const std::string& mergeKey = {});
     /// Aplica lo que se esté escribiendo en el panel de propiedades.
     void commitTyping();
     void updateTitle();

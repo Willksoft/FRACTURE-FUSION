@@ -17,4 +17,4 @@ find_path(FF_STB_INCLUDE_DIR stb_image.h PATH_SUFFIXES stb REQUIRED)
 target_include_directories(ff_engine SYSTEM PRIVATE ${FF_STB_INCLUDE_DIR})
 target_link_libraries(ff_engine
   PUBLIC Eigen3::Eigen ff_options
-  PRIVATE TBB::tbb nlohmann_json::nlohmann_json Jolt manifold::manifold)
+  PRIVATE TBB::tbb nlohmann_json::nlohmann_json Jolt manifold::manifold ufbx tinyexr)

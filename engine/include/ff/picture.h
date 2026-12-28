@@ -35,9 +35,10 @@ struct Picture {
     Image image() const;
 };
 
-/// Lee cualquier formato de loadImage(). En HDR conserva la luz por encima del blanco.
+/// Lee cualquier formato de loadImage(). En HDR y EXR conserva la luz por encima del blanco,
+/// y en EXR también la distancia y las normales, si las trae.
 Picture loadPicture(const std::filesystem::path& path);
-/// PNG, JPG (sin transparencia) o HDR, según la extensión. Lanza std::runtime_error.
+/// PNG, JPG (sin transparencia) HDR o EXR, según la extensión. Lanza std::runtime_error.
 void savePicture(const Picture& picture, const std::filesystem::path& path);
 
 /// Guarda lo que entrega un nodo: su imagen, si la tiene, o su malla.

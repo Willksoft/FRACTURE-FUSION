@@ -115,6 +115,23 @@ int32_t add(std::string bytes, const std::string& name) {
     return it->second;
 }
 
+int32_t addFlipped(const std::filesystem::path& path) {
+    Image im = loadImage(path);
+    for (size_t i = 1; i < im.rgba.size(); i += 4) im.rgba[i] = uint8_t(255 - im.rgba[i]);
+    return add(encodePng(im), toUtf8(path));
+}
+
+bool isNormalMap(int32_t id) {
+    const auto t = get(id);
+    if (!t) return false;
+    double sum[3] = {};
+    const auto& rgba = t->image().rgba;
+    for (size_t i = 0; i < rgba.size(); ++i)
+        if (i % 4 < 3) sum[i % 4] += rgba[i];
+    const double n = double(rgba.size()) / 4;
+    return sum[2] / n > 180 && std::abs(sum[0] / n - 128) < 30 && std::abs(sum[1] / n - 128) < 30;
+}
+
 std::shared_ptr<const Texture> get(int32_t id) {
     Library& l = Library::shared();
     const std::lock_guard lock(l.mutex);

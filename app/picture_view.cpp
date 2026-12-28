@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ff {
 
@@ -40,8 +41,7 @@ void PictureView::paintEvent(QPaintEvent*) {
     p.fillRect(rect(), QColor(0x17, 0x18, 0x1b));
     if (image_.isNull()) return;
     const double s = scale();
-    const QSizeF size = QSizeF(image_.size()) * s;
-    const QRectF target(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2) + offset_, size);
+    const QRectF target = frame();
     if (image_.hasAlphaChannel()) {
         // Cuadrícula detrás de lo transparente.
         static const QPixmap tile = [] {
@@ -56,6 +56,53 @@ void PictureView::paintEvent(QPaintEvent*) {
     }
     p.setRenderHint(QPainter::SmoothPixmapTransform, s < 2);  // muy de cerca se ven los píxeles
     p.drawImage(target, image_);
+
+    p.setRenderHint(QPainter::Antialiasing);
+    if (!handles_.outline.empty()) {
+        QPolygonF line;
+        for (const QPointF& q : handles_.outline) line << toView(q);
+        // Una línea clara sobre otra oscura se ve encima de cualquier imagen.
+        p.setPen(QPen(QColor(0, 0, 0, 160), 3.5));
+        p.drawPolygon(line);
+        p.setPen(QPen(QColor(0xff, 0x8a, 0x3d), 1.5));
+        p.drawPolygon(line);
+    }
+    for (size_t i = 0; i < handles_.points.size(); ++i) {
+        p.setPen(QPen(QColor(0, 0, 0, 200), 1.5));
+        p.setBrush(int(i) == dragged_ ? QColor(0xff, 0x8a, 0x3d) : QColor(0xff, 0xff, 0xff));
+        p.drawEllipse(toView(handles_.points[i]), 5, 5);
+    }
+}
+
+QRectF PictureView::frame() const {
+    const QSizeF size = QSizeF(image_.size()) * scale();
+    return {QPointF((width() - size.width()) / 2, (height() - size.height()) / 2) + offset_, size};
+}
+
+QPointF PictureView::toView(const QPointF& point) const {
+    const QRectF f = frame();
+    return {f.x() + (0.5 + point.x()) * f.width(), f.y() + (0.5 - point.y()) * f.height()};
+}
+
+QPointF PictureView::toImage(const QPointF& at) const {
+    const QRectF f = frame();
+    return {(at.x() - f.x()) / f.width() - 0.5, 0.5 - (at.y() - f.y()) / f.height()};
+}
+
+int PictureView::handleAt(const QPointF& at) const {
+    if (image_.isNull()) return -1;
+    int best = -1;
+    double nearest = 10;
+    for (size_t i = 0; i < handles_.points.size(); ++i)
+        if (const double d = QLineF(toView(handles_.points[i]), at).length(); d < nearest) nearest = d, best = int(i);
+    return best;
+}
+
+void PictureView::setHandles(PictureHandles handles) {
+    if (handles == handles_) return;
+    handles_ = std::move(handles);
+    if (dragged_ >= int(handles_.points.size())) dragged_ = -1;
+    update();
 }
 
 void PictureView::wheelEvent(QWheelEvent* event) {
@@ -67,15 +114,33 @@ void PictureView::wheelEvent(QWheelEvent* event) {
     update();
 }
 
-void PictureView::mousePressEvent(QMouseEvent* event) { last_ = event->position(); }
+void PictureView::mousePressEvent(QMouseEvent* event) {
+    last_ = event->position();
+    dragged_ = event->button() == Qt::LeftButton ? handleAt(last_) : -1;
+    if (dragged_ >= 0) grip_ = toView(handles_.points[size_t(dragged_)]) - last_;
+    update();
+}
+
+void PictureView::mouseReleaseEvent(QMouseEvent*) {
+    if (std::exchange(dragged_, -1) >= 0) Q_EMIT handleReleased();
+    update();
+}
 
 void PictureView::mouseMoveEvent(QMouseEvent* event) {
     if (!event->buttons()) return;
+    if (dragged_ >= 0) {
+        Q_EMIT handleMoved(dragged_, toImage(event->position() + grip_));
+        return;
+    }
     offset_ += event->position() - last_;
     last_ = event->position();
     update();
 }
 
-void PictureView::mouseDoubleClickEvent(QMouseEvent*) { fit(); }
+void PictureView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (!handles_.editable || image_.isNull()) return fit();
+    if (const int i = handleAt(event->position()); i >= 0) Q_EMIT handleRemoved(i);
+    else Q_EMIT handleAdded(toImage(event->position()));
+}
 
 }  // namespace ff

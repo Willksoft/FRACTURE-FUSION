@@ -60,13 +60,15 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
     const Materials materials(g);
     // Capa de cada imagen, en el orden en que aparecen. Vulkan asegura 256.
     std::map<int32_t, int16_t> layers;
-    if (options.color == ColorMode::Material && g.prims.has("texture"))
+    if (options.color == ColorMode::Material && (g.prims.has("texture") || g.prims.has("normal_texture")))
         for (size_t i = 0; i < g.primCount() && out.textures.size() < 256; ++i) {
-            const int32_t id = materials.prim(i).texture;
-            if (id <= 0 || layers.contains(id)) continue;
-            const auto image = textures::get(id);
-            if (image) out.textures.push_back(image);
-            layers[id] = image ? int16_t(out.textures.size()) : int16_t(0);
+            const Material m = materials.prim(i);
+            for (const int32_t id : {m.texture, m.normalTexture}) {
+                if (id <= 0 || layers.contains(id) || out.textures.size() >= 256) continue;
+                const auto image = textures::get(id);
+                if (image) out.textures.push_back(image);
+                layers[id] = image ? int16_t(out.textures.size()) : int16_t(0);
+            }
         }
     const std::vector<Vec2> uvs = out.textures.empty() ? std::vector<Vec2>() : cornerUvs(g);
     out.triangles.resize(mesh.tris.size() * 3);
@@ -74,6 +76,7 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
         const auto prim = size_t(mesh.sourcePrim[t]);
         Color color;
         int16_t layer = 0;
+        uint8_t detail = 0;
         if (options.color == ColorMode::Pieces) {
             const bool cut = insides && (*insides)[prim] != 0;
             color = hsv(pieceSpread(pieces ? (*pieces)[prim] : -1), cut ? 0.75 : 0.5, cut ? 0.7 : 0.92);
@@ -81,12 +84,15 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
             const Material m = materials.prim(prim);
             color = shown(m);
             if (const auto it = layers.find(m.texture); it != layers.end()) layer = it->second;
+            // Cabe en el cuarto byte del color, que en los triángulos no se usa.
+            if (const auto it = layers.find(m.normalTexture); it != layers.end() && it->second < 256) detail = uint8_t(it->second);
         }
         const auto polygon = g.prim(prim);
         for (size_t k = 0; k < 3; ++k) {
             const int32_t v = mesh.tris[t][k];
             RenderVertex& vertex = out.triangles[3 * t + k] = makeVertex(points[size_t(v)], corners[3 * t + k], color);
-            if (!layer) continue;
+            vertex.color[3] = detail;
+            if (!layer && !detail) continue;
             const auto corner = size_t(std::find(polygon.begin(), polygon.end(), v) - polygon.begin());
             const Vec2& uv = uvs[size_t(g.primStarts()[prim]) + corner];
             vertex.normal[3] = layer;

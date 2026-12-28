@@ -443,7 +443,7 @@ void registerImages(Registry& registry) {
          .cook = text});
     ParamSpec file = ParamSpec::file("path", "Archivo", ParamType::FileSave);
     file.image = true;
-    add({.id = "image_write", .label = "Guardar imagen", .category = {}, .description = "Guarda la imagen en PNG, JPG o HDR. También una por fotograma, desde el menú Archivo.",
+    add({.id = "image_write", .label = "Guardar imagen", .category = {}, .description = "Guarda la imagen en PNG, JPG, HDR o EXR. También una por fotograma, desde el menú Archivo.",
          .inputs = {kImage}, .params = {file}, .cook = [](CookContext& c) { return deliver(c, picture(c, 0)); }, .exportsFile = true});
 }
 

@@ -106,7 +106,16 @@ Geometry assemble(Parts parts, const ImportOptions& options) {
     if (cloud && !parts.pointColors.empty()) g.points.edit<Vec3>(attr::color) = std::move(parts.pointColors);
     if (!parts.materials.empty()) setMaterials(g, parts.materials, parts.material);
     if (std::any_of(parts.uvs.begin(), parts.uvs.end(), [](const Vec2& uv) { return uv.allFinite(); })) setCornerUvs(g, parts.uvs);
+    if (parts.placement) {
+        auto& source = g.points.edit<int32_t>("_source");
+        for (size_t i = 0; i < source.size(); ++i) source[i] = int32_t(i);
+        *parts.placement = {};
+    }
     if (options.weld) g = weld(g);
+    if (parts.placement) {
+        parts.placement->source = *g.points.find<int32_t>("_source");
+        g.points.remove("_source");
+    }
     if (options.fit) {
         const Bounds b = g.bounds();
         const float largest = b.size().maxCoeff();
@@ -115,6 +124,10 @@ Geometry assemble(Parts parts, const ImportOptions& options) {
         // La posición original no cambia: la textura crece con el objeto.
         if (g.prims.has("texture")) keepRest(g);
         for (Vec3& p : g.editPositions()) p = (p - center) * scale;
+        if (parts.placement) {
+            parts.placement->center = center;
+            parts.placement->scale = scale;
+        }
     }
     return g;
 }
@@ -123,18 +136,40 @@ Palette paletteOf(const Geometry& g) {
     Palette out;
     const Materials look(g);
     const auto* own = g.prims.find<int32_t>("material");
-    using Key = std::tuple<float, float, float, float, float, float, float, int32_t, int32_t, int32_t, float>;
+    using Key = std::tuple<float, float, float, float, float, float, float, int32_t, int32_t, int32_t, float, int32_t, float>;
     std::map<Key, int32_t> known;
     out.ofPrim.resize(g.primCount());
     for (size_t f = 0; f < g.primCount(); ++f) {
         out.own |= own && (*own)[f];
         const Material m = look.prim(f);
-        const Key key(m.color.x(), m.color.y(), m.color.z(), m.roughness, m.metal, m.emission, m.glass, m.texture, m.roughTexture, m.bumpTexture, m.bump);
+        const Key key(m.color.x(), m.color.y(), m.color.z(), m.roughness, m.metal, m.emission, m.glass, m.texture, m.roughTexture, m.bumpTexture, m.bump,
+                      m.normalTexture, m.normalAmount);
         const auto [it, isNew] = known.try_emplace(key, int32_t(out.materials.size()));
         if (isNew) out.materials.push_back(m);
         out.ofPrim[f] = it->second;
     }
     return out;
+}
+
+std::filesystem::path ImageFiles::of(int32_t id) {
+    const textures::Source source = textures::source(id);
+    std::error_code error;
+    if (!source.path.empty()) {
+        const auto file = std::filesystem::relative(source.path, std::filesystem::absolute(path_).parent_path(), error);
+        return error || file.empty() ? source.path : file;
+    }
+    if (const auto it = saved_.find(id); it != saved_.end()) return it->second;
+    const std::string ending = source.bytes.starts_with("\xff\xd8") ? ".jpg" : ".png";
+    for (size_t k = saved_.size() + 1;; ++k) {
+        auto file = path_;
+        file.replace_extension();
+        file += "_textura" + std::to_string(k) + ending;
+        if (std::any_of(saved_.begin(), saved_.end(), [&](const auto& s) { return s.second == file.filename(); })) continue;
+        if (std::filesystem::exists(file, error)) {
+            if (std::filesystem::file_size(file, error) != source.bytes.size() || readFile(file) != source.bytes) continue;
+        } else writeFileSafely(file, source.bytes);
+        return saved_[id] = file.filename();
+    }
 }
 
 std::string_view Words::next() {
@@ -179,12 +214,13 @@ Geometry loadMesh(const std::filesystem::path& path, const ImportOptions& option
         if (kind == "stl") return formats::assemble(formats::readStl(bytes), options);
         if (kind == "ply") return formats::assemble(formats::readPly(bytes), options);
         if (kind == "glb" || kind == "gltf") return formats::assemble(formats::readGltf(bytes, path, options), options);
+        if (kind == "fbx") return formats::assemble(formats::readFbx(bytes, path, options), options);
         // Sin extensión, o con una de copia como «.bak», se prueba como OBJ.
         if (kind == "obj" || kind.empty()) return formats::assemble(formats::readObj(bytes, path.parent_path(), options), options);
     } catch (const std::runtime_error& e) {
         throw CookError(e.what());
     }
-    throw CookError("No se pueden abrir archivos «." + kind + "». Sirven OBJ, STL, PLY, GLB y GLTF");
+    throw CookError("No se pueden abrir archivos «." + kind + "». Sirven OBJ, STL, PLY, GLB, GLTF y FBX");
 }
 
 void saveMesh(const Geometry& g, const std::filesystem::path& path) {
@@ -194,10 +230,11 @@ void saveMesh(const Geometry& g, const std::filesystem::path& path) {
         if (kind == "stl") return writeFileSafely(path, formats::writeStl(g));
         if (kind == "ply") return writeFileSafely(path, formats::writePly(g));
         if (kind == "glb") return writeFileSafely(path, formats::writeGlb(g));
+        if (kind == "usda") return formats::writeUsd(g, path);
     } catch (const std::runtime_error& e) {
         throw CookError(e.what());
     }
-    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY y GLB");
+    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY, GLB y USDA");
 }
 
 }  // namespace ff

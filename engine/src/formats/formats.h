@@ -6,8 +6,17 @@
 
 #include <cstring>
 #include <limits>
+#include <map>
+#include <memory>
 
 namespace ff::formats {
+
+/// Cómo ha quedado cada punto de un archivo dentro de la geometría.
+struct Placement {
+    std::vector<int32_t> source;  ///< Número que tenía en el archivo.
+    Vec3 center = Vec3::Zero();
+    float scale = 1;
+};
 
 /// Lo que trae un archivo, antes de convertirlo en geometría.
 struct Parts {
@@ -17,6 +26,7 @@ struct Parts {
     std::vector<Material> materials;
     std::vector<int32_t> material;  ///< De cada cara, o vacío. -1 si no tiene.
     std::vector<Vec3> pointColors;  ///< De cada punto, o vacío.
+    struct Placement* placement = nullptr;  ///< Si no es nulo, assemble() anota aquí lo que hace con cada punto.
 
     void closeFace(int32_t m = -1) {
         starts.push_back(int32_t(vertices.size()));
@@ -43,12 +53,40 @@ Palette paletteOf(const Geometry& geometry);
 Parts readObj(std::string_view text, const std::filesystem::path& folder, const ImportOptions& options);
 Parts readStl(std::string_view bytes);
 Parts readPly(std::string_view bytes);
+Parts readFbx(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options);
 Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options);
 
 void writeObj(const Geometry& geometry, const std::filesystem::path& path);
+void writeUsd(const Geometry& geometry, const std::filesystem::path& path);
 std::string writeStl(const Geometry& geometry);
 std::string writePly(const Geometry& geometry);
 std::string writeGlb(const Geometry& geometry);
+
+/// Nombres de las imágenes para un archivo que las lleva aparte. Las que venían
+/// dentro de otro se guardan al lado, sin pisar ninguna distinta.
+class ImageFiles {
+public:
+    explicit ImageFiles(std::filesystem::path owner) : path_(std::move(owner)) {}
+    std::filesystem::path of(int32_t id);
+
+private:
+    std::filesystem::path path_;
+    std::map<int32_t, std::filesystem::path> saved_;
+};
+
+/// Personaje de un archivo: cómo mover sus puntos, en el orden de `Parts`.
+struct Rig {
+    struct Clip {
+        std::string name;
+        double seconds = 0;
+    };
+    virtual ~Rig() = default;
+    /// Puntos en un momento de una animación. Se puede llamar desde varios hilos.
+    virtual std::vector<Vec3> pose(size_t clip, double seconds) const = 0;
+    std::vector<Clip> clips;
+};
+std::unique_ptr<Rig> gltfRig(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options, Parts& parts);
+std::unique_ptr<Rig> fbxRig(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options, Parts& parts);
 
 /// Lee números de un archivo binario sin salirse de él. Lanza CookError.
 class ByteReader {

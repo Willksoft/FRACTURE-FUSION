@@ -1,5 +1,6 @@
 #include "ff/picture.h"
 
+#include "exr.h"
 #include "ff/files.h"
 #include "ff/mesh_io.h"
 
@@ -58,6 +59,7 @@ Image Picture::image() const {
 
 Picture loadPicture(const std::filesystem::path& path) {
     const std::string bytes = readFile(path);
+    if (bytes.starts_with("\x76\x2f\x31\x01")) return decodeExr(bytes, toUtf8(path));
     const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
     if (bytes.size() > size_t(std::numeric_limits<int>::max()) || !stbi_is_hdr_from_memory(data, int(bytes.size())))
         return Picture(decodeImage(bytes, toUtf8(path)));
@@ -90,7 +92,8 @@ void savePicture(const Picture& p, const std::filesystem::path& path) {
         for (const Vec4& c : p.color)
             for (int k = 0; k < 3; ++k) rgb.push_back(std::max(c[k], 0.f));
         if (!stbi_write_hdr_to_func(append, &encoded, p.width, p.height, 3, rgb.data())) encoded.clear();
-    } else throw std::runtime_error("Las imágenes se guardan en PNG, JPG o HDR: elige una de esas extensiones");
+    } else if (kind == ".exr") encoded = encodeExr(p);
+    else throw std::runtime_error("Las imágenes se guardan en PNG, JPG, HDR o EXR: elige una de esas extensiones");
     if (encoded.empty()) throw std::runtime_error("No se ha podido codificar la imagen");
     writeFileSafely(path, encoded);
 }
