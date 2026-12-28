@@ -279,6 +279,14 @@ Geometry copyToPoints(CookContext& c) {
             vertices[i * model.vertexCount() + k] = int32_t(i * n) + model.vertices()[k];
     });
     Geometry g = Geometry::fromPolygons(std::move(points), std::move(starts), std::move(vertices));
+    // Cada copia conserva los atributos del objeto, como su material.
+    std::vector<int32_t> pointRows(g.pointCount()), primRows(g.primCount());
+    for (size_t i = 0; i < pointRows.size(); ++i) pointRows[i] = int32_t(i % n);
+    for (size_t i = 0; i < primRows.size(); ++i) primRows[i] = int32_t(i % model.primCount());
+    std::vector<Vec3> placed = g.positions();
+    g.points = model.points.gather(pointRows);
+    g.editPositions() = std::move(placed);
+    g.prims = model.prims.gather(primRows);
     g.points.edit<int32_t>(attr::piece) = std::move(piece);
     g.prims.edit<int32_t>(attr::piece) = std::move(primPiece);
     if (velocity) g.points.edit<Vec3>(attr::velocity) = std::move(speeds);

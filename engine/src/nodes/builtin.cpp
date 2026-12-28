@@ -15,6 +15,7 @@ const Registry& Registry::builtin() {
         nodes::registerParticles(r);
         nodes::registerGas(r);
         nodes::registerLiquid(r);
+        nodes::registerLook(r);
         nodes::registerMerge(r);
         nodes::registerObj(r);
         return r;

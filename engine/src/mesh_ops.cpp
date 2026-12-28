@@ -1,5 +1,9 @@
 #include "ff/mesh_ops.h"
 
+#include "parallel.h"
+
+#include <cmath>
+
 #include <algorithm>
 #include <numeric>
 
@@ -163,6 +167,54 @@ Pieces connectedPieces(const Geometry& geometry) {
         pieces.ofPrim.push_back(prim.empty() ? 0 : pieces.ofPoint[size_t(prim[0])]);
     }
     return pieces;
+}
+
+std::vector<Vec3> cornerNormals(const Geometry& g, const TriMesh& mesh, float smoothAngle) {
+    const auto& points = g.positions();
+    const auto* insides = g.prims.find<int32_t>(attr::inside);
+    const auto isInside = [&](size_t prim) { return insides && (*insides)[prim] != 0; };
+
+    // Normal de cada cara, con longitud proporcional a su área.
+    std::vector<Vec3> weighted(g.primCount()), normals(g.primCount());
+    parallelFor(g.primCount(), 256, [&](size_t i) {
+        const auto prim = g.prim(i);
+        Vec3d n = Vec3d::Zero();
+        for (size_t k = 1; k + 1 < prim.size(); ++k) {
+            const Vec3d a = points[size_t(prim[0])].cast<double>();
+            n += (points[size_t(prim[k])].cast<double>() - a).cross(points[size_t(prim[k + 1])].cast<double>() - a);
+        }
+        const double length = n.norm();
+        weighted[i] = n.cast<float>();
+        normals[i] = length > 0 ? Vec3((n / length).cast<float>()) : Vec3(0, 1, 0);
+    });
+
+    // Caras que tocan cada punto, en una lista compacta.
+    std::vector<int32_t> firstPrim(points.size() + 1, 0), primsOf(g.vertexCount());
+    for (int32_t v : g.vertices()) ++firstPrim[size_t(v) + 1];
+    for (size_t i = 1; i < firstPrim.size(); ++i) firstPrim[i] += firstPrim[i - 1];
+    {
+        std::vector<int32_t> next(firstPrim.begin(), firstPrim.end() - 1);
+        for (size_t i = 0; i < g.primCount(); ++i)
+            for (int32_t v : g.prim(i)) primsOf[size_t(next[size_t(v)]++)] = int32_t(i);
+    }
+
+    const float smoothest = std::cos(smoothAngle * float(kPi) / 180);
+    const auto cornerNormal = [&](size_t prim, int32_t point) {
+        if (isInside(prim)) return normals[prim];  // los cortes son planos
+        Vec3 sum = Vec3::Zero();
+        for (int32_t k = firstPrim[size_t(point)]; k < firstPrim[size_t(point) + 1]; ++k) {
+            const auto other = size_t(primsOf[size_t(k)]);
+            if (!isInside(other) && normals[other].dot(normals[prim]) >= smoothest) sum += weighted[other];
+        }
+        const float length = sum.norm();
+        return length > 0 ? Vec3(sum / length) : normals[prim];
+    };
+
+    std::vector<Vec3> corners(mesh.tris.size() * 3);
+    parallelFor(mesh.tris.size(), 256, [&](size_t t) {
+        for (size_t k = 0; k < 3; ++k) corners[3 * t + k] = cornerNormal(size_t(mesh.sourcePrim[t]), mesh.tris[t][k]);
+    });
+    return corners;
 }
 
 }  // namespace ff

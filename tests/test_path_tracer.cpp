@@ -1,0 +1,207 @@
+#include "cook_helpers.h"
+
+#include "ff/look.h"
+#include "ff/render/path_tracer.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <tbb/global_control.h>
+
+#include <cmath>
+
+using namespace ff;
+using namespace fftest;
+using Catch::Approx;
+
+namespace {
+
+/// Escena sin sol ni suelo, con un cielo blanco parejo por encima.
+SceneSettings plainSky() {
+    SceneSettings s;
+    s.sun = 0;
+    s.skyColor = Vec3(1, 1, 1);
+    s.ground = false;
+    s.hasCamera = true;
+    return s;
+}
+
+Image render(Geometry g, const SceneSettings& s, int samples, int w = 32, int h = 32, bool denoise = false) {
+    s.store(g);
+    PathTracer tracer(std::make_shared<Geometry>(std::move(g)), {}, w, h);
+    while (tracer.samples() < samples) tracer.addSample();
+    return tracer.image(denoise);
+}
+
+/// Brillo medio de un cuadro de la imagen.
+double level(const Image& im, int x0, int y0, int x1, int y1, int channel = 1) {
+    double sum = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) sum += im.pixel(x, y)[channel];
+    return sum / ((x1 - x0) * (y1 - y0));
+}
+
+Geometry shape(const char* type, std::vector<std::pair<std::string, ParamValue>> params, const Material& m) {
+    Bench b;
+    Geometry g = b.geometry(b.add(type, std::move(params)));
+    setMaterial(g, m, "all");
+    return g;
+}
+
+}  // namespace
+
+TEST_CASE("materiales: se guardan por cara y viajan con las copias y las uniones", "[path]") {
+    Bench b;
+    const NodeId box = b.add("box");
+    const NodeId red = b.add("material", {{"color", Vec3(1, 0, 0)}, {"metal", 1.0}}, {box});
+    const NodeId both = b.add("merge", {}, {box, red});
+    const Geometry g = b.geometry(both);
+    const Materials look(g);
+    CHECK(look.prim(0).color.x() < 0.7f);  // la que no tiene material conserva el normal
+    CHECK(look.prim(0).roughness > 0.5f);
+    CHECK(look.prim(6).color == Vec3(1, 0, 0));
+    CHECK(look.prim(6).metal == 1);
+    const NodeId points = b.add("scatter", {{"count", 3}}, {box});
+    const Geometry copies = b.geometry(b.add("copy_to_points", {}, {red, points}));
+    CHECK(Materials(copies).prim(17).color == Vec3(1, 0, 0));
+
+    const NodeId broken = b.add("voronoi_fracture", {{"pieces", 5}}, {red});
+    const NodeId cuts = b.add("material", {{"where", std::string("cuts")}, {"color", Vec3(0, 1, 0)}}, {broken});
+    const Geometry pieces = b.geometry(cuts);
+    const auto& inside = *pieces.prims.find<int32_t>(attr::inside);
+    for (size_t i = 0; i < inside.size(); ++i) CHECK(Materials(pieces).prim(i).color == (inside[i] ? Vec3(0, 1, 0) : Vec3(1, 0, 0)));
+
+    const NodeId dust = b.add("material", {{"color", Vec3(0, 0, 1)}}, {points});
+    CHECK(Materials(b.geometry(dust)).point(2).color == Vec3(0, 0, 1));
+}
+
+TEST_CASE("escena: los valores llegan al render", "[path]") {
+    Bench b;
+    const NodeId scene = b.add("scene", {{"use_camera", true}, {"camera", Vec3(1, 2, 3)}, {"exposure", 1.5}, {"ground", false}}, {b.add("box")});
+    const SceneSettings s = SceneSettings::of(b.geometry(scene));
+    CHECK(s.hasCamera);
+    CHECK(s.camera == Vec3(1, 2, 3));
+    CHECK(s.exposure == 1.5f);
+    CHECK_FALSE(s.ground);
+    CHECK_FALSE(SceneSettings::of(Geometry()).hasCamera);
+}
+
+TEST_CASE("render final: una superficie blanca devuelve la luz que recibe", "[path]") {
+    // Mirando desde arriba a un plano blanco bajo un cielo blanco se ve casi blanco:
+    // ni gana ni pierde energía, sea mate, brillante o metálico.
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 5, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    const double sky = [&] {
+        SceneSettings up = s;
+        up.target = Vec3(0, 9, 0);
+        return level(render(Geometry(), up, 4), 0, 0, 32, 32);
+    }();
+    for (const float metal : {0.f, 1.f})
+        for (const float roughness : {0.05f, 0.3f, 1.f}) {
+            const Geometry g = shape("grid", {{"size_x", 60.0}, {"size_z", 60.0}}, {Vec3(1, 1, 1), roughness, metal, 0, 0});
+            CHECK(level(render(g, s, 64), 0, 0, 32, 32) == Approx(sky).epsilon(0.07));
+        }
+}
+
+TEST_CASE("render final: el sol da sombra y el suelo la recoge", "[path]") {
+    SceneSettings s;
+    s.hasCamera = true;
+    s.camera = Vec3(0, 12, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    s.autoGround = false;
+    s.sunHeight = 45;
+    s.sunTurn = 90;  // desde +X: la sombra cae hacia -X
+    const Image im = render(shape("box", {{"center", Vec3(0, 1, 0)}, {"size", Vec3(1, 2, 1)}}, {}), s, 32, 64, 64);
+    CHECK(level(im, 16, 30, 20, 34) < 0.75 * level(im, 44, 30, 48, 34));
+}
+
+TEST_CASE("render final: las lámparas iluminan igual por los dos caminos", "[path]") {
+    // Panel que da luz sobre un plano. La luz a una distancia d de un panel pequeño
+    // de área A es E = L·A/d², y un blanco mate devuelve E/π.
+    SceneSettings s = plainSky();
+    s.sky = 0;
+    s.camera = Vec3(0, 1, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 5;
+    Geometry g = shape("grid", {{"size_x", 4.0}, {"size_z", 4.0}}, {Vec3(1, 1, 1), 1, 0, 0, 0});
+    g.append(shape("box", {{"center", Vec3(0, 3, 0)}, {"size", Vec3(0.4f, 0.01f, 0.4f)}}, {Vec3(1, 1, 1), 1, 0, 100, 0}));
+    const double seen = level(render(g, s, 200), 0, 0, 32, 32);
+    // Un panel que da exactamente esa luz, visto de frente, tiene el mismo brillo.
+    const float expected = 100 * 0.16f / 9 / float(kPi) * 0.96f;
+    SceneSettings front = s;
+    const double same = level(render(shape("grid", {{"size_x", 4.0}, {"size_z", 4.0}}, {Vec3(1, 1, 1), 1, 0, expected, 0}), front, 4), 0, 0, 32, 32);
+    CHECK(seen == Approx(same).epsilon(0.06));
+}
+
+TEST_CASE("render final: el vidrio deja ver lo de detrás y deja pasar el sol", "[path]") {
+    SceneSettings s;
+    s.hasCamera = true;
+    s.camera = Vec3(0, 12, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    s.autoGround = false;
+    s.sunHeight = 60;
+    s.sunTurn = 90;
+    const std::vector<std::pair<std::string, ParamValue>> slab{{"center", Vec3(0, 1.5f, 0)}, {"size", Vec3(2, 0.2f, 2)}};
+    const Image solid = render(shape("box", slab, {Vec3(0.1f, 0.1f, 0.1f)}), s, 32), clear = render(shape("box", slab, {Vec3(1, 1, 1), 0, 0, 0, 1}), s, 32);
+    CHECK(level(clear, 14, 14, 18, 18) > 1.5 * level(solid, 14, 14, 18, 18));
+}
+
+TEST_CASE("render final: el humo tapa, el fuego alumbra", "[path]") {
+    const auto cloud = [](float density, uint8_t heat) {
+        Volume v;
+        v.size = {16, 16, 16};
+        v.voxel = 0.125f;
+        v.origin = Vec3(-1, 0, -1);
+        v.density.assign(4096, 65535);
+        v.heat.assign(4096, heat);
+        v.densityScale = density;
+        v.color = Vec3(0.2f, 0.2f, 0.2f);
+        Geometry g;
+        g.volumes = {std::make_shared<Volume>(v)};
+        return g;
+    };
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 1, 9);
+    const Image empty = render(cloud(0, 0), s, 8), smoke = render(cloud(3, 0), s, 16);
+    CHECK(level(smoke, 14, 14, 18, 18) < 0.8 * level(empty, 14, 14, 18, 18));
+    CHECK(level(smoke, 0, 0, 3, 3) == Approx(level(empty, 0, 0, 3, 3)).margin(3));
+    s.sky = 0;
+    s.ground = true;
+    s.autoGround = false;
+    const Image fire = render(cloud(0, 255), s, 32), dark = render(cloud(0, 0), s, 4);
+    CHECK(level(dark, 0, 0, 32, 32) == 0);
+    CHECK(level(fire, 14, 14, 18, 18, 0) > 200);
+    CHECK(level(fire, 2, 24, 6, 30, 0) > 20);  // el suelo de alrededor
+}
+
+TEST_CASE("render final: limpiar el grano lo acerca a la imagen buena", "[path]") {
+    Bench b;
+    Geometry g = b.geometry(b.add("sphere", {{"center", Vec3(0, 1, 0)}}));
+    SceneSettings s;
+    s.hasCamera = true;
+    s.camera = Vec3(3, 3, 6);
+    const Image good = render(g, s, 400, 48, 48), noisy = render(g, s, 4, 48, 48), clean = render(g, s, 4, 48, 48, true);
+    const auto error = [&](const Image& im) {
+        double sum = 0;
+        for (size_t i = 0; i < im.rgba.size(); ++i) sum += std::pow(double(im.rgba[i]) - good.rgba[i], 2);
+        return sum;
+    };
+    CHECK(error(clean) < 0.5 * error(noisy));
+}
+
+TEST_CASE("render final: se repite con cualquier número de hilos y se puede parar", "[path]") {
+    Bench b;
+    const Geometry g = b.geometry(b.add("sphere"));
+    const Image many = render(g, {}, 3);
+    {
+        const tbb::global_control one(tbb::global_control::max_allowed_parallelism, 1);
+        CHECK(render(g, {}, 3).rgba == many.rgba);
+    }
+    PathTracer tracer(std::make_shared<Geometry>(g), {}, 8, 8);
+    std::stop_source stop;
+    stop.request_stop();
+    CHECK_FALSE(tracer.addSample(stop.get_token()));
+    CHECK(tracer.samples() == 0);
+    CHECK_THROWS_AS(PathTracer(std::make_shared<Geometry>(g), {}, 0, 8), std::invalid_argument);
+}

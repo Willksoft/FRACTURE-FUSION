@@ -12,6 +12,7 @@ class QLabel;
 namespace ff {
 
 class PropertiesPanel;
+class RenderWindow;
 class TimelineBar;
 class Viewport;
 
@@ -31,6 +32,7 @@ public:
     PropertiesPanel& properties() { return *properties_; }
     Viewport& viewport() { return *viewport_; }
     TimelineBar& timeline() { return *timeline_; }
+    RenderWindow& renderWindow() { return *render_; }
     CookController& cooking() { return cooking_; }
 
 protected:
@@ -63,6 +65,8 @@ private:
     PropertiesPanel* properties_;
     Viewport* viewport_;
     TimelineBar* timeline_;
+    RenderWindow* render_;
+    std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.
     QLabel *status_, *busyLabel_;
     QAction *undo_, *redo_;
     QTimer busyTimer_;

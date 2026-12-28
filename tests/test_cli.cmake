@@ -77,6 +77,14 @@ run(error export ${EXAMPLES}/cubo-roto.ffp -o a.obj --set tonteria)
 run(error render ${EXAMPLES}/cubo-roto.ffp -o a.png --size 10)
 run(error render ${EXAMPLES}/cubo-roto.ffp -o)
 
+# El render final no necesita tarjeta gráfica.
+run(ok render ${EXAMPLES}/cubo-roto.ffp -o final.png --size 160x100 --final --samples 2)
+file(SIZE ${WORK}/final.png size)
+if(size LESS 2000)
+  message(FATAL_ERROR "El render final parece vacío")
+endif()
+run(error render ${EXAMPLES}/cubo-roto.ffp -o final.png --final --samples 0)
+
 if("$ENV{FF_REQUIRE_VULKAN}")
   run(ok render ${EXAMPLES}/cubo-roto.ffp -o imagen.png --size 320x200)
   file(SIZE ${WORK}/imagen.png size)

@@ -3,6 +3,7 @@
 #include "main_window.h"
 #include "node_palette.h"
 #include "properties_panel.h"
+#include "render_window.h"
 #include "timeline_bar.h"
 #include "viewport.h"
 
@@ -54,6 +55,37 @@ class AppTest : public QObject {
     }
 
 private Q_SLOTS:
+    void rendersTheFinalImage() {
+        RenderWindow& render = window->renderWindow();
+        const auto set = [&](const char* name, int value) { render.findChild<QSpinBox*>(name)->setValue(value); };
+        set("width", 80), set("height", 50), set("samples", 3);
+        QVERIFY(settled());
+        QSignalSpy ended(&render, &RenderWindow::ended);
+        render.show();
+        render.findChild<QPushButton*>("start")->click();
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(render.image().size(), QSize(80, 50));
+        QVERIFY(render.image().pixelColor(40, 25) != render.image().pixelColor(2, 2));
+
+        // Se puede parar y volver a empezar.
+        set("samples", 100000);
+        render.start();
+        QTest::qWait(100);
+        QVERIFY(render.running());
+        render.stop();
+        QVERIFY(ended.wait(20000));
+        QVERIFY(!render.running());
+
+        QTemporaryDir dir;
+        set("samples", 1);
+        render.startAnimation(fromUtf8(dir.filePath("a.png").toStdString()), 1, 3);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"*.png"}, QDir::Files).size(), 3);
+
+        // Cerrar el programa a medias no lo bloquea.
+        set("samples", 100000);
+        render.start();
+    }
     void init() {
         window = std::make_unique<MainWindow>();
         window->resize(1400, 900);

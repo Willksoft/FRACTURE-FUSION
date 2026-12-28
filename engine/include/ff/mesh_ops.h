@@ -25,6 +25,10 @@ double signedVolume(const Geometry& geometry);
 /// Normal de cada punto, promediando sus caras según el área.
 std::vector<Vec3> pointNormals(const Geometry& geometry);
 
+/// Normal de cada esquina de cada triángulo, en el orden de `mesh`. Las aristas
+/// con más de `smoothAngle` grados se ven duras, y los cortes, planos.
+std::vector<Vec3> cornerNormals(const Geometry& geometry, const TriMesh& mesh, float smoothAngle = 40);
+
 struct Pieces {
     std::vector<int32_t> ofPoint;
     std::vector<int32_t> ofPrim;

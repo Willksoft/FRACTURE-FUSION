@@ -1,7 +1,7 @@
 {
   "format": "fracture-fusion",
   "version": 2,
-  "display": 7,
+  "display": 11,
   "timeline": {
     "last": 96,
     "fps": 24
@@ -166,15 +166,114 @@
       "name": "escena",
       "position": [
         0,
-        280
+        520
+      ],
+      "inputs": [
+        8,
+        2,
+        9
+      ],
+      "params": {}
+    },
+    {
+      "id": 10,
+      "type": "merge",
+      "name": "lena",
+      "position": [
+        -240,
+        260
       ],
       "inputs": [
         5,
-        6,
-        2,
-        3
+        6
       ],
       "params": {}
+    },
+    {
+      "id": 8,
+      "type": "material",
+      "name": "madera",
+      "position": [
+        -240,
+        390
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "color": [
+          0.42,
+          0.27,
+          0.17
+        ],
+        "roughness": 0.9
+      }
+    },
+    {
+      "id": 9,
+      "type": "material",
+      "name": "incandescente",
+      "position": [
+        240,
+        390
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "color": [
+          1.0,
+          0.62,
+          0.3
+        ],
+        "emission": 8.0
+      }
+    },
+    {
+      "id": 11,
+      "type": "scene",
+      "name": "anochecer",
+      "position": [
+        0,
+        650
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          3.6,
+          1.5,
+          4.2
+        ],
+        "target": [
+          0,
+          1.15,
+          0
+        ],
+        "fov": 38,
+        "sun": 0.25,
+        "sun_height": 12,
+        "sun_turn": -110,
+        "sun_color": [
+          1.0,
+          0.72,
+          0.5
+        ],
+        "sky": 0.12,
+        "sky_color": [
+          0.4,
+          0.5,
+          0.8
+        ],
+        "ground_color": [
+          0.5,
+          0.46,
+          0.42
+        ],
+        "exposure": 1.0
+      }
     }
   ]
 }

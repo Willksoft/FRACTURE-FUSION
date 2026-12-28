@@ -15,8 +15,8 @@ foreach(source ${FF_ENGINE_TESTS})
   add_test(NAME ${short} COMMAND ff_engine_tests --filenames-as-tags "[#${name}]")
 endforeach()
 
-add_executable(ff_render_tests test_render.cpp)
-target_link_libraries(ff_render_tests PRIVATE ff_render Catch2::Catch2WithMain)
+add_executable(ff_render_tests test_render.cpp test_path_tracer.cpp)
+target_link_libraries(ff_render_tests PRIVATE ff_render TBB::tbb Catch2::Catch2WithMain)
 # Un solo proceso: crear el dispositivo de Vulkan es lo más lento de la prueba.
 add_test(NAME render COMMAND ff_render_tests)
 

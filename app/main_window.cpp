@@ -4,6 +4,7 @@
 #include "ff/files.h"
 #include "ff/project_io.h"
 #include "properties_panel.h"
+#include "render_window.h"
 #include "timeline_bar.h"
 #include "viewport.h"
 
@@ -72,6 +73,12 @@ MainWindow::MainWindow() {
     main->setChildrenCollapsible(false);
     setCentralWidget(main);
 
+    render_ = new RenderWindow([this] {
+        commitTyping();
+        return RenderSource{cooking_.busy() ? nullptr : geometry_, viewport_->camera(), editor_.graph(),
+                            editor_.graph().displayNode(), editor_.folder(), timeline_->frame()};
+    }, this);
+
     status_ = new QLabel;
     busyLabel_ = new QLabel(tr("Calculando…"));
     busyLabel_->setStyleSheet("color: #ff8a3d;");
@@ -133,6 +140,7 @@ MainWindow::~MainWindow() {
     // Un campo de texto aplica lo escrito al perder el foco, y para eso el
     // proyecto debe seguir vivo. Por eso los paneles se cierran antes que él.
     hide();
+    delete render_;
     if (QWidget* field = focusWidget()) field->clearFocus();
     disconnect(scene_, nullptr, nullptr, nullptr);
     delete takeCentralWidget();
@@ -180,6 +188,14 @@ void MainWindow::buildMenus() {
     add(animation, tr("Fotograma &anterior"), QKeySequence(Qt::CTRL | Qt::Key_Left), [this] { timeline_->setFrame(timeline_->frame() - 1); });
     add(animation, tr("Fotograma &siguiente"), QKeySequence(Qt::CTRL | Qt::Key_Right), [this] { timeline_->setFrame(timeline_->frame() + 1); });
 
+    QMenu* render = menuBar()->addMenu(tr("&Render"));
+    add(render, tr("&Renderizar"), QKeySequence(Qt::Key_F12), [this] {
+        render_->show();
+        render_->raise();
+        render_->start();
+    });
+    add(render, tr("&Abrir la ventana de render"), {}, [this] { render_->show(); render_->raise(); });
+
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
     add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] { viewport_->frame(); });
     add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
@@ -222,6 +238,7 @@ void MainWindow::onCooked(const CookOutput& output) {
     if (busyLabel_->isVisible()) showBusy();
     scene_->setReports(output.result.reports);
     viewport_->setMesh(output.mesh);
+    geometry_ = output.mesh ? output.result.geometry : nullptr;
     timeline_->setSimulated(output.result.simulatedTo);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
     if (frameNext_ && !cooking_.busy() && output.mesh && output.mesh->bounds.valid()) {
@@ -407,7 +424,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         box.setDefaultButton(QMessageBox::Cancel);
         if (box.exec() != QMessageBox::Discard) return event->ignore();
     }
-    event->setAccepted(confirmDiscard());
+    if (!confirmDiscard()) return event->ignore();
+    render_->close();
+    event->accept();
 }
 
 }  // namespace ff

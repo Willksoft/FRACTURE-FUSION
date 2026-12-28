@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace ff {
@@ -20,7 +21,32 @@ struct RayHit {
     explicit operator bool() const { return triangle >= 0; }
 };
 
-/// Árbol de cajas para lanzar rayos contra una malla de triángulos.
+/// Árbol de cajas. Sirve para cualquier forma de la que se conozca su caja.
+class BoxTree {
+public:
+    BoxTree() = default;
+    explicit BoxTree(std::span<const Bounds> boxes);
+
+    bool empty() const { return nodes_.empty(); }
+    /// Orden en que se visitan las formas; conviene guardarlas así.
+    const std::vector<int32_t>& order() const { return order_; }
+
+    /// Llama a fn(primera, última, maxT) con las hojas que cruza el rayo, de cerca
+    /// a lejos. `fn` acorta maxT si encuentra un choque y devuelve cierto para parar.
+    template <class Fn>
+    void visit(const Ray& ray, float& maxT, const Fn& fn) const;
+
+private:
+    struct Node {
+        Vec3 lo, hi;
+        int32_t first = 0;  ///< Primera forma de una hoja, o segundo hijo de una rama.
+        int32_t count = 0;  ///< 0 en las ramas; el primer hijo es el nodo siguiente.
+    };
+    std::vector<Node> nodes_;
+    std::vector<int32_t> order_;
+};
+
+/// Árbol para lanzar rayos contra una malla de triángulos.
 class Bvh {
 public:
     Bvh() = default;
@@ -33,11 +59,6 @@ public:
     bool blocked(const Ray& ray) const;
 
 private:
-    struct Node {
-        Vec3 lo, hi;
-        int32_t first = 0;  ///< Primer triángulo de una hoja, o segundo hijo de una rama.
-        int32_t count = 0;  ///< 0 en las ramas; el primer hijo es el nodo siguiente.
-    };
     struct Tri {
         Vec3 a, ab, ac;
         int32_t id;
@@ -45,8 +66,43 @@ private:
     template <bool kAny>
     RayHit trace(const Ray& ray) const;
 
-    std::vector<Node> nodes_;
+    BoxTree tree_;
     std::vector<Tri> tris_;
 };
+
+template <class Fn>
+void BoxTree::visit(const Ray& ray, float& maxT, const Fn& fn) const {
+    if (nodes_.empty()) return;
+    constexpr float kMiss = std::numeric_limits<float>::infinity();
+    const Vec3 inverse = ray.direction.cwiseInverse();
+    const auto enter = [&](const Node& n) {
+        float first = 0, last = maxT;
+        for (int k = 0; k < 3; ++k) {
+            const float a = (n.lo[k] - ray.origin[k]) * inverse[k], b = (n.hi[k] - ray.origin[k]) * inverse[k];
+            // Escrito así, un NaN (rayo en el plano de la caja) no descarta nada.
+            first = std::max(first, std::min(a, b));
+            last = std::min(last, std::max(a, b) * 1.0000004f);
+        }
+        return first <= last ? first : kMiss;
+    };
+    std::array<std::pair<int32_t, float>, 130> stack;
+    size_t size = 0;
+    if (const float t = enter(nodes_[0]); t < kMiss) stack[size++] = {0, t};
+    while (size > 0) {
+        const auto [index, distance] = stack[--size];
+        if (distance > maxT) continue;
+        const Node& node = nodes_[size_t(index)];
+        if (node.count > 0) {
+            if (fn(node.first, node.first + node.count, maxT)) return;
+            continue;
+        }
+        const int32_t left = index + 1, right = node.first;
+        const float a = enter(nodes_[size_t(left)]), b = enter(nodes_[size_t(right)]);
+        // El más cercano se visita antes: suele descartar al otro.
+        const bool leftFirst = a <= b;
+        if (std::max(a, b) < kMiss) stack[size++] = leftFirst ? std::pair{right, b} : std::pair{left, a};
+        if (std::min(a, b) < kMiss) stack[size++] = leftFirst ? std::pair{left, a} : std::pair{right, b};
+    }
+}
 
 }  // namespace ff

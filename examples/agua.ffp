@@ -84,13 +84,54 @@
       "name": "escena",
       "position": [
         100,
+        390
+      ],
+      "inputs": [
+        5,
+        6
+      ],
+      "params": {}
+    },
+    {
+      "id": 5,
+      "type": "material",
+      "name": "aspecto_agua",
+      "position": [
+        0,
         260
       ],
       "inputs": [
-        3,
+        3
+      ],
+      "params": {
+        "color": [
+          0.84,
+          0.95,
+          0.97
+        ],
+        "roughness": 0.05,
+        "glass": 1.0
+      }
+    },
+    {
+      "id": 6,
+      "type": "material",
+      "name": "piedra",
+      "position": [
+        220,
+        260
+      ],
+      "inputs": [
         2
       ],
-      "params": {}
+      "params": {
+        "color": [
+          0.72,
+          0.62,
+          0.5
+        ],
+        "roughness": 0.8
+      }
     }
   ]
 }

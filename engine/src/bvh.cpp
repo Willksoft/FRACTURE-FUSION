@@ -14,17 +14,13 @@ float halfArea(const Bounds& b) {
 
 }  // namespace
 
-Bvh::Bvh(const std::vector<Vec3>& points, const std::vector<std::array<int, 3>>& triangles) {
-    const auto n = triangles.size();
+BoxTree::BoxTree(std::span<const Bounds> boxes) {
+    const auto n = boxes.size();
     if (n == 0) return;
-    std::vector<Bounds> boxes(n);
     std::vector<Vec3> centers(n);
     std::vector<int32_t> order(n);
     std::iota(order.begin(), order.end(), 0);
-    for (size_t i = 0; i < n; ++i) {
-        for (int v : triangles[i]) boxes[i].expand(points[size_t(v)]);
-        centers[i] = boxes[i].center();
-    }
+    for (size_t i = 0; i < n; ++i) centers[i] = boxes[i].center();
     nodes_.reserve(2 * n);
 
     struct Task {
@@ -111,8 +107,16 @@ Bvh::Bvh(const std::vector<Vec3>& points, const std::vector<std::array<int, 3>>&
         }
         nodes_.push_back(node);
     }
-    tris_.reserve(n);
-    for (int32_t id : order) {
+    order_ = std::move(order);
+}
+
+Bvh::Bvh(const std::vector<Vec3>& points, const std::vector<std::array<int, 3>>& triangles) {
+    std::vector<Bounds> boxes(triangles.size());
+    for (size_t i = 0; i < boxes.size(); ++i)
+        for (int v : triangles[i]) boxes[i].expand(points[size_t(v)]);
+    tree_ = BoxTree(boxes);
+    tris_.reserve(triangles.size());
+    for (int32_t id : tree_.order()) {
         const auto& t = triangles[size_t(id)];
         const Vec3& a = points[size_t(t[0])];
         tris_.push_back({a, points[size_t(t[1])] - a, points[size_t(t[2])] - a, id});
@@ -122,59 +126,29 @@ Bvh::Bvh(const std::vector<Vec3>& points, const std::vector<std::array<int, 3>>&
 template <bool kAny>
 RayHit Bvh::trace(const Ray& ray) const {
     RayHit hit;
-    hit.t = ray.maxT;
-    if (nodes_.empty()) return hit;
-    const Vec3 inverse = ray.direction.cwiseInverse();
-    const auto enter = [&](const Node& n) {
-        const Vec3 a = (n.lo - ray.origin).cwiseProduct(inverse), b = (n.hi - ray.origin).cwiseProduct(inverse);
-        float near_ = 0, far_ = hit.t;
-        for (int k = 0; k < 3; ++k) {
-            // Escrito así, un NaN (rayo en el plano de la caja) no descarta nada.
-            near_ = std::max(near_, std::min(a[k], b[k]));
-            far_ = std::min(far_, std::max(a[k], b[k]) * 1.0000004f);
-        }
-        return near_ <= far_ ? near_ : std::numeric_limits<float>::infinity();
-    };
-    constexpr float kMiss = std::numeric_limits<float>::infinity();
-    std::array<std::pair<int32_t, float>, 130> stack;
-    size_t size = 0;
-    if (const float t = enter(nodes_[0]); t < kMiss) stack[size++] = {0, t};
-    while (size > 0) {
-        const auto [index, distance] = stack[--size];
-        if (distance > hit.t) continue;
-        const Node& node = nodes_[size_t(index)];
-        if (node.count > 0) {
-            for (int32_t i = node.first; i < node.first + node.count; ++i) {
-                const Tri& tri = tris_[size_t(i)];
-                const Vec3 p = ray.direction.cross(tri.ac);
-                const float det = tri.ab.dot(p);
-                if (det == 0) continue;
-                const float inv = 1 / det;
-                const Vec3 s = ray.origin - tri.a;
-                const float u = s.dot(p) * inv;
-                if (!(u >= 0 && u <= 1)) continue;
-                const Vec3 q = s.cross(tri.ab);
-                const float v = ray.direction.dot(q) * inv;
-                if (!(v >= 0 && u + v <= 1)) continue;
-                const float t = tri.ac.dot(q) * inv;
-                if (t > 0 && t < hit.t) {
-                    hit = {t, tri.id, u, v};
-                    if constexpr (kAny) return hit;
-                }
+    float maxT = ray.maxT;
+    tree_.visit(ray, maxT, [&](int32_t first, int32_t last, float& limit) {
+        for (int32_t i = first; i < last; ++i) {
+            const Tri& tri = tris_[size_t(i)];
+            const Vec3 p = ray.direction.cross(tri.ac);
+            const float det = tri.ab.dot(p);
+            if (det == 0) continue;
+            const float inv = 1 / det;
+            const Vec3 s = ray.origin - tri.a;
+            const float u = s.dot(p) * inv;
+            if (!(u >= 0 && u <= 1)) continue;
+            const Vec3 q = s.cross(tri.ab);
+            const float v = ray.direction.dot(q) * inv;
+            if (!(v >= 0 && u + v <= 1)) continue;
+            const float t = tri.ac.dot(q) * inv;
+            if (t > 0 && t < limit) {
+                hit = {t, tri.id, u, v};
+                limit = t;
+                if constexpr (kAny) return true;
             }
-            continue;
         }
-        const int32_t left = index + 1, right = node.first;
-        const float a = enter(nodes_[size_t(left)]), b = enter(nodes_[size_t(right)]);
-        // El más cercano se visita antes: suele descartar al otro.
-        if (a <= b) {
-            if (b < kMiss) stack[size++] = {right, b};
-            if (a < kMiss) stack[size++] = {left, a};
-        } else {
-            if (a < kMiss) stack[size++] = {left, a};
-            if (b < kMiss) stack[size++] = {right, b};
-        }
-    }
+        return false;
+    });
     return hit;
 }
 

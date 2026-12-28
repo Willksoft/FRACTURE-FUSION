@@ -11,6 +11,7 @@ QColor categoryColor(const std::string& category) {
     if (category == "Modificar") return {0x9d, 0x8c, 0xff};
     if (category == "Destruir") return accent;
     if (category == "Simular") return {0x3f, 0xc6, 0xc0};
+    if (category == "Aspecto") return {0xf2, 0x6d, 0x9b};
     if (category == "Archivos") return good;
     return {0x8f, 0x96, 0xa3};
 }

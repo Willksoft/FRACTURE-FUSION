@@ -1,0 +1,34 @@
+#pragma once
+
+#include "ff/geometry.h"
+#include "ff/render/camera.h"
+#include "ff/render/image.h"
+
+#include <memory>
+#include <stop_token>
+
+namespace ff {
+
+/// Render final: sigue el recorrido de la luz con el procesador, sin tarjeta
+/// gráfica. Cada muestra añade precisión; la imagen se puede ver en cualquier
+/// momento. El resultado no depende del número de hilos.
+class PathTracer {
+public:
+    /// Usa la cámara de la escena si la tiene y, si no, `view`. Lanza
+    /// std::invalid_argument si el tamaño no es válido.
+    PathTracer(std::shared_ptr<const Geometry> geometry, const OrbitCamera& view, int width, int height);
+    ~PathTracer();
+
+    /// Añade una muestra a cada píxel. Devuelve falso, sin añadirla, si se interrumpe.
+    bool addSample(std::stop_token stop = {});
+    int samples() const;
+
+    /// Imagen con lo acumulado. Con `denoise`, se limpia el grano que queda.
+    Image image(bool denoise = true) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ff

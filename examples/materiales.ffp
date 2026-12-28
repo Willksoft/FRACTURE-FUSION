@@ -1,0 +1,322 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 15,
+  "timeline": {
+    "last": 1,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "sphere",
+      "name": "bola_1",
+      "position": [
+        -400,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.55,
+        "center": [
+          -1.875,
+          0.55,
+          0
+        ],
+        "segments": 64,
+        "rings": 32
+      }
+    },
+    {
+      "id": 2,
+      "type": "material",
+      "name": "oro",
+      "position": [
+        -400,
+        130
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "color": [
+          1.0,
+          0.78,
+          0.4
+        ],
+        "roughness": 0.2,
+        "metal": 1.0
+      }
+    },
+    {
+      "id": 3,
+      "type": "sphere",
+      "name": "bola_2",
+      "position": [
+        -200,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.55,
+        "center": [
+          -0.625,
+          0.55,
+          0
+        ],
+        "segments": 64,
+        "rings": 32
+      }
+    },
+    {
+      "id": 4,
+      "type": "material",
+      "name": "vidrio",
+      "position": [
+        -200,
+        130
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "color": [
+          0.95,
+          0.99,
+          0.97
+        ],
+        "roughness": 0.0,
+        "glass": 1.0
+      }
+    },
+    {
+      "id": 5,
+      "type": "sphere",
+      "name": "bola_3",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.55,
+        "center": [
+          0.625,
+          0.55,
+          0
+        ],
+        "segments": 64,
+        "rings": 32
+      }
+    },
+    {
+      "id": 6,
+      "type": "material",
+      "name": "barniz_rojo",
+      "position": [
+        0,
+        130
+      ],
+      "inputs": [
+        5
+      ],
+      "params": {
+        "color": [
+          0.8,
+          0.1,
+          0.08
+        ],
+        "roughness": 0.08
+      }
+    },
+    {
+      "id": 7,
+      "type": "sphere",
+      "name": "bola_4",
+      "position": [
+        200,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.55,
+        "center": [
+          1.875,
+          0.55,
+          0
+        ],
+        "segments": 64,
+        "rings": 32
+      }
+    },
+    {
+      "id": 8,
+      "type": "material",
+      "name": "espejo",
+      "position": [
+        200,
+        130
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "color": [
+          0.95,
+          0.95,
+          0.96
+        ],
+        "roughness": 0.02,
+        "metal": 1.0
+      }
+    },
+    {
+      "id": 9,
+      "type": "box",
+      "name": "bloque",
+      "position": [
+        400,
+        -260
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          1.5,
+          1.5,
+          1.5
+        ],
+        "center": [
+          0.4,
+          0.75,
+          -1.9
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "voronoi_fracture",
+      "name": "rotura",
+      "position": [
+        400,
+        -130
+      ],
+      "inputs": [
+        9
+      ],
+      "params": {
+        "pieces": 24
+      }
+    },
+    {
+      "id": 11,
+      "type": "explode",
+      "name": "separar",
+      "position": [
+        400,
+        0
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "amount": 0.12
+      }
+    },
+    {
+      "id": 12,
+      "type": "material",
+      "name": "marmol",
+      "position": [
+        400,
+        130
+      ],
+      "inputs": [
+        11
+      ],
+      "params": {
+        "where": "outside",
+        "color": [
+          0.9,
+          0.89,
+          0.86
+        ],
+        "roughness": 0.15
+      }
+    },
+    {
+      "id": 13,
+      "type": "material",
+      "name": "nucleo",
+      "position": [
+        400,
+        260
+      ],
+      "inputs": [
+        12
+      ],
+      "params": {
+        "where": "cuts",
+        "color": [
+          1.0,
+          0.42,
+          0.12
+        ],
+        "emission": 2.5
+      }
+    },
+    {
+      "id": 14,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        390
+      ],
+      "inputs": [
+        2,
+        4,
+        6,
+        8,
+        13
+      ],
+      "params": {}
+    },
+    {
+      "id": 15,
+      "type": "scene",
+      "name": "estudio",
+      "position": [
+        0,
+        520
+      ],
+      "inputs": [
+        14
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          0.6,
+          2.3,
+          7.0
+        ],
+        "target": [
+          0,
+          0.72,
+          -0.4
+        ],
+        "fov": 34,
+        "sun": 2.5,
+        "sun_height": 38,
+        "sun_turn": -60,
+        "sun_size": 6,
+        "sky": 0.8,
+        "ground_color": [
+          0.45,
+          0.45,
+          0.47
+        ],
+        "exposure": 0.2
+      }
+    }
+  ]
+}

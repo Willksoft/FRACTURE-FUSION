@@ -17,6 +17,7 @@ void registerMerge(Registry& registry);
 void registerParticles(Registry& registry);
 void registerGas(Registry& registry);
 void registerLiquid(Registry& registry);
+void registerLook(Registry& registry);
 void registerRigid(Registry& registry);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
@@ -27,6 +28,7 @@ inline constexpr const char* create = "Crear";
 inline constexpr const char* modify = "Modificar";
 inline constexpr const char* destroy = "Destruir";
 inline constexpr const char* simulate = "Simular";
+inline constexpr const char* look = "Aspecto";
 inline constexpr const char* organize = "Organizar";
 inline constexpr const char* files = "Archivos";
 }  // namespace category

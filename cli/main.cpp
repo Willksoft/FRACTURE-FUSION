@@ -4,6 +4,7 @@
 #include "ff/obj_io.h"
 #include "ff/project_io.h"
 #include "ff/render/offscreen.h"
+#include "ff/render/path_tracer.h"
 
 #include <charconv>
 #include <iostream>
@@ -32,6 +33,9 @@ constexpr const char* kUsage =
     "  --frame N                  Fotograma de la animación (1 si no se indica)\n"
     "  --frames A-B               Varios fotogramas, en archivos numerados\n"
     "  --size ANCHOxALTO          Tamaño de la imagen (1280x720 si no se indica)\n"
+    "  --final                    Render final, con luces y materiales (no usa la tarjeta gráfica)\n"
+    "  --samples N                Calidad del render final (64 si no se indica)\n"
+    "  --no-denoise               Deja el grano del render final sin limpiar\n"
     "  --pieces                   Pinta cada pieza de un color\n"
     "  --wire                     Dibuja también las aristas\n";
 
@@ -53,7 +57,8 @@ struct Arguments {
     std::vector<std::string> sets;
     int width = 1280, height = 720;
     int firstFrame = 1, lastFrame = 1;
-    bool pieces = false, wire = false;
+    int samples = 64;
+    bool pieces = false, wire = false, final = false, denoise = true;
 };
 
 Arguments parseArguments(const std::vector<std::string>& args) {
@@ -76,6 +81,11 @@ Arguments parseArguments(const std::vector<std::string>& args) {
             if (dash == std::string::npos) throw UsageError("Los fotogramas se escriben como 1-120");
             a.firstFrame = parseNumber<int>(std::string_view(range).substr(0, dash));
             a.lastFrame = parseNumber<int>(std::string_view(range).substr(dash + 1));
+        } else if (arg == "--final") a.final = true;
+        else if (arg == "--no-denoise") a.denoise = false;
+        else if (arg == "--samples") {
+            a.samples = parseNumber<int>(next());
+            if (a.samples < 1) throw UsageError("Hace falta al menos una muestra");
         } else if (arg == "--pieces") a.pieces = true;
         else if (arg == "--wire") a.wire = true;
         else if (arg == "--size") {
@@ -163,7 +173,7 @@ int run(const std::vector<std::string>& args) {
     OrbitCamera camera;
     const RenderMeshOptions look{.color = a.pieces ? ColorMode::Pieces : ColorMode::Material};
     if (a.command == "render") {
-        renderer.emplace();
+        if (!a.final) renderer.emplace();
         // El encuadre es el del primer fotograma, para que no salte durante la animación.
         const CookResult start = cooker.cook(project.graph, target, folder, {}, 1);
         if (start.geometry)
@@ -186,7 +196,11 @@ int run(const std::vector<std::string>& args) {
         auto file = fromUtf8(a.output);
         if (a.lastFrame > a.firstFrame) file = numberedFile(file, frame);
         if (a.command == "export") saveObj(*result.geometry, file);
-        else savePng(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), file);
+        else if (a.final) {
+            PathTracer tracer(result.geometry, camera, a.width, a.height);
+            while (tracer.samples() < a.samples) tracer.addSample();
+            savePng(tracer.image(a.denoise), file);
+        } else savePng(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), file);
         std::cout << "Guardado: " << toUtf8(file) << "\n";
     }
     return 0;
