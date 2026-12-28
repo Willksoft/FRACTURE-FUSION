@@ -12,6 +12,7 @@ const Registry& Registry::builtin() {
         nodes::registerFracture(r);
         nodes::registerExplode(r);
         nodes::registerRigid(r);
+        nodes::registerParticles(r);
         nodes::registerMerge(r);
         nodes::registerObj(r);
         return r;

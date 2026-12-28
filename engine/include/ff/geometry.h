@@ -10,6 +10,9 @@ inline constexpr std::string_view position = "P";     ///< Vec3 por punto
 inline constexpr std::string_view piece = "piece";    ///< int por punto y por cara
 inline constexpr std::string_view inside = "inside";  ///< int por cara: 1 si la creó un corte
 inline constexpr std::string_view velocity = "v";     ///< Vec3 por punto, en metros por segundo
+inline constexpr std::string_view size = "size";      ///< float por punto: diámetro de una partícula, en metros
+inline constexpr std::string_view age = "age";        ///< float por punto: de 0 al nacer a 1 al morir
+inline constexpr std::string_view color = "color";    ///< Vec3 por punto o por cara, de 0 a 1
 }  // namespace attr
 
 /// Geometría que viaja entre nodos: puntos, caras poligonales y sus atributos.

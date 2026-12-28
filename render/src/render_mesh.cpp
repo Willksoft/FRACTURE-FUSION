@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace ff {
 namespace {
@@ -128,11 +129,27 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
             out.lines.push_back(makeVertex(points[size_t(v)], Vec3::Zero(), lineColor));
     }
 
+    std::vector<int32_t> loose;
     for (size_t i = 0; i < points.size(); ++i) {
         out.bounds.expand(points[i]);
         if (firstPrim[i] == firstPrim[i + 1])
-            out.points.push_back(makeVertex(points[i], Vec3::Zero(), Color{255, 150, 64, 255}));
+            loose.push_back(int32_t(i));
     }
+    const auto* sizes = g.points.find<float>(attr::size);
+    const auto* ages = g.points.find<float>(attr::age);
+    const auto* colors = g.points.find<Vec3>(attr::color);
+    out.points.resize(loose.size());
+    tbb::parallel_for(size_t(0), loose.size(), [&](size_t k) {
+        const auto i = size_t(loose[k]);
+        Color color{255, 150, 64, 255};
+        if (colors) color = rgb((*colors)[i].x(), (*colors)[i].y(), (*colors)[i].z());
+        else if (ages) {  // las partículas nacen claras y se apagan
+            const double t = (*ages)[i];
+            color = rgb(0.95 - 0.40 * t, 0.80 - 0.36 * t, 0.62 - 0.20 * t);
+        }
+        out.points[k] = makeVertex(points[i], Vec3::Zero(), color);
+        if (sizes) std::memcpy(out.points[k].normal, &(*sizes)[i], sizeof(float));
+    });
     return out;
 }
 

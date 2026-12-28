@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -68,7 +69,7 @@ struct SceneRenderer::Impl {
     VkPipeline background = VK_NULL_HANDLE, mesh = VK_NULL_HANDLE, lines = VK_NULL_HANDLE, points = VK_NULL_HANDLE;
     GpuBuffer gridBuffer, meshBuffer;
     uint32_t gridCount = 0, triangleVertices = 0, lineVertices = 0, pointVertices = 0;
-    float pointSize = 1;
+    float pointSize = 1, maxPointSize = 1;
 
     explicit Impl(const VulkanDevice& d) : device(d), commands(device) {}
     ~Impl() {
@@ -110,7 +111,7 @@ struct SceneRenderer::Impl {
 
     VkPipeline makePipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, std::span<const uint32_t> vertexCode,
                             std::span<const uint32_t> fragmentCode, VkPrimitiveTopology topology, bool usesVertices,
-                            bool writesDepth, bool blends) {
+                            bool writesDepth, bool blends, VkFormat secondFormat = VK_FORMAT_R16G16B16A16_SNORM) {
         const auto& vk = device.api;
         std::array<VkShaderModule, 2> modules{};
         const auto cleanUp = [&] {
@@ -134,7 +135,7 @@ struct SceneRenderer::Impl {
         const VkVertexInputBindingDescription binding{0, sizeof(RenderVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         const std::array<VkVertexInputAttributeDescription, 3> attributes{{
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RenderVertex, position)},
-            {1, 0, VK_FORMAT_R16G16B16A16_SNORM, offsetof(RenderVertex, normal)},
+            {1, 0, secondFormat, offsetof(RenderVertex, normal)},
             {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(RenderVertex, color)},
         }};
         VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -211,10 +212,11 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
     s.lines = s.makePipeline(renderPass, samples, code(line_vert), code(line_frag),
                              VK_PRIMITIVE_TOPOLOGY_LINE_LIST, true, false, true);
     s.points = s.makePipeline(renderPass, samples, code(point_vert), code(point_frag),
-                              VK_PRIMITIVE_TOPOLOGY_POINT_LIST, true, true, false);
+                              VK_PRIMITIVE_TOPOLOGY_POINT_LIST, true, true, false, VK_FORMAT_R32_SFLOAT);
     if (device.largePoints) {
         VkPhysicalDeviceProperties properties;
         device.api.vkGetPhysicalDeviceProperties(device.physical, &properties);
+        s.maxPointSize = properties.limits.pointSizeRange[1];
         s.pointSize = std::min(kPointPixels, properties.limits.pointSizeRange[1]);
     }
     const auto grid = gridLines();
@@ -255,6 +257,7 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
         push.cameraRight[k] = view(0, k);
         push.cameraUp[k] = view(1, k);
     }
+    push.cameraPosition[3] = std::abs(camera.projection(1)(1, 1)) * float(extent.height) / 2;
     push.cameraRight[3] = s.pointSize;
     const auto draw = [&](VkPipeline pipeline, VkBuffer buffer, uint32_t count, uint32_t first, float pull) {
         push.cameraUp[3] = pull;
@@ -270,7 +273,7 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
     draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
     if (s.triangleVertices) draw(s.mesh, s.meshBuffer.buffer, s.triangleVertices, 0, 0);
     if (s.pointVertices)
-        draw(s.points, s.meshBuffer.buffer, s.pointVertices, s.triangleVertices + s.lineVertices, 0);
+        draw(s.points, s.meshBuffer.buffer, s.pointVertices, s.triangleVertices + s.lineVertices, s.maxPointSize);
     // Lo transparente va al final.
     if (options.grid) draw(s.lines, s.gridBuffer.buffer, s.gridCount, 0, 0);
     if (options.wireframe && s.lineVertices)

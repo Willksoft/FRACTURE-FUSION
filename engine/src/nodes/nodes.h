@@ -14,6 +14,7 @@ void registerScatter(Registry& registry);
 void registerFracture(Registry& registry);
 void registerExplode(Registry& registry);
 void registerMerge(Registry& registry);
+void registerParticles(Registry& registry);
 void registerRigid(Registry& registry);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.

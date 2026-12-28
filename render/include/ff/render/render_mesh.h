@@ -6,7 +6,9 @@ namespace ff {
 
 struct RenderVertex {
     float position[3];
-    int16_t normal[4];  ///< Normalizada a ±32767; el cuarto valor no se usa.
+    /// Normalizada a ±32767; el cuarto valor no se usa. En los puntos, los cuatro
+    /// primeros bytes son un float con el diámetro (0: tamaño fijo en pantalla).
+    int16_t normal[4];
     uint8_t color[4];
 };
 static_assert(sizeof(RenderVertex) == 24);

@@ -1,0 +1,224 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 12,
+  "timeline": {
+    "last": 96,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "muro",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          6,
+          3.2,
+          0.35
+        ],
+        "center": [
+          0,
+          1.6,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "voronoi_fracture",
+      "name": "fractura",
+      "position": [
+        0,
+        110
+      ],
+      "inputs": [
+        1,
+        0
+      ],
+      "params": {
+        "pieces": 260,
+        "seed": 7
+      }
+    },
+    {
+      "id": 3,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        260,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.45,
+        "center": [
+          0.2,
+          1.7,
+          4
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "set_velocity",
+      "name": "lanzar",
+      "position": [
+        260,
+        110
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "velocity": [
+          0,
+          1.2,
+          -26
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        130,
+        220
+      ],
+      "inputs": [
+        2,
+        4
+      ],
+      "params": {}
+    },
+    {
+      "id": 6,
+      "type": "rigid_bodies",
+      "name": "derrumbe",
+      "position": [
+        130,
+        330
+      ],
+      "inputs": [
+        5,
+        0
+      ],
+      "params": {
+        "strength": 9,
+        "spread": 0.55,
+        "anchor": true
+      }
+    },
+    {
+      "id": 7,
+      "type": "particles",
+      "name": "polvo",
+      "position": [
+        -90,
+        450
+      ],
+      "inputs": [
+        6,
+        0
+      ],
+      "params": {
+        "rate": 14000,
+        "start_frame": 4,
+        "duration": 22,
+        "where": "cuts",
+        "min_speed": 2,
+        "outward": 0.8,
+        "spread": 2.2,
+        "inherit": 0.45,
+        "life": 2.5,
+        "size": 0.035,
+        "gravity": [
+          0,
+          -2,
+          0
+        ],
+        "drag": 2.5,
+        "turbulence": 1.2,
+        "shrink": 0.7
+      }
+    },
+    {
+      "id": 8,
+      "type": "particles",
+      "name": "esquirlas",
+      "position": [
+        160,
+        450
+      ],
+      "inputs": [
+        6,
+        0
+      ],
+      "params": {
+        "rate": 5000,
+        "start_frame": 4,
+        "duration": 8,
+        "where": "cuts",
+        "min_speed": 4,
+        "outward": 1,
+        "spread": 4,
+        "inherit": 0.8,
+        "life": 20,
+        "size": 0.09,
+        "variation": 0.8,
+        "shrink": 0,
+        "drag": 0.1
+      }
+    },
+    {
+      "id": 9,
+      "type": "sphere",
+      "name": "piedra",
+      "position": [
+        400,
+        330
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.5,
+        "segments": 6,
+        "rings": 4
+      }
+    },
+    {
+      "id": 10,
+      "type": "copy_to_points",
+      "name": "piedras",
+      "position": [
+        280,
+        560
+      ],
+      "inputs": [
+        9,
+        8
+      ],
+      "params": {}
+    },
+    {
+      "id": 12,
+      "type": "merge",
+      "name": "escena",
+      "position": [
+        60,
+        680
+      ],
+      "inputs": [
+        6,
+        7,
+        10
+      ],
+      "params": {}
+    }
+  ]
+}
