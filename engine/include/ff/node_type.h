@@ -62,12 +62,18 @@ struct Cancelled {};
 
 struct NodeType;
 
+/// Momento de la animación que se está calculando.
+struct FrameTime {
+    int frame = 1;
+    int fps = 24;
+};
+
 /// Lo que ve un nodo mientras calcula: sus valores y sus entradas, solo de lectura.
 class CookContext {
 public:
     CookContext(const ParamMap& params, std::vector<std::shared_ptr<const Geometry>> inputs,
-                std::filesystem::path baseDir, std::stop_token stop)
-        : params_(params), inputs_(std::move(inputs)), baseDir_(std::move(baseDir)), stop_(std::move(stop)) {}
+                std::filesystem::path baseDir, std::stop_token stop, FrameTime time = {})
+        : params_(params), inputs_(std::move(inputs)), baseDir_(std::move(baseDir)), stop_(std::move(stop)), time_(time) {}
 
     size_t inputCount() const { return inputs_.size(); }
     bool hasInput(size_t index) const { return index < inputs_.size() && inputs_[index]; }
@@ -80,6 +86,11 @@ public:
     const std::string& getString(std::string_view name) const { return get<std::string>(name); }
     /// Ruta de un archivo; las relativas parten de la carpeta del proyecto.
     std::filesystem::path getPath(std::string_view name) const;
+
+    int frame() const { return time_.frame; }
+    double frameSeconds() const { return 1.0 / time_.fps; }
+    /// Segundos desde el primer fotograma.
+    double seconds() const { return (time_.frame - 1) * frameSeconds(); }
 
     void warn(std::string text);
     const std::string& warnings() const { return warnings_; }
@@ -101,7 +112,22 @@ private:
     std::vector<std::shared_ptr<const Geometry>> inputs_;
     std::filesystem::path baseDir_;
     std::stop_token stop_;
+    FrameTime time_;
     std::string warnings_;
+};
+
+/// Resultado que depende del fotograma anterior, como una caída o un humo.
+///
+/// Se crea con las entradas del fotograma 1 y avanza de uno en uno. Guarda lo
+/// necesario para volver a mostrar cualquier fotograma ya calculado.
+class Simulation {
+public:
+    virtual ~Simulation() = default;
+    /// Calcula el fotograma `c.frame()`, el siguiente al último calculado.
+    virtual void step(CookContext& c) = 0;
+    /// Geometría de un fotograma ya calculado, `c.frame()`.
+    virtual Geometry result(CookContext& c) const = 0;
+    virtual size_t byteSize() const = 0;
 };
 
 /// Definición de una clase de nodo.
@@ -113,11 +139,16 @@ struct NodeType {
     std::vector<InputSpec> inputs;
     bool variadic = false;    ///< Admite cualquier número de entradas.
     std::vector<ParamSpec> params;
-    std::function<Geometry(CookContext&)> cook;
+    std::function<Geometry(CookContext&)> cook = {};
     /// Para nodos que dependen de algo externo, como un archivo: si este valor
     /// cambia, el resultado guardado en caché deja de servir.
-    std::function<uint64_t(const CookContext&)> externalKey;
+    std::function<uint64_t(const CookContext&)> externalKey = {};
     bool exportsFile = false;  ///< Escribe un archivo cuando el usuario lo pide.
+
+    /// Cierto si, con estos valores, el resultado cambia con el tiempo por sí solo.
+    std::function<bool(const ParamMap&)> usesTime = {};
+    /// Para nodos que simulan. Sustituye a `cook`.
+    std::function<std::unique_ptr<Simulation>(CookContext&)> simulate = {};
 
     const ParamSpec* findParam(std::string_view name) const;
 };

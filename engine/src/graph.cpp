@@ -85,12 +85,17 @@ void Graph::restoreNode(Node node) {
         params.emplace(p.name, it == node.params.end() ? p.defaultValue : p.sanitize(it->second));
     }
     node.params = std::move(params);
+    auto keys = std::move(node.keys);
+    node.keys.clear();
     node.name = cleanName(node.name);
     node.name = uniqueName(node.name.empty() ? defaultName(*type) : node.name, node.id);
     // Las conexiones se añaden después con connect(), que las comprueba.
     node.inputs.assign(type->variadic ? 0 : type->inputs.size(), kNoNode);
     nextId_ = std::max(nextId_, node.id + 1);
-    nodes_.emplace(node.id, std::move(node));
+    const NodeId id = node.id;
+    nodes_.emplace(id, std::move(node));
+    for (auto& [name, list] : keys)
+        for (Keyframe& k : list) setKey(id, name, k.frame, std::move(k.value));
 }
 
 void Graph::removeNode(NodeId id) {
@@ -167,6 +172,51 @@ void Graph::setParam(NodeId id, std::string_view name, ParamValue value) {
     const ParamSpec* spec = typeOf(node).findParam(name);
     if (!spec) throw std::invalid_argument("«" + node.name + "» no tiene el valor «" + std::string(name) + "»");
     node.params.find(name)->second = spec->sanitize(std::move(value));
+}
+
+bool Graph::canAnimate(ParamType type) {
+    return type == ParamType::Int || type == ParamType::Float || type == ParamType::Vector;
+}
+
+void Graph::setKey(NodeId id, std::string_view name, int frame, ParamValue value) {
+    Node& node = at(id);
+    const ParamSpec* spec = typeOf(node).findParam(name);
+    if (!spec || !canAnimate(spec->type))
+        throw std::invalid_argument("«" + std::string(name) + "» no se puede animar en «" + node.name + "»");
+    value = spec->sanitize(std::move(value));
+    auto& keys = node.keys[std::string(name)];
+    const auto it = std::find_if(keys.begin(), keys.end(), [&](const Keyframe& k) { return k.frame >= frame; });
+    if (it != keys.end() && it->frame == frame) it->value = std::move(value);
+    else keys.insert(it, {frame, std::move(value)});
+}
+
+void Graph::removeKey(NodeId id, std::string_view name, int frame) {
+    Node& node = at(id);
+    const auto it = node.keys.find(name);
+    if (it == node.keys.end()) return;
+    const auto key = std::find_if(it->second.begin(), it->second.end(), [&](const Keyframe& k) { return k.frame == frame; });
+    if (key == it->second.end()) return;
+    if (it->second.size() == 1) {
+        node.params.find(name)->second = key->value;
+        node.keys.erase(it);
+    } else {
+        it->second.erase(key);
+    }
+}
+
+void Graph::setTimeline(Timeline timeline) {
+    timeline.last = std::clamp(timeline.last, 1, 100000);
+    timeline.fps = std::clamp(timeline.fps, 1, 240);
+    timeline_ = timeline;
+}
+
+bool Graph::dependsOnTime(NodeId id) const {
+    const auto needed = upstream(id);
+    return std::any_of(needed.begin(), needed.end(), [&](NodeId n) {
+        const Node& node = *find(n);
+        const NodeType& type = typeOf(node);
+        return !node.keys.empty() || type.simulate || (type.usesTime && type.usesTime(node.params));
+    });
 }
 
 void Graph::setPosition(NodeId id, float x, float y) {
