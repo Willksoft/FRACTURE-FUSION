@@ -10,6 +10,10 @@ Registry& shared() {
         nodes::registerPrimitives(r);
         nodes::registerTransform(r);
         nodes::registerNoise(r);
+        nodes::registerModeling(r);
+        nodes::registerSubdivide(r);
+        nodes::registerReduce(r);
+        nodes::registerExpression(r);
         nodes::registerScatter(r);
         nodes::registerFracture(r);
         nodes::registerExplode(r);

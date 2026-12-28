@@ -1,5 +1,6 @@
 #include "ff/mesh_ops.h"
 
+#include "ff/nearest.h"
 #include "parallel.h"
 
 #include <cmath>
@@ -215,6 +216,60 @@ std::vector<Vec3> cornerNormals(const Geometry& g, const TriMesh& mesh, float sm
         for (size_t k = 0; k < 3; ++k) corners[3 * t + k] = cornerNormal(size_t(mesh.sourcePrim[t]), mesh.tris[t][k]);
     });
     return corners;
+}
+
+Geometry welded(const Geometry& g, float distance) {
+    const Nearest nearest(g);
+    std::vector<int32_t> target(g.pointCount(), -1), rows, index(g.pointCount(), -1);
+    for (size_t i = 0; i < target.size(); ++i) {
+        if (target[i] >= 0) continue;
+        index[i] = int32_t(rows.size());
+        rows.push_back(int32_t(i));
+        target[i] = int32_t(i);
+        for (int32_t j : nearest.pointsWithin(g.positions()[i], distance))
+            if (target[size_t(j)] < 0) target[size_t(j)] = int32_t(i);
+    }
+    std::vector<int32_t> starts{0}, vertices, primRows, face;
+    for (size_t i = 0; i < g.primCount(); ++i) {
+        face.clear();
+        for (int32_t v : g.prim(i)) {
+            const int32_t w = index[size_t(target[size_t(v)])];
+            if (face.empty() || face.back() != w) face.push_back(w);
+        }
+        while (face.size() > 1 && face.front() == face.back()) face.pop_back();
+        std::vector<int32_t> distinct = face;
+        std::sort(distinct.begin(), distinct.end());
+        if (std::unique(distinct.begin(), distinct.end()) - distinct.begin() < 3) continue;
+        vertices.insert(vertices.end(), face.begin(), face.end());
+        starts.push_back(int32_t(vertices.size()));
+        primRows.push_back(int32_t(i));
+    }
+    Geometry out;
+    out.points = g.points.gather(rows);
+    out.setTopology(std::move(starts), std::move(vertices));
+    out.prims = g.prims.gather(primRows);
+    out.detail = g.detail;
+    out.volumes = g.volumes;
+    return out;
+}
+
+AttributeTable mixed(const AttributeTable& table, const RowMix& mix) {
+    std::vector<int32_t> firsts(mix.size(), -1);
+    for (size_t i = 0; i < firsts.size(); ++i)
+        if (mix.starts[i] < mix.starts[i + 1]) firsts[i] = mix.rows[size_t(mix.starts[i])];
+    AttributeTable out = table.gather(firsts);
+    const auto blend = [&]<class T>(const std::vector<T>& from, std::vector<T>& to, T zero) {
+        parallelFor(to.size(), 2048, [&](size_t i) {
+            T sum = zero;
+            for (auto k = size_t(mix.starts[i]); k < size_t(mix.starts[i + 1]); ++k) sum += mix.weights[k] * from[size_t(mix.rows[k])];
+            to[i] = sum;
+        });
+    };
+    for (const std::string& name : table.names()) {
+        if (const auto* f = table.find<float>(name)) blend(*f, out.edit<float>(name), 0.f);
+        if (const auto* v = table.find<Vec3>(name)) blend(*v, out.edit<Vec3>(name), Vec3(Vec3::Zero()));
+    }
+    return out;
 }
 
 }  // namespace ff

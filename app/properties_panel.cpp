@@ -79,7 +79,7 @@ public:
     CodeEdit() {
         setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         setLineWrapMode(NoWrap);
-        setMinimumHeight(230);
+        setMinimumHeight(60);
         setTabStopDistance(4 * fontMetrics().horizontalAdvance(' '));
     }
     std::function<void()> apply;
@@ -248,6 +248,9 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
         case ParamType::Text: {
             auto* edit = new CodeEdit;
             edit->setObjectName(name);
+            // Una condición ocupa una línea; un programa, muchas.
+            if (std::get<std::string>(p->defaultValue).find('\n') != std::string::npos) edit->setMinimumHeight(230);
+            else edit->setFixedHeight(60);
             const auto apply = [this, p, edit] {
                 change(*p, edit->toPlainText().toStdString());
                 editor_.endStep();

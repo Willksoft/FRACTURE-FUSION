@@ -39,6 +39,12 @@ class Scripting(unittest.TestCase):
         p.render(self.path("a.png"), size=(64, 48), final=True, samples=1)
         self.assertGreater(os.path.getsize(self.path("a.png")), 500)
 
+    def test_a_value_can_be_called_type(self):
+        p = ffusion.Project()
+        bent = p.add("deform", p.add("box"), type="twist")
+        p.set(bent, type="taper")
+        self.assertIn("8 puntos", p.info())
+
     def test_errors_reach_python(self):
         p = ffusion.Project()
         p.add("python", code="x = 1 / 0")

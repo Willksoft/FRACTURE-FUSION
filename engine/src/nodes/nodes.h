@@ -20,6 +20,10 @@ void registerLiquid(Registry& registry);
 void registerLook(Registry& registry);
 void registerPython(Registry& registry);
 void registerRigid(Registry& registry);
+void registerModeling(Registry& registry);
+void registerSubdivide(Registry& registry);
+void registerReduce(Registry& registry);
+void registerExpression(Registry& registry);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);

@@ -1,0 +1,274 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 14,
+  "timeline": {
+    "last": 120,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "bloque",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          1,
+          4,
+          1
+        ],
+        "divisions": 6,
+        "center": [
+          -3,
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "extrude",
+      "name": "huecos",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "distance": -0.06,
+        "inset": 0.3,
+        "faces": "abs(@N.y) < 0.5"
+      }
+    },
+    {
+      "id": 3,
+      "type": "subdivide",
+      "name": "redondear",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {
+        "levels": 2
+      }
+    },
+    {
+      "id": 4,
+      "type": "deform",
+      "name": "retorcer",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "type": "twist",
+        "angle": 160.0
+      }
+    },
+    {
+      "id": 5,
+      "type": "material",
+      "name": "barro",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "color": [
+          0.85,
+          0.45,
+          0.2
+        ],
+        "roughness": 0.35
+      }
+    },
+    {
+      "id": 6,
+      "type": "torus",
+      "name": "anillo",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 1.1,
+        "thickness": 0.42,
+        "segments": 240,
+        "sides": 90,
+        "center": [
+          0,
+          0.75,
+          0.6
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "expression",
+      "name": "ondas",
+      "position": [
+        220,
+        120
+      ],
+      "inputs": [
+        6
+      ],
+      "params": {
+        "code": "// Ondas en espiral alrededor del anillo\ngiro = atan2(@P.z - 0.6, @P.x);\nvuelta = atan2(@P.y - 0.75, length({@P.x, 0, @P.z - 0.6}) - 1.1);\n@P += @N * a * sin(14 * giro + 3 * vuelta);\n",
+        "a": 0.05
+      }
+    },
+    {
+      "id": 8,
+      "type": "material",
+      "name": "laton",
+      "position": [
+        220,
+        240
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "color": [
+          0.95,
+          0.75,
+          0.35
+        ],
+        "metal": 1.0,
+        "roughness": 0.18
+      }
+    },
+    {
+      "id": 9,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.95,
+        "segments": 24,
+        "rings": 14,
+        "center": [
+          3,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "extrude",
+      "name": "puas",
+      "position": [
+        440,
+        120
+      ],
+      "inputs": [
+        9
+      ],
+      "params": {
+        "distance": 0.35,
+        "inset": 0.35,
+        "faces": "rand(@primnum) < 0.4"
+      }
+    },
+    {
+      "id": 11,
+      "type": "subdivide",
+      "name": "redondear_2",
+      "position": [
+        440,
+        240
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "levels": 2
+      }
+    },
+    {
+      "id": 12,
+      "type": "material",
+      "name": "esmalte",
+      "position": [
+        440,
+        360
+      ],
+      "inputs": [
+        11
+      ],
+      "params": {
+        "color": [
+          0.15,
+          0.45,
+          0.6
+        ],
+        "roughness": 0.25
+      }
+    },
+    {
+      "id": 13,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        5,
+        8,
+        12
+      ],
+      "params": {}
+    },
+    {
+      "id": 14,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        720
+      ],
+      "inputs": [
+        13
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          0.6,
+          3.4,
+          9.5
+        ],
+        "target": [
+          0,
+          1.7,
+          0
+        ],
+        "fov": 36.0,
+        "sky": 0.8
+      }
+    }
+  ]
+}

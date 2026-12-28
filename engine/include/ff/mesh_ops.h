@@ -38,4 +38,19 @@ struct Pieces {
 /// Partes de la malla que no comparten ningún punto entre sí.
 Pieces connectedPieces(const Geometry& geometry);
 
+/// Une en uno solo los puntos que están a menos de `distance`, y quita las
+/// caras que se quedan sin superficie.
+Geometry welded(const Geometry& geometry, float distance);
+
+/// Mezcla de filas: cada fila nueva suma las antiguas con su peso. Los números
+/// enteros, como el de pieza, no se mezclan: se copian de la primera.
+struct RowMix {
+    std::vector<int32_t> starts{0}, rows;
+    std::vector<float> weights;
+    void add(int32_t row, float weight) { rows.push_back(row), weights.push_back(weight); }
+    void close() { starts.push_back(int32_t(rows.size())); }
+    size_t size() const { return starts.size() - 1; }
+};
+AttributeTable mixed(const AttributeTable& table, const RowMix& mix);
+
 }  // namespace ff

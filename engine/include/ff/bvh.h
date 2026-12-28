@@ -36,6 +36,11 @@ public:
     template <class Fn>
     void visit(const Ray& ray, float& maxT, const Fn& fn) const;
 
+    /// Llama a fn(primera, última, maxD2) con las hojas que quedan a menos de
+    /// `maxD2` del punto, en distancia al cuadrado. `fn` lo acorta al encontrar algo.
+    template <class Fn>
+    void visitNear(const Vec3& p, float& maxD2, const Fn& fn) const;
+
 private:
     struct Node {
         Vec3 lo, hi;
@@ -102,6 +107,29 @@ void BoxTree::visit(const Ray& ray, float& maxT, const Fn& fn) const {
         const bool leftFirst = a <= b;
         if (std::max(a, b) < kMiss) stack[size++] = leftFirst ? std::pair{right, b} : std::pair{left, a};
         if (std::min(a, b) < kMiss) stack[size++] = leftFirst ? std::pair{left, a} : std::pair{right, b};
+    }
+}
+
+template <class Fn>
+void BoxTree::visitNear(const Vec3& p, float& maxD2, const Fn& fn) const {
+    if (nodes_.empty()) return;
+    const auto gap = [&](const Node& n) { return (n.lo - p).cwiseMax(p - n.hi).cwiseMax(0.f).squaredNorm(); };
+    std::array<std::pair<int32_t, float>, 130> stack;
+    size_t size = 0;
+    stack[size++] = {0, gap(nodes_[0])};
+    while (size > 0) {
+        const auto [index, distance] = stack[--size];
+        if (distance > maxD2) continue;
+        const Node& node = nodes_[size_t(index)];
+        if (node.count > 0) {
+            fn(node.first, node.first + node.count, maxD2);
+            continue;
+        }
+        const int32_t left = index + 1, right = node.first;
+        const float a = gap(nodes_[size_t(left)]), b = gap(nodes_[size_t(right)]);
+        const bool leftFirst = a <= b;
+        stack[size++] = leftFirst ? std::pair{right, b} : std::pair{left, a};
+        stack[size++] = leftFirst ? std::pair{left, a} : std::pair{right, b};
     }
 }
 

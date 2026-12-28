@@ -62,7 +62,7 @@ class Project:
                 return n
         raise Error("No hay ningún nodo «%s»" % which)
 
-    def add(self, type, *inputs, name=None, **values):
+    def add(self, type, /, *inputs, name=None, **values):
         """Añade un nodo conectado a otros. Una entrada libre se indica con None."""
         links = [self.node(i)["id"] if i is not None else 0 for i in inputs]
         number = max((n["id"] for n in self.nodes), default=0) + 1
@@ -79,7 +79,7 @@ class Project:
         links.extend([0] * (slot + 1 - len(links)))
         links[slot] = self.node(source)["id"]
 
-    def set(self, node, **values):
+    def set(self, node, /, **values):
         params = self.node(node)["params"]
         for key, value in values.items():
             params[key] = list(value) if isinstance(value, tuple) else value
