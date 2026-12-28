@@ -18,6 +18,7 @@ void registerParticles(Registry& registry);
 void registerGas(Registry& registry);
 void registerLiquid(Registry& registry);
 void registerLook(Registry& registry);
+void registerUv(Registry& registry);
 void registerPython(Registry& registry);
 void registerRigid(Registry& registry);
 void registerModeling(Registry& registry);
@@ -29,6 +30,9 @@ void registerLSystem(Registry& registry);
 void registerTerrain(Registry& registry);
 void registerSoft(Registry& registry);
 void registerExpression(Registry& registry);
+
+/// Fecha y tamaño de los archivos de esos parámetros: si cambian, hay que volver a leerlos.
+uint64_t filesKey(const CookContext& context, std::initializer_list<std::string_view> params);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);

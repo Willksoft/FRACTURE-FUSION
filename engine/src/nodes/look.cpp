@@ -1,4 +1,5 @@
 #include "ff/look.h"
+#include "ff/texture.h"
 
 #include "nodes/nodes.h"
 
@@ -15,13 +16,34 @@ void registerLook(Registry& registry) {
                                  .tip("0: pulido como un espejo. 1: mate."),
                              ParamSpec::real("metal", "Metal", 0, 0, 1).limits(0, 1),
                              ParamSpec::real("glass", "Vidrio o agua", 0, 0, 1).limits(0, 1),
-                             ParamSpec::real("emission", "Luz propia", 0, 0, 20).limits(0, 1e5)},
+                             ParamSpec::real("emission", "Luz propia", 0, 0, 20).limits(0, 1e5),
+                             ParamSpec::imageFile("texture", "Imagen de color")
+                                 .tip("PNG, JPG, TGA, BMP o HDR. Con el nodo «Proyectar textura» se elige cómo se coloca."),
+                             ParamSpec::boolean("tint", "Teñir la imagen con el color", false),
+                             ParamSpec::imageFile("rough_texture", "Imagen de rugosidad")
+                                 .tip("Lo claro es mate y lo oscuro, brillante. Sustituye a la rugosidad."),
+                             ParamSpec::imageFile("bump_texture", "Imagen de relieve")
+                                 .tip("Lo claro sobresale. Se ve en el render final."),
+                             ParamSpec::real("bump", "Altura del relieve (m)", 0.01, 0, 0.1).limits(-100, 100)},
                   .cook = [](CookContext& c) {
                       Geometry g = c.input(0);
-                      setMaterial(g, {c.getVec3("color"), float(c.getFloat("roughness")), float(c.getFloat("metal")),
-                                      float(c.getFloat("emission")), float(c.getFloat("glass"))}, c.getString("where"));
+                      Material m{c.getVec3("color"), float(c.getFloat("roughness")), float(c.getFloat("metal")),
+                                 float(c.getFloat("emission")), float(c.getFloat("glass"))};
+                      const auto image = [&](const char* name) {
+                          if (c.getString(name).empty()) return 0;
+                          try {
+                              return textures::add(c.getPath(name));
+                          } catch (const std::runtime_error& e) {
+                              throw CookError(e.what());
+                          }
+                      };
+                      if ((m.texture = image("texture")) && !c.getBool("tint")) m.color = Vec3::Ones();
+                      if ((m.roughTexture = image("rough_texture"))) m.roughness = 1;
+                      if ((m.bumpTexture = image("bump_texture"))) m.bump = float(c.getFloat("bump"));
+                      setMaterial(g, m, c.getString("where"));
                       return g;
-                  }});
+                  },
+                  .externalKey = [](const CookContext& c) { return filesKey(c, {"texture", "rough_texture", "bump_texture"}); }});
     const SceneSettings d;
     registry.add({.id = "scene", .label = "Escena", .category = category::look,
                   .description = "Sol, cielo, suelo y cámara para el render final. Va al final, después de unir los objetos.",

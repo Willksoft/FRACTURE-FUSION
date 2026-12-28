@@ -2,7 +2,7 @@
 
 #include "ff/document.h"
 #include "ff/files.h"
-#include "ff/obj_io.h"
+#include "ff/mesh_io.h"
 #include "ff/project_io.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -150,7 +150,7 @@ TEST_CASE("document: guardar y abrir da el mismo grafo y el mismo resultado", "[
 TEST_CASE("document: un proyecto se puede mover junto con sus archivos", "[document]") {
     TempDir dir;
     std::filesystem::create_directories(dir.path / "uno" / "mallas");
-    saveObj(unitCube(), dir.path / "uno" / "mallas" / "cubo.obj");
+    saveMesh(unitCube(), dir.path / "uno" / "mallas" / "cubo.obj");
     Graph g;
     const NodeId import = g.addNode("import_obj");
     g.setParam(import, "path", toUtf8(dir.path / "uno" / "mallas" / "cubo.obj"));

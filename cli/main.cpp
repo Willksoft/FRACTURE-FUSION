@@ -1,7 +1,7 @@
 // Línea de comandos: abre proyectos, los calcula, los exporta y los dibuja sin ventana.
 #include "ff/cooker.h"
 #include "ff/files.h"
-#include "ff/obj_io.h"
+#include "ff/mesh_io.h"
 #include "ff/project_io.h"
 #include "ff/render/offscreen.h"
 #include "ff/render/path_tracer.h"
@@ -25,7 +25,7 @@ constexpr const char* kUsage =
     "Uso:\n"
     "  ffusion-cli nodes                              Lista los nodos y sus parámetros\n"
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
-    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría\n"
+    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl o ply)\n"
     "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen\n"
     "\n"
     "Opciones:\n"
@@ -206,7 +206,7 @@ int run(const std::vector<std::string>& args) {
         if (a.command == "info") continue;
         auto file = fromUtf8(a.output);
         if (a.lastFrame > a.firstFrame) file = numberedFile(file, frame);
-        if (a.command == "export") saveObj(*result.geometry, file);
+        if (a.command == "export") saveMesh(*result.geometry, file);
         else if (a.final) {
             PathTracer tracer(result.geometry, camera, a.width, a.height);
             while (tracer.samples() < a.samples) tracer.addSample();

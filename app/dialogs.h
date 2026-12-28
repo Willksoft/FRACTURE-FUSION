@@ -11,4 +11,14 @@ namespace ff {
 /// comprobó el nombre sin extensión. Devuelve un texto vacío si se cancela.
 QString withSuffix(QWidget* parent, const QString& file, const QString& suffix);
 
+/// Tipos de archivo que se ofrecen al elegir una malla o una imagen.
+QString importFilter();
+QString exportFilter();
+QString imageFilter();
+
+/// Pregunta dónde exportar. El tipo elegido pone la extensión si falta. Vacío si se cancela.
+QString askExportFile(QWidget* parent, const QString& title, const QString& start);
+/// Extensión de un tipo de la lista, como «glb» en «Con texturas (*.glb)».
+QString suffixOf(const QString& filter);
+
 }  // namespace ff

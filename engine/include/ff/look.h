@@ -11,6 +11,10 @@ struct Material {
     float metal = 0;
     float emission = 0;  ///< Luz que da; 1 equivale a un papel blanco a pleno sol.
     float glass = 0;     ///< Parte de la luz que la atraviesa.
+    // Números de imágenes (ff::textures), o 0 si no hay. Multiplican al valor liso.
+    int32_t texture = 0, roughTexture = 0;
+    int32_t bumpTexture = 0;  ///< Lo claro sobresale.
+    float bump = 0;           ///< Altura del relieve entre negro y blanco, en metros.
 };
 
 /// Un tono distinto por pieza, entre 0 y 1, sin que coincidan las vecinas.
@@ -30,7 +34,8 @@ private:
         bool read(size_t row, Material& out) const;
         const std::vector<int32_t>* own;
         const std::vector<Vec3>* color;
-        const std::vector<float>*roughness, *metal, *emission, *glass;
+        const std::vector<float>*roughness, *metal, *emission, *glass, *bump;
+        const std::vector<int32_t>*texture, *roughTexture, *bumpTexture;
     };
     Columns prims_, points_;
     const std::vector<int32_t>*piece_, *inside_;
@@ -40,6 +45,10 @@ private:
 /// Pone un material a las caras elegidas, o a los puntos si no hay caras.
 /// `where`: "all", "outside" o "cuts".
 void setMaterial(Geometry& geometry, const Material& material, std::string_view where);
+
+/// Pone a cada cara el material de su número en la lista; las que tienen un
+/// número negativo se quedan como estaban.
+void setMaterials(Geometry& geometry, std::span<const Material> materials, std::span<const int32_t> ofPrim);
 
 /// Luz, suelo y cámara del render final. Viaja con la geometría.
 struct SceneSettings {

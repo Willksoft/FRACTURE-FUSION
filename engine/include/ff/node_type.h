@@ -30,6 +30,7 @@ struct ParamSpec {
 
     std::vector<std::pair<std::string, std::string>> choices;  ///< (identificador, texto)
     std::string help;
+    bool image = false;  ///< En los archivos: es una imagen y no una malla.
 
     static ParamSpec boolean(std::string name, std::string label, bool value);
     static ParamSpec integer(std::string name, std::string label, int value, int softMin, int softMax);
@@ -40,6 +41,7 @@ struct ParamSpec {
     /// Texto de varias líneas, como un programa.
     static ParamSpec text(std::string name, std::string label, std::string value);
     static ParamSpec file(std::string name, std::string label, ParamType openOrSave);
+    static ParamSpec imageFile(std::string name, std::string label);
 
     ParamSpec&& limits(double min, double max) &&;
     ParamSpec&& tip(std::string text) &&;

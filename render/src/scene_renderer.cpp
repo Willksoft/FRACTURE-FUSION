@@ -1,6 +1,7 @@
 #include "ff/render/scene_renderer.h"
 
 #include "gpu_buffer.h"
+#include "texture_array.h"
 #include "volume_texture.h"
 
 #include "background_frag.h"
@@ -76,6 +77,11 @@ struct SceneRenderer::Impl {
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout imageLayout = VK_NULL_HANDLE;
+    VkDescriptorPool imagePool = VK_NULL_HANDLE;
+    VkSampler imageSampler = VK_NULL_HANDLE;
+    VkDescriptorSet imageSet = VK_NULL_HANDLE;
+    std::unique_ptr<TextureArray> images;
     std::vector<std::unique_ptr<VolumeTexture>> volumes;
     GpuBuffer gridBuffer, meshBuffer;
     uint32_t gridCount = 0, triangleVertices = 0, lineVertices = 0, pointVertices = 0;
@@ -84,12 +90,56 @@ struct SceneRenderer::Impl {
     explicit Impl(const VulkanDevice& d) : device(d), commands(device) {}
     ~Impl() {
         const auto& vk = device.api;
+        vk.vkDestroyDescriptorPool(device.device, imagePool, nullptr);
+        vk.vkDestroySampler(device.device, imageSampler, nullptr);
+        vk.vkDestroyDescriptorSetLayout(device.device, imageLayout, nullptr);
         vk.vkDestroyDescriptorPool(device.device, pool, nullptr);
         vk.vkDestroySampler(device.device, sampler, nullptr);
         vk.vkDestroyPipelineLayout(device.device, smokeLayout, nullptr);
         vk.vkDestroyDescriptorSetLayout(device.device, setLayout, nullptr);
         for (VkPipeline p : {background, mesh, lines, points, smoke}) device.api.vkDestroyPipeline(device.device, p, nullptr);
         device.api.vkDestroyPipelineLayout(device.device, layout, nullptr);
+    }
+
+    /// Lo que hace falta para que la malla lea sus imágenes.
+    void prepareImages() {
+        const auto& vk = device.api;
+        const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set.bindingCount = 1;
+        set.pBindings = &binding;
+        checkVulkan(vk.vkCreateDescriptorSetLayout(device.device, &set, nullptr, &imageLayout), "preparar las texturas");
+        VkSamplerCreateInfo filter{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        filter.magFilter = filter.minFilter = VK_FILTER_LINEAR;
+        filter.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        filter.addressModeU = filter.addressModeV = filter.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        filter.maxLod = VK_LOD_CLAMP_NONE;
+        checkVulkan(vk.vkCreateSampler(device.device, &filter, nullptr, &imageSampler), "preparar las texturas");
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        info.maxSets = info.poolSizeCount = 1;
+        info.pPoolSizes = &size;
+        checkVulkan(vk.vkCreateDescriptorPool(device.device, &info, nullptr, &imagePool), "preparar las texturas");
+        VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocation.descriptorPool = imagePool;
+        allocation.descriptorSetCount = 1;
+        allocation.pSetLayouts = &imageLayout;
+        checkVulkan(vk.vkAllocateDescriptorSets(device.device, &allocation, &imageSet), "preparar las texturas");
+    }
+
+    /// La tarjeta no debe estar dibujando.
+    void setImages(const std::vector<std::shared_ptr<const Texture>>& shown) {
+        // En una animación casi siempre son las mismas: no se vuelven a copiar.
+        if (images && images->images() == shown) return;
+        images.reset();
+        images = std::make_unique<TextureArray>(device, commands, shown);
+        const VkDescriptorImageInfo image{imageSampler, images->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = imageSet;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        device.api.vkUpdateDescriptorSets(device.device, 1, &write, 0, nullptr);
     }
 
     void prepareSmoke(const VkPushConstantRange& range) {
@@ -186,7 +236,7 @@ struct SceneRenderer::Impl {
     VkPipeline makePipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, std::span<const uint32_t> vertexCode,
                             std::span<const uint32_t> fragmentCode, VkPrimitiveTopology topology, bool usesVertices,
                             bool writesDepth, Blend blends, VkFormat secondFormat = VK_FORMAT_R16G16B16A16_SNORM,
-                            VkPipelineLayout pipelineLayout = VK_NULL_HANDLE) {
+                            VkPipelineLayout pipelineLayout = VK_NULL_HANDLE, bool textured = false) {
         const auto& vk = device.api;
         std::array<VkShaderModule, 2> modules{};
         const auto cleanUp = [&] {
@@ -208,16 +258,17 @@ struct SceneRenderer::Impl {
         }
 
         const VkVertexInputBindingDescription binding{0, sizeof(RenderVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        const std::array<VkVertexInputAttributeDescription, 3> attributes{{
+        const std::array<VkVertexInputAttributeDescription, 4> attributes{{
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RenderVertex, position)},
             {1, 0, secondFormat, offsetof(RenderVertex, normal)},
             {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(RenderVertex, color)},
+            {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(RenderVertex, uv)},
         }};
         VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         if (usesVertices) {
             vertexInput.vertexBindingDescriptionCount = 1;
             vertexInput.pVertexBindingDescriptions = &binding;
-            vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
+            vertexInput.vertexAttributeDescriptionCount = textured ? 4 : 3;
             vertexInput.pVertexAttributeDescriptions = attributes.data();
         }
         VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -275,7 +326,10 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
     : impl_(std::make_unique<Impl>(device)) {
     Impl& s = *impl_;
     const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
+    s.prepareImages();
     VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.setLayoutCount = 1;
+    info.pSetLayouts = &s.imageLayout;
     info.pushConstantRangeCount = 1;
     info.pPushConstantRanges = &range;
     checkVulkan(device.api.vkCreatePipelineLayout(device.device, &info, nullptr, &s.layout), "preparar el dibujo");
@@ -283,7 +337,7 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
     s.background = s.makePipeline(renderPass, samples, code(background_vert), code(background_frag),
                                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, Blend::None);
     s.mesh = s.makePipeline(renderPass, samples, code(mesh_vert), code(mesh_frag),
-                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true, true, Blend::None);
+                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true, true, Blend::None, VK_FORMAT_R16G16B16A16_SNORM, VK_NULL_HANDLE, true);
     s.lines = s.makePipeline(renderPass, samples, code(line_vert), code(line_frag),
                              VK_PRIMITIVE_TOPOLOGY_LINE_LIST, true, false, Blend::Alpha);
     s.points = s.makePipeline(renderPass, samples, code(point_vert), code(point_frag),
@@ -297,6 +351,7 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
         s.maxPointSize = properties.limits.pointSizeRange[1];
         s.pointSize = std::min(kPointPixels, properties.limits.pointSizeRange[1]);
     }
+    s.setImages({});
     const auto grid = gridLines();
     s.gridBuffer = s.upload({grid});
     s.gridCount = uint32_t(grid.size());
@@ -311,6 +366,7 @@ void SceneRenderer::setMesh(const RenderMesh& mesh) {
     checkVulkan(s.device.api.vkQueueWaitIdle(s.device.queue), "esperar a la tarjeta gráfica");
     s.triangleVertices = s.lineVertices = s.pointVertices = 0;
     s.meshBuffer = {};
+    s.setImages(mesh.textures);
     s.meshBuffer = s.upload({mesh.triangles, mesh.lines, mesh.points});
     s.triangleVertices = uint32_t(mesh.triangles.size());
     s.lineVertices = uint32_t(mesh.lines.size());
@@ -350,6 +406,7 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
     };
 
     draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
+    vk.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &s.imageSet, 0, nullptr);
     if (s.triangleVertices) draw(s.mesh, s.meshBuffer.buffer, s.triangleVertices, 0, 0);
     if (s.pointVertices)
         draw(s.points, s.meshBuffer.buffer, s.pointVertices, s.triangleVertices + s.lineVertices, s.maxPointSize);

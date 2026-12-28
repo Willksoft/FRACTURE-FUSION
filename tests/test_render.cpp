@@ -1,6 +1,8 @@
 #include "cook_helpers.h"
 
+#include "ff/look.h"
 #include "ff/render/offscreen.h"
+#include "ff/texture.h"
 #include "ff/voronoi.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -206,6 +208,58 @@ TEST_CASE("render: guardar la imagen produce un PNG", "[render]") {
     file.read(head, 4);
     CHECK(std::string(head + 1, 3) == "PNG");
     CHECK_THROWS(savePng({1, 1, {0, 0, 0, 0}}, dir.path / "no" / "a.png"));
+}
+
+TEST_CASE("render: la malla lleva las coordenadas y la capa de su imagen", "[render]") {
+    TempDir dir;
+    savePng({1, 1, {255, 0, 0, 255}}, dir.path / "r.png");
+    savePng({1, 1, {0, 0, 255, 255}}, dir.path / "a.png");
+    const auto with = [&](const char* file, Vec3 at) {
+        Geometry g = unitCube(at);
+        Material m;
+        m.texture = textures::add(dir.path / file);
+        setMaterial(g, m, "all");
+        return g;
+    };
+    Geometry g = with("r.png", Vec3(0, 0, 0));
+    g.append(with("a.png", Vec3(2, 0, 0)));
+    g.append(unitCube(Vec3(4, 0, 0)));
+    const RenderMesh mesh = buildRenderMesh(g);
+    REQUIRE(mesh.textures.size() == 2);
+    std::set<int> layers;
+    float widest = 0;
+    for (const RenderVertex& v : mesh.triangles) {
+        layers.insert(v.normal[3]);
+        if (v.normal[3] == 1) widest = std::max(widest, v.uv[0]);
+    }
+    CHECK(layers == std::set<int>{0, 1, 2});
+    CHECK_THAT(widest, WithinAbs(0.5, 1e-5));
+    CHECK(buildRenderMesh(g, {.color = ColorMode::Pieces}).textures.empty());
+}
+
+TEST_CASE("render: la vista 3D enseña las imágenes de los materiales", "[render]") {
+    NEEDS_VULKAN();
+    TempDir dir;
+    savePng({2, 1, {255, 0, 0, 255, 0, 0, 255, 255}}, dir.path / "dos.png");
+    savePng({3, 5, std::vector<uint8_t>(60, 255)}, dir.path / "blanca.png");  // otro tamaño, no potencia de dos
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("box")}, {"fit", true}}, {b.add("box")}));
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.texture = textures::add(dir.path / "blanca.png");
+    Geometry other = unitCube(Vec3(0, 5, 0));
+    setMaterial(other, m, "all");
+    m.texture = textures::add(dir.path / "dos.png");
+    setMaterial(g, m, "all");
+    other.append(g);
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;
+    camera.distance = 3;
+    const Image im = renderer->render(buildRenderMesh(other), camera, 64, 64, {.grid = false});
+    const uint8_t *left = im.pixel(26, 32), *right = im.pixel(38, 32);
+    CHECK(left[0] > left[2] + 60);
+    CHECK(right[2] > right[0] + 60);
 }
 
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {

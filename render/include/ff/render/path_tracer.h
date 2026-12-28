@@ -2,7 +2,7 @@
 
 #include "ff/geometry.h"
 #include "ff/render/camera.h"
-#include "ff/render/image.h"
+#include "ff/image.h"
 
 #include <memory>
 #include <stop_token>

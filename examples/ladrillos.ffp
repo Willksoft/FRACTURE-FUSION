@@ -1,0 +1,447 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 23,
+  "timeline": {
+    "last": 72,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "muro",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          5.0,
+          2.6,
+          0.5
+        ],
+        "center": [
+          0,
+          1.3,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "uv",
+      "name": "colocar_ladrillo",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1
+      ],
+      "params": {
+        "mode": "box",
+        "width": 2.0,
+        "height": 1.2
+      }
+    },
+    {
+      "id": 3,
+      "type": "material",
+      "name": "ladrillo",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        2
+      ],
+      "params": {
+        "texture": "texturas/ladrillo.png",
+        "bump_texture": "texturas/ladrillo-relieve.png",
+        "bump": 0.02,
+        "roughness": 0.85
+      }
+    },
+    {
+      "id": 4,
+      "type": "voronoi_fracture",
+      "name": "romper",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "pieces": 150,
+        "seed": 3
+      }
+    },
+    {
+      "id": 5,
+      "type": "material",
+      "name": "por_dentro",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "where": "cuts",
+        "color": [
+          0.55,
+          0.3,
+          0.22
+        ],
+        "roughness": 0.95
+      }
+    },
+    {
+      "id": 6,
+      "type": "sphere",
+      "name": "bola",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.42,
+        "center": [
+          0.3,
+          1.5,
+          4
+        ],
+        "segments": 48,
+        "rings": 32
+      }
+    },
+    {
+      "id": 7,
+      "type": "material",
+      "name": "acero",
+      "position": [
+        220,
+        120
+      ],
+      "inputs": [
+        6
+      ],
+      "params": {
+        "color": [
+          0.75,
+          0.76,
+          0.78
+        ],
+        "metal": 1.0,
+        "roughness": 0.22
+      }
+    },
+    {
+      "id": 8,
+      "type": "set_velocity",
+      "name": "lanzar",
+      "position": [
+        220,
+        240
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "velocity": [
+          0.0,
+          1.0,
+          -15.0
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "box",
+      "name": "cajon_1",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.9,
+          0.9,
+          0.9
+        ],
+        "center": [
+          0,
+          0.45,
+          0
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "uv",
+      "name": "tablas_1",
+      "position": [
+        440,
+        120
+      ],
+      "inputs": [
+        9
+      ],
+      "params": {
+        "mode": "box",
+        "fit": true
+      }
+    },
+    {
+      "id": 11,
+      "type": "material",
+      "name": "madera_1",
+      "position": [
+        440,
+        240
+      ],
+      "inputs": [
+        10
+      ],
+      "params": {
+        "texture": "texturas/madera.png",
+        "bump_texture": "texturas/madera.png",
+        "bump": 0.008,
+        "roughness": 0.6
+      }
+    },
+    {
+      "id": 12,
+      "type": "transform",
+      "name": "poner_1",
+      "position": [
+        440,
+        360
+      ],
+      "inputs": [
+        11
+      ],
+      "params": {
+        "translate": [
+          2.6,
+          0,
+          2.0
+        ],
+        "rotate": [
+          0.0,
+          20.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "box",
+      "name": "cajon_2",
+      "position": [
+        660,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.9,
+          0.9,
+          0.9
+        ],
+        "center": [
+          0,
+          0.45,
+          0
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "type": "uv",
+      "name": "tablas_2",
+      "position": [
+        660,
+        120
+      ],
+      "inputs": [
+        13
+      ],
+      "params": {
+        "mode": "box",
+        "fit": true
+      }
+    },
+    {
+      "id": 15,
+      "type": "material",
+      "name": "madera_2",
+      "position": [
+        660,
+        240
+      ],
+      "inputs": [
+        14
+      ],
+      "params": {
+        "texture": "texturas/madera.png",
+        "bump_texture": "texturas/madera.png",
+        "bump": 0.008,
+        "roughness": 0.6
+      }
+    },
+    {
+      "id": 16,
+      "type": "transform",
+      "name": "poner_2",
+      "position": [
+        660,
+        360
+      ],
+      "inputs": [
+        15
+      ],
+      "params": {
+        "translate": [
+          -2.7,
+          0,
+          1.5
+        ],
+        "rotate": [
+          0.0,
+          -12.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        5,
+        8,
+        12,
+        16
+      ],
+      "params": {}
+    },
+    {
+      "id": 18,
+      "type": "rigid_bodies",
+      "name": "simulacion",
+      "position": [
+        0,
+        720
+      ],
+      "inputs": [
+        17
+      ],
+      "params": {}
+    },
+    {
+      "id": 19,
+      "type": "grid",
+      "name": "suelo",
+      "position": [
+        880,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size_x": 14.0,
+        "size_z": 14.0,
+        "columns": 1,
+        "rows": 1
+      }
+    },
+    {
+      "id": 20,
+      "type": "uv",
+      "name": "colocar_baldosas",
+      "position": [
+        880,
+        120
+      ],
+      "inputs": [
+        19
+      ],
+      "params": {
+        "mode": "plane",
+        "axis": "y",
+        "width": 1.6,
+        "height": 1.6
+      }
+    },
+    {
+      "id": 21,
+      "type": "material",
+      "name": "baldosas",
+      "position": [
+        880,
+        240
+      ],
+      "inputs": [
+        20
+      ],
+      "params": {
+        "texture": "texturas/baldosa.png",
+        "roughness": 0.18
+      }
+    },
+    {
+      "id": 22,
+      "type": "merge",
+      "name": "escena",
+      "position": [
+        0,
+        840
+      ],
+      "inputs": [
+        18,
+        21
+      ],
+      "params": {}
+    },
+    {
+      "id": 23,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        960
+      ],
+      "inputs": [
+        22
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          4.4,
+          2.5,
+          6.6
+        ],
+        "target": [
+          0.1,
+          0.95,
+          0
+        ],
+        "fov": 37.0,
+        "sun_height": 38.0,
+        "sun_turn": 35.0,
+        "exposure": 0.2
+      }
+    }
+  ]
+}

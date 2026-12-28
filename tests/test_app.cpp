@@ -392,6 +392,9 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const QString base = dir.path() + "/piezas";
         QCOMPARE(withSuffix(window.get(), base, "obj"), base + ".obj");
+        const QStringList kinds = exportFilter().split(";;");
+        QCOMPARE(suffixOf(kinds.at(0)), QString("obj"));
+        QCOMPARE(suffixOf(kinds.at(1)), QString("glb"));
         writeFileSafely(fromUtf8((base + ".obj").toStdString()), "importante");
         bool asked = false;
         answer(QMessageBox::No, &asked);
@@ -405,7 +408,7 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
         QSignalSpy spy(&window->cooking(), &CookController::exported);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, file);
         QVERIFY(window->cooking().exporting());
         bool asked = false;
         answer(QMessageBox::Cancel, &asked);
@@ -542,13 +545,13 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());
         QSignalSpy spy(&window->cooking(), &CookController::exported);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, file);
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, file);
         QVERIFY(spy.wait(10000));
         QVERIFY2(spy[0][1].toString().isEmpty(), qPrintable(spy[0][1].toString()));
         QVERIFY(std::filesystem::file_size(file) > 1000);
         bool asked = false;
         answer(QMessageBox::Ok, &asked, 1000);
-        window->cooking().exportObj(graph(), graph().displayNode(), {}, dir.path().toStdString() + "/no/a.obj");
+        window->cooking().exportMesh(graph(), graph().displayNode(), {}, dir.path().toStdString() + "/no/a.obj");
         QVERIFY(spy.wait(10000));
         QVERIFY(!spy[1][1].toString().isEmpty());
         QVERIFY(asked);

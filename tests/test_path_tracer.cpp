@@ -2,6 +2,7 @@
 
 #include "ff/look.h"
 #include "ff/render/path_tracer.h"
+#include "ff/texture.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -216,4 +217,77 @@ TEST_CASE("render final: se repite con cualquier número de hilos y se puede par
     CHECK_FALSE(tracer.addSample(stop.get_token()));
     CHECK(tracer.samples() == 0);
     CHECK_THROWS_AS(PathTracer(std::make_shared<Geometry>(g), {}, 0, 8), std::invalid_argument);
+}
+
+TEST_CASE("render final: la imagen de un material se ve en su sitio", "[path]") {
+    TempDir dir;
+    Image halves{64, 1, {}};
+    for (int i = 0; i < 64; ++i)
+        for (int v : {i < 32 ? 230 : 20, 20, i < 32 ? 20 : 230, 255}) halves.rgba.push_back(uint8_t(v));
+    savePng(halves, dir.path / "a.png");
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.roughness = 1;
+    m.texture = textures::add(dir.path / "a.png");
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("y")}, {"fit", true}}, {b.add("grid")}));
+    setMaterial(g, m, "all");
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 2, 0.001f);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 20;
+    const Image im = render(g, s, 16);
+    CHECK(level(im, 4, 4, 12, 28, 0) > 3 * level(im, 4, 4, 12, 28, 2));
+    CHECK(level(im, 20, 4, 28, 28, 2) > 3 * level(im, 20, 4, 28, 28, 0));
+}
+
+TEST_CASE("render final: el relieve inclina la luz sin mover la superficie", "[path]") {
+    TempDir dir;
+    // Una rampa: sube hacia la derecha.
+    Image ramp{64, 1, {}};
+    for (int i = 0; i < 64; ++i)
+        for (int k = 0; k < 4; ++k) ramp.rgba.push_back(k == 3 ? 255 : uint8_t(i * 4));
+    savePng(ramp, dir.path / "r.png");
+    const auto look = [&](float height, float turn) {
+        Material m;
+        m.roughness = 1;
+        m.bumpTexture = textures::add(dir.path / "r.png");
+        m.bump = height;
+        Bench b;
+        Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("y")}, {"fit", true}}, {b.add("grid")}));
+        setMaterial(g, m, "all");
+        SceneSettings s = plainSky();
+        s.sky = 0;
+        s.sun = 1;
+        s.sunHeight = 45;
+        s.sunTurn = turn;
+        s.camera = Vec3(0, 2, 0.001f);
+        s.target = Vec3(0, 0, 0);
+        s.fov = 20;
+        return level(render(g, s, 8), 10, 10, 22, 22);
+    };
+    const double flat = look(0, -90);
+    CHECK(look(0.6f, -90) > flat * 1.06);  // la cuesta mira al sol, que está a la izquierda
+    CHECK(look(0.6f, 90) < flat * 0.94);
+}
+
+TEST_CASE("render final: la imagen de rugosidad cambia el brillo", "[path]") {
+    TempDir dir;
+    savePng(Image{1, 1, {0, 0, 0, 255}}, dir.path / "n.png");
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.metal = 1;
+    m.roughness = 1;
+    const auto look = [&] {
+        Geometry g = shape("grid", {}, m);
+        SceneSettings s = plainSky();
+        s.skyColor = Vec3(0, 0, 1);
+        s.camera = Vec3(0, 0.4f, 2);
+        s.target = Vec3(0, 0, 0);
+        s.fov = 10;
+        return level(render(g, s, 64), 12, 12, 20, 20, 0);
+    };
+    const double rough = look();
+    m.roughTexture = textures::add(dir.path / "n.png");
+    CHECK(look() > rough * 1.05);  // pulido, refleja el horizonte claro y no el cielo azul
 }

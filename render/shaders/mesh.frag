@@ -4,6 +4,9 @@
 layout(location = 0) in vec3 vPosition;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec3 vColor;
+layout(location = 3) in vec2 vUv;
+layout(location = 4) flat in int vImage;
+layout(set = 0, binding = 0) uniform sampler2DArray images;
 layout(location = 0) out vec4 color;
 
 void main() {
@@ -12,7 +15,8 @@ void main() {
     // El reverso de una superficie abierta se ilumina también, pero más apagado.
     float side = gl_FrontFacing ? 1.0 : -1.0;
     n *= side;
-    vec3 base = vColor * (gl_FrontFacing ? 1.0 : 0.45);
+    vec3 painted = texture(images, vec3(vUv, float(max(vImage - 1, 0)))).rgb;
+    vec3 base = vColor * (vImage > 0 ? pow(painted, vec3(2.2)) : vec3(1.0)) * (gl_FrontFacing ? 1.0 : 0.45);
 
     // Luz principal sobre el hombro izquierdo de la cámara, relleno cálido
     // desde abajo a la derecha y luz ambiente del cielo.

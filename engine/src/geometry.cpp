@@ -58,7 +58,14 @@ void Geometry::append(const Geometry& other) {
     for (size_t i = 1; i < incoming->starts.size(); ++i)
         merged.starts.push_back(vertexOffset + incoming->starts[i]);
     for (int32_t v : incoming->vertices) merged.vertices.push_back(pointOffset + v);
+    // Si solo una de las dos recuerda su posición original, la de la otra es la actual.
+    const bool mine = points.has(attr::rest), theirs = other.points.has(attr::rest);
+    if (theirs && !mine && pointCount() > 0) points.edit<Vec3>(attr::rest) = std::vector<Vec3>(positions());
     points.append(other.points);
+    if (mine && !theirs) {
+        const auto& from = other.positions();
+        std::copy(from.begin(), from.end(), points.edit<Vec3>(attr::rest).begin() + pointOffset);
+    }
     prims.append(other.prims);
     volumes.insert(volumes.end(), other.volumes.begin(), other.volumes.end());
     topology_ = std::make_shared<const Topology>(std::move(merged));

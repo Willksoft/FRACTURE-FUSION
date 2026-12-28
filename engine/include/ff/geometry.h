@@ -18,6 +18,8 @@ inline constexpr std::string_view color = "color";    ///< Vec3 por punto o por 
 inline constexpr std::string_view curve = "curve";
 /// int por punto: 1 si la curva vuelve a su principio.
 inline constexpr std::string_view closed = "closed";
+/// Vec3 por punto: dónde estaba al ponerle la textura.
+inline constexpr std::string_view rest = "rest";
 /// float por punto: distinto de 0 en los puntos sujetos de una tela o un cuerpo blando.
 inline constexpr std::string_view pin = "pin";
 }  // namespace attr

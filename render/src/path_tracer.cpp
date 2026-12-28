@@ -3,6 +3,7 @@
 #include "ff/bvh.h"
 #include "ff/look.h"
 #include "ff/mesh_ops.h"
+#include "ff/texture.h"
 
 #include <tbb/parallel_for.h>
 
@@ -36,7 +37,7 @@ private:
 };
 
 float luminance(const Vec3& c) { return c.dot(Vec3(0.2126f, 0.7152f, 0.0722f)); }
-Vec3 linear(const Vec3& c) { return c.cwiseMax(0.f).array().pow(2.2f); }
+Vec3 linear(const Vec3& c) { return toLinear(c); }
 Vec3 mix(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 float power(float a, float b) { return a * a / std::max(a * a + b * b, 1e-20f); }
 
@@ -233,6 +234,8 @@ struct Hit {
     float t = std::numeric_limits<float>::max();
     Vec3 face, normal;           ///< Normal de la cara y normal suavizada, hacia fuera.
     const Material* material = nullptr;
+    int32_t triangle = -1;       ///< En las bolas y el suelo, -1.
+    float u = 0, v = 0;          ///< Lugar dentro del triángulo.
     float lightPdf = 0;  ///< Por unidad de área, si es una luz que se busca a propósito.
 };
 
@@ -256,6 +259,9 @@ struct PathTracer::Impl {
     std::vector<Material> materials;  ///< De cada cara, con el color ya lineal.
     std::vector<int32_t> triMaterial;
     Bvh mesh;
+    std::vector<std::shared_ptr<const Texture>> images;  ///< Por número; solo las que se usan.
+    Geometry skin;                                       ///< Para saber dónde cae cada imagen.
+    std::unique_ptr<TextureMap> map;
     struct Ball {
         Vec3 center;
         float radius;
@@ -320,6 +326,17 @@ struct PathTracer::Impl {
         for (size_t i = 0; i < materials.size(); ++i) {
             materials[i] = looks.prim(i);
             materials[i].color = linear(materials[i].color);
+            for (int32_t* id : {&materials[i].texture, &materials[i].roughTexture, &materials[i].bumpTexture}) {
+                if (*id <= 0) continue;
+                if (size_t(*id) >= images.size()) images.resize(size_t(*id) + 1);
+                auto& image = images[size_t(*id)];
+                if (!image) image = textures::get(*id);
+                if (!image) *id = 0;
+            }
+        }
+        if (!images.empty()) {
+            skin = g;
+            map = std::make_unique<TextureMap>(skin);
         }
         mesh = Bvh(positions, tris);
         std::vector<uint8_t> used(positions.size(), 0);
@@ -363,6 +380,51 @@ struct PathTracer::Impl {
         for (float& p : lampPdf) p /= float(std::max(total, 1e-20));
     }
 
+    /// Lugar de la imagen que toca en un punto de un triángulo.
+    Vec2 imageAt(size_t i, float u, float v) const {
+        return map->at(size_t(triMaterial[i]), map->rest(tris[i][0]) * (1 - u - v) + map->rest(tris[i][1]) * u + map->rest(tris[i][2]) * v);
+    }
+
+    /// Material de un triángulo con el color y la rugosidad de sus imágenes.
+    Material painted(size_t i, float u, float v) const {
+        Material m = materials[size_t(triMaterial[i])];
+        if (!m.texture && !m.roughTexture) return m;
+        const Vec2 at = imageAt(i, u, v);
+        if (m.texture) m.color = m.color.cwiseProduct(linear(images[size_t(m.texture)]->sample(at)));
+        // El verde es la claridad en una imagen gris, y la rugosidad en las de GLTF.
+        if (m.roughTexture) m.roughness *= images[size_t(m.roughTexture)]->sample(at).y();
+        return m;
+    }
+
+    /// Normal inclinada por la imagen de relieve.
+    Vec3 embossed(const Hit& hit) const {
+        const auto i = size_t(hit.triangle);
+        const Material& m = materials[size_t(triMaterial[i])];
+        const Texture& image = *images[size_t(m.bumpTexture)];
+        const Vec3 &a = positions[size_t(tris[i][0])], e1 = positions[size_t(tris[i][1])] - a, e2 = positions[size_t(tris[i][2])] - a;
+        // Cuánto cambia la coordenada de la imagen al avanzar un poco por cada lado.
+        const Vec2 at = imageAt(i, hit.u, hit.v);
+        constexpr float kStep = 1.f / 256;
+        const float turn = map->turnLength(size_t(triMaterial[i]));
+        const auto change = [&](float u, float v) {
+            Vec2 d = imageAt(i, hit.u + u, hit.v + v) - at;
+            if (turn != 0) d.x() -= std::round(d.x() / turn) * turn;
+            return Vec2(d / kStep);
+        };
+        const Vec2 d1 = change(kStep, 0), d2 = change(0, kStep);
+        const float du = 0.5f / float(image.width()), dv = 0.5f / float(image.height());
+        const float hu = (image.level(at + Vec2(du, 0)) - image.level(at - Vec2(du, 0))) / (2 * du);
+        const float hv = (image.level(at + Vec2(0, dv)) - image.level(at - Vec2(0, dv))) / (2 * dv);
+        // Altura que se gana por cada lado, y con ella la cuesta sobre la superficie.
+        const float h1 = (hu * d1.x() + hv * d1.y()) * m.bump, h2 = (hu * d2.x() + hv * d2.y()) * m.bump;
+        const Vec3 n = e1.cross(e2);
+        const float area = n.squaredNorm();
+        if (!(area > 0)) return hit.normal;
+        const Vec3 slope = (e2.cross(n) * h1 + n.cross(e1) * h2) / area;
+        const Vec3 bent = (hit.normal - slope).normalized();
+        return bent.allFinite() && bent.dot(hit.face) > 0.05f ? bent : hit.normal;
+    }
+
     Vec3 skyLight(const Vec3& d) const {
         return d.y() < 0 ? Vec3(horizon * 0.6f) : mix(horizon, zenith, std::sqrt(d.y()));
     }
@@ -379,6 +441,9 @@ struct PathTracer::Impl {
             if (!(hit.normal.dot(hit.face) > 0)) hit.normal = hit.face;
             hit.material = &materials[size_t(triMaterial[i])];
             hit.lightPdf = lampPdf[i];
+            hit.triangle = r.triangle;
+            hit.u = r.u;
+            hit.v = r.v;
         }
         ballTree.visit(ray, hit.t, [&](int32_t first, int32_t last, float& limit) {
             for (int32_t i = first; i < last; ++i) {
@@ -393,6 +458,7 @@ struct PathTracer::Impl {
                 limit = t;
                 hit.face = hit.normal = (ray.origin + ray.direction * t - ball.center) / ball.radius;
                 hit.material = &ball.material;
+                hit.triangle = -1;
                 hit.lightPdf = 0;
             }
             return false;
@@ -403,6 +469,7 @@ struct PathTracer::Impl {
                 hit.t = t;
                 hit.face = hit.normal = Vec3::UnitY();
                 hit.material = &groundMaterial;
+                hit.triangle = -1;
                 hit.lightPdf = 0;
             }
         }
@@ -421,7 +488,7 @@ struct PathTracer::Impl {
             if (!hit.material) return through * std::exp(-thickness);
             if (hit.material->glass <= 0) break;
             const float c = std::abs(hit.normal.dot(ray.direction));
-            through = through.cwiseProduct(hit.material->color) * (hit.material->glass * (1 - (0.03f + 0.97f * std::pow(1 - c, 5.f))));
+            through = through.cwiseProduct(hit.triangle >= 0 ? painted(size_t(hit.triangle), hit.u, hit.v).color : hit.material->color) * (hit.material->glass * (1 - (0.03f + 0.97f * std::pow(1 - c, 5.f))));
             if (luminance(through) < 1e-3f) break;
             const float moved = hit.t + epsilon * 4;
             ray.origin += ray.direction * moved;
@@ -456,7 +523,7 @@ struct PathTracer::Impl {
                 const Vec3 f = reflects(d, pdf);
                 if (cosine > 1e-4f && luminance(f) > 0) {
                     const float lamp = lampPdf[i] * distance * distance / cosine;
-                    const Material& m = materials[size_t(triMaterial[i])];
+                    const Material m = painted(i, r * (1 - s), r * s);
                     light += f.cwiseProduct(m.color).cwiseProduct(passes({p, d, distance * 0.999f - epsilon * 4}, dice)) *
                              (m.emission * power(lamp, pdf) / lamp);
                 }
@@ -477,7 +544,13 @@ struct PathTracer::Impl {
             light += c;
         };
         for (int bounce = 0; bounce < kBounces; ++bounce) {
-            const Hit hit = closest(ray);
+            Hit hit = closest(ray);
+            Material skinned;
+            if (hit.triangle >= 0 && (hit.material->texture || hit.material->roughTexture || hit.material->bumpTexture)) {
+                skinned = painted(size_t(hit.triangle), hit.u, hit.v);
+                if (skinned.bumpTexture) hit.normal = embossed(hit);
+                hit.material = &skinned;
+            }
             if (bounce == 0 && hit.material) {
                 // Se anota lo primero que se ve, sin azar, aunque haya humo delante.
                 if (hit.material->glass <= 0) seen.albedo = hit.material->color.cwiseMax(0.02f);

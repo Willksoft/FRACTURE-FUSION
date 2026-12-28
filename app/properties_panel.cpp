@@ -290,11 +290,9 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
         editor_.endStep();
     });
     connect(browse, &QPushButton::clicked, this, [this, p, edit] {
-        const QString filter = tr("Mallas OBJ (*.obj);;Todos los archivos (*)");
-        QString file = p->type == ParamType::FileOpen ? QFileDialog::getOpenFileName(this, text(p->label), edit->text(), filter)
-                                                      : QFileDialog::getSaveFileName(this, text(p->label), edit->text(), filter);
-        if (file.isEmpty()) return;
-        if (p->type == ParamType::FileSave) file = withSuffix(this, file, "obj");
+        const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text())
+                                                            : QFileDialog::getOpenFileName(this, text(p->label), edit->text(),
+                                                                                           p->image ? imageFilter() : importFilter());
         if (file.isEmpty()) return;
         change(*p, file.toStdString());
         editor_.endStep();

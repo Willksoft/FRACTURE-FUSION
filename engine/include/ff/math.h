@@ -7,6 +7,7 @@
 
 namespace ff {
 
+using Vec2 = Eigen::Vector2f;
 using Vec2d = Eigen::Vector2d;
 using Vec3 = Eigen::Vector3f;
 using Vec3d = Eigen::Vector3d;

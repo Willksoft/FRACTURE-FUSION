@@ -37,7 +37,7 @@ public:
                  int frame = 1, bool force = false);
     /// Calcula un nodo y lo guarda como OBJ. No se cancela con otras peticiones.
     /// Con varios fotogramas, guarda un archivo numerado por cada uno.
-    void exportObj(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
+    void exportMesh(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
                    const std::filesystem::path& file, int first = 1, int last = 0);
 
     bool busy() const { return pending_ > 0; }

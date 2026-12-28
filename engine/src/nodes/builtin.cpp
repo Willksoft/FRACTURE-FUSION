@@ -26,6 +26,7 @@ Registry& shared() {
         nodes::registerParticles(r);
         nodes::registerGas(r);
         nodes::registerLiquid(r);
+        nodes::registerUv(r);
         nodes::registerLook(r);
         nodes::registerMerge(r);
         nodes::registerPython(r);

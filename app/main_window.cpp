@@ -181,8 +181,8 @@ void MainWindow::buildMenus() {
     add(file, tr("&Guardar"), QKeySequence::Save, [this] { save(); });
     add(file, tr("Guardar &como…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), [this] { saveAs(); });
     file->addSeparator();
-    add(file, tr("&Exportar a OBJ…"), QKeySequence(Qt::CTRL | Qt::Key_E), [this] { exportNode(editor_.graph().displayNode(), true); });
-    add(file, tr("Exportar la a&nimación a OBJ…"), {}, [this] { exportNode(editor_.graph().displayNode(), true, true); });
+    add(file, tr("&Exportar…"), QKeySequence(Qt::CTRL | Qt::Key_E), [this] { exportNode(editor_.graph().displayNode(), true); });
+    add(file, tr("Exportar la a&nimación…"), {}, [this] { exportNode(editor_.graph().displayNode(), true, true); });
     file->addSeparator();
     add(file, tr("&Salir"), QKeySequence(Qt::CTRL | Qt::Key_Q), [this] { close(); });
 
@@ -434,13 +434,12 @@ void MainWindow::exportNode(NodeId id, bool askPath, bool animation) {
         }
     }
     if (askPath) {
-        QString chosen = QFileDialog::getSaveFileName(this, tr("Exportar a OBJ"), {}, tr("Mallas OBJ (*.obj)"));
-        chosen = withSuffix(this, chosen, "obj");
+        const QString chosen = askExportFile(this, tr("Exportar"), {});
         if (chosen.isEmpty()) return;
         file = fromUtf8(chosen.toStdString());
     }
-    if (animation) cooking_.exportObj(editor_.graph(), id, editor_.folder(), file, 1, editor_.graph().timeline().last);
-    else cooking_.exportObj(editor_.graph(), id, editor_.folder(), file, timeline_->frame());
+    if (animation) cooking_.exportMesh(editor_.graph(), id, editor_.folder(), file, 1, editor_.graph().timeline().last);
+    else cooking_.exportMesh(editor_.graph(), id, editor_.folder(), file, timeline_->frame());
 }
 
 bool MainWindow::confirmDiscard() {

@@ -1,22 +1,25 @@
 #pragma once
 
 #include "ff/geometry.h"
+#include "ff/texture.h"
 
 namespace ff {
 
 struct RenderVertex {
     float position[3];
-    /// Normalizada a ±32767; el cuarto valor no se usa. En los puntos, los cuatro
+    /// Normalizada a ±32767. El cuarto valor es la imagen: 0 ninguna, 1 la primera. En los puntos, los cuatro
     /// primeros bytes son un float con el diámetro (0: tamaño fijo en pantalla).
     int16_t normal[4];
     uint8_t color[4];
+    float uv[2] = {0, 0};  ///< Lugar de la imagen.
 };
-static_assert(sizeof(RenderVertex) == 24);
+static_assert(sizeof(RenderVertex) == 32);
 
 /// Geometría preparada para la GPU.
 struct RenderMesh {
     std::vector<RenderVertex> triangles, lines, points;
     std::vector<std::shared_ptr<const Volume>> volumes;
+    std::vector<std::shared_ptr<const Texture>> textures;
     Bounds bounds;
 };
 

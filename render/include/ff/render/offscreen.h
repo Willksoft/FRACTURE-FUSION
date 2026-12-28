@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ff/render/image.h"
+#include "ff/image.h"
 #include "ff/render/scene_renderer.h"
 
 #include <string>

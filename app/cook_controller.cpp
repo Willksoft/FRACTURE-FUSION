@@ -1,7 +1,7 @@
 #include "cook_controller.h"
 
 #include "ff/files.h"
-#include "ff/obj_io.h"
+#include "ff/mesh_io.h"
 
 #include <QTimer>
 
@@ -57,7 +57,7 @@ void CookController::request(const Graph& graph, NodeId node, const std::filesys
     stopIfStale();
 }
 
-void CookController::exportObj(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
+void CookController::exportMesh(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
                                const std::filesystem::path& file, int first, int last) {
     ++exporting_;
     {
@@ -109,7 +109,7 @@ void CookController::work(const Job& job, std::stop_token stop) {
             out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop, frame);
             if (out.result.cancelled || !out.result.geometry) break;
             if (!job.exportFile.empty())
-                saveObj(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
+                saveMesh(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
         }
         if (job.exportFile.empty()) {
             if (out.result.geometry)

@@ -6,6 +6,8 @@ file(READ python/worker.py FF_WORKER_SOURCE)
 configure_file(src/script/worker_source.cpp.in worker_source.cpp @ONLY)
 add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/worker_source.cpp)
 target_include_directories(ff_engine PUBLIC include PRIVATE src)
+find_path(FF_STB_INCLUDE_DIR stb_image.h PATH_SUFFIXES stb REQUIRED)
+target_include_directories(ff_engine SYSTEM PRIVATE ${FF_STB_INCLUDE_DIR})
 target_link_libraries(ff_engine
   PUBLIC Eigen3::Eigen ff_options
   PRIVATE TBB::tbb nlohmann_json::nlohmann_json Jolt manifold::manifold)

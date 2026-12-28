@@ -3,7 +3,7 @@ find_package(Catch2 3 REQUIRED)
 file(GLOB FF_ENGINE_TESTS CONFIGURE_DEPENDS
   test_geometry.cpp test_graph.cpp test_cooker.cpp test_nodes.cpp
   test_obj.cpp test_fracture.cpp test_document.cpp test_animation.cpp test_simulation.cpp test_particles.cpp test_fluids.cpp test_python.cpp
-  test_expression.cpp test_modeling.cpp test_growth.cpp test_soft.cpp)
+  test_expression.cpp test_modeling.cpp test_growth.cpp test_soft.cpp test_textures.cpp test_formats.cpp)
 add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
 target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
 # Los cálculos de fluidos se prueban también por dentro.
