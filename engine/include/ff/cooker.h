@@ -14,6 +14,7 @@ struct NodeReport {
     double milliseconds = 0;
     bool cached = false;
     size_t points = 0, prims = 0;
+    int width = 0, height = 0;  ///< Si el resultado es una imagen.
 };
 
 struct CookResult {

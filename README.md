@@ -1,30 +1,37 @@
 # FRACTURE-FUSION
 
-Programa de escritorio para crear y destruir objetos 3D mediante nodos: fracturas,
-derrumbes, partículas, humo, fuego y agua. Cada nodo hace una operación y el resultado
-se actualiza al cambiar cualquier valor. Motor, renderizador e interfaz propios, en
-C++20, Qt 6 y Vulkan.
+Programa de escritorio para crear, romper, simular y retocar escenas 3D mediante nodos. Cada
+nodo hace una operación y el resultado se actualiza al cambiar cualquier valor. Motor,
+renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos modestos.
 
 ![Un muro fracturado por un impacto, con su red de nodos](docs/images/ventana.png)
 
 ![Una hoguera, agua y una escalera hecha con Python, en el render final](docs/images/render.jpg)
 
+![Un muro de ladrillo con textura que se rompe](docs/images/texturas.jpg)
+
+![Render retocado con nodos de composición](docs/images/composicion.jpg)
+
 ## Qué hace
 
-- **Crear y modificar:** caja, esfera, rejilla, dispersión de puntos, copias, transformar y ruido.
+- **Modelar:** formas básicas, extruir, doblar, subdividir, remallar, reducir, repetir, reflejar, ruido y combinar formas (unir, restar, intersecar).
+- **Terrenos y plantas:** terreno con erosión, curvas, barrido, hierba, pelo y árboles.
 - **Destruir:** fractura Voronoi y separar piezas.
-- **Simular:** cuerpos rígidos, partículas, humo y fuego, y líquidos.
+- **Simular:** cuerpos rígidos, telas, cuerpos blandos, partículas, humo y fuego, y líquidos en los que flotan los objetos.
 - **Animar:** línea de tiempo y fotogramas clave en cualquier valor numérico.
-- **Aspecto:** materiales (metal, vidrio, luz propia), sol, cielo y cámara.
+- **Aspecto:** materiales (metal, vidrio, luz propia), texturas de color, rugosidad y relieve, sol, cielo y cámara.
 - **Render final:** trazado de caminos con el procesador, imagen a imagen o animación.
-- **Python:** nodo con código, nodos propios en archivos `.py` y proyectos desde un programa.
-- **Archivos:** importar y exportar OBJ, también como secuencia.
+- **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, texto y secuencias.
+- **Programar:** nodo de expresiones, rápido y sin permisos; nodo con código Python, nodos propios en archivos `.py` y proyectos desde un programa.
+- **Archivos:** lee OBJ, STL, PLY, GLB y GLTF; guarda OBJ, STL, PLY y GLB, también como secuencia. Imágenes en PNG, JPG y HDR.
 
 Limitaciones actuales:
 
-- Las simulaciones y el render final usan el procesador, no la tarjeta gráfica.
-- Los nodos no se influyen entre sí al simular: el agua no empuja las piezas ni el fuego las quema.
-- No hay texturas ni imágenes, y solo se intercambian archivos OBJ (ni USD, ni Alembic, ni VDB).
+- Las simulaciones, el render final y la composición usan el procesador, no la tarjeta gráfica.
+- No hay personajes: ni esqueletos, ni pieles, ni animación de archivos GLTF.
+- No lee ni guarda FBX, USD, Alembic, VDB ni EXR.
+- No hay mapas de normales, y el relieve no se guarda en GLB.
+- La composición no tiene seguimiento de vídeo ni recorte a mano; las máscaras son formas, colores o capas.
 - En Python no se pueden escribir simulaciones que dependan del fotograma anterior.
 
 ## Uso
@@ -51,6 +58,28 @@ ffusion-cli info examples/muro-impacto.ffp
 ffusion-cli export examples/cubo-roto.ffp --set fractura.pieces=200 -o piezas.obj
 ffusion-cli render examples/roca.ffp -o roca.png --size 1920x1080
 ffusion-cli render examples/hoguera.ffp --frames 1-96 --final -o hoguera.png
+ffusion-cli render examples/composicion.ffp -o composicion.png
+```
+
+## Texturas
+
+«Material» lleva las imágenes y «Proyectar textura» decide cómo se colocan. Se proyectan antes de
+romper o animar el objeto: desde ahí acompañan a cada trozo.
+
+## Componer imágenes
+
+«Renderizar escena» convierte la escena en una imagen, y los nodos de *Composición* la retocan. Los
+que tienen una entrada «Máscara» solo actúan donde la máscara es clara. Con *Fondo transparente* se
+puede poner otro cielo detrás, y «Enfoque por distancia» cambia el foco sin repetir el render.
+Mientras se trabaja conviene un tamaño pequeño y pocas muestras; se suben para la imagen final.
+
+## Expresiones
+
+El nodo «Expresión» repite un código corto en cada punto o cara. `@` da acceso a sus valores:
+
+```c
+@P.y += a * sin(@P.x * 4 + @Time * 2);
+@color = lerp({0.1, 0.3, 0.8}, {1, 1, 1}, fit(@P.y, 0, 1, 0, 1));
 ```
 
 ## Python
@@ -108,7 +137,9 @@ cmake --install build --config Release --prefix dist
 C:\Qt\6.8.2\msvc2022_64\bin\windeployqt dist\fracture-fusion.exe
 ```
 
-Al configurar se descarga [Jolt Physics](https://github.com/jrouwe/JoltPhysics), el motor de cuerpos rígidos.
+Al configurar se descargan [Jolt Physics](https://github.com/jrouwe/JoltPhysics), para los cuerpos rígidos, y
+[Manifold](https://github.com/elalish/manifold), para combinar formas. La letra de los textos es DejaVu Sans
+([licencia](engine/fonts/LICENSE-DejaVu.txt)).
 Cada pull request genera además un `.zip` para Windows en la pestaña *Actions*.
 
 **Pruebas:** `ctest --preset linux`. Las de dibujo se omiten si no hay Vulkan;

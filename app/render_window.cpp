@@ -129,6 +129,10 @@ void RenderWindow::start() {
     if (running_) return;
     const RenderSource s = source_();
     if (!s.geometry) return finish(tr("Todavía no hay nada que renderizar: espera a que termine el cálculo o revisa los errores."), true);
+    if (s.geometry->picture) {
+        showImage(s.geometry->picture->image());
+        return finish(tr("Esta imagen ya está calculada: su tamaño y su calidad se eligen en «Renderizar escena»."), false);
+    }
     const int w = width_->value(), h = height_->value(), samples = samples_->value();
     const bool denoise = denoise_->isChecked();
     progress_->setRange(0, samples);
@@ -178,7 +182,14 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
                     if (report.state == NodeReport::State::Error) throw std::runtime_error(report.message);
                 throw std::runtime_error("No se puede renderizar porque hay nodos con errores");
             }
-            if (!result.cancelled) {
+            if (!result.cancelled && result.geometry->picture) {
+                savePicture(*result.geometry->picture, numberedFile(file, frame));
+                post([this, im = result.geometry->picture->image(), done = (frame - first + 1) * samples, frame, last] {
+                    showImage(im);
+                    progress_->setValue(done);
+                    status_->setText(tr("Fotograma %1 de %2").arg(frame).arg(last));
+                });
+            } else if (!result.cancelled) {
                 PathTracer tracer(result.geometry, s.camera, w, h);
                 while (tracer.samples() < samples && tracer.addSample(stop)) {
                     const int done = (frame - first) * samples + tracer.samples();

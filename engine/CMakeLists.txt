@@ -4,7 +4,14 @@ file(GLOB_RECURSE FF_ENGINE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h include/
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS python/worker.py)
 file(READ python/worker.py FF_WORKER_SOURCE)
 configure_file(src/script/worker_source.cpp.in worker_source.cpp @ONLY)
-add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/worker_source.cpp)
+# También la letra para escribir en las imágenes: así sale igual en todos los equipos.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS fonts/DejaVuSans-Bold.ttf)
+file(READ fonts/DejaVuSans-Bold.ttf FF_FONT HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FF_FONT "${FF_FONT}")
+string(REGEX REPLACE "(0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,)" "\\1\n" FF_FONT "${FF_FONT}")
+file(CONFIGURE OUTPUT font_data.cpp @ONLY CONTENT
+  "namespace ff::fonts {\nextern const unsigned char kFont[];\nconst unsigned char kFont[] = {\n@FF_FONT@};\n}\n")
+add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/worker_source.cpp ${CMAKE_CURRENT_BINARY_DIR}/font_data.cpp)
 target_include_directories(ff_engine PUBLIC include PRIVATE src)
 find_path(FF_STB_INCLUDE_DIR stb_image.h PATH_SUFFIXES stb REQUIRED)
 target_include_directories(ff_engine SYSTEM PRIVATE ${FF_STB_INCLUDE_DIR})

@@ -67,6 +67,7 @@ void Geometry::append(const Geometry& other) {
         std::copy(from.begin(), from.end(), points.edit<Vec3>(attr::rest).begin() + pointOffset);
     }
     prims.append(other.prims);
+    if (!picture) picture = other.picture;
     volumes.insert(volumes.end(), other.volumes.begin(), other.volumes.end());
     topology_ = std::make_shared<const Topology>(std::move(merged));
 }
@@ -84,7 +85,7 @@ Bounds Geometry::bounds() const {
 size_t Geometry::byteSize() const {
     size_t smoke = 0;
     for (const auto& v : volumes) smoke += v->byteSize();
-    return smoke + points.byteSize() + prims.byteSize() + detail.byteSize() +
+    return smoke + (picture ? picture->byteSize() : 0) + points.byteSize() + prims.byteSize() + detail.byteSize() +
            (topology_->starts.size() + topology_->vertices.size()) * sizeof(int32_t);
 }
 

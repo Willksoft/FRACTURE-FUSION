@@ -30,16 +30,21 @@ QString imageFilter() {
     return QObject::tr("Imágenes (*.png *.jpg *.jpeg *.tga *.bmp *.hdr);;Todos los archivos (*)");
 }
 
+QString imageExportFilter() {
+    return QObject::tr("PNG, con transparencia (*.png);;JPG, más pequeño (*.jpg);;HDR, con toda la luz (*.hdr)");
+}
+
 QString suffixOf(const QString& filter) {
     const auto from = filter.lastIndexOf("*.");
     return from < 0 ? QString("obj") : filter.mid(from + 2, filter.lastIndexOf(')') - from - 2);
 }
 
-QString askExportFile(QWidget* parent, const QString& title, const QString& start) {
-    QString chosen = exportFilter().section(";;", 0, 0);
-    for (const QString& f : exportFilter().split(";;"))
+QString askExportFile(QWidget* parent, const QString& title, const QString& start, bool image) {
+    const QString filters = image ? imageExportFilter() : exportFilter();
+    QString chosen = filters.section(";;", 0, 0);
+    for (const QString& f : filters.split(";;"))
         if (suffixOf(f) == QFileInfo(start).suffix().toLower()) chosen = f;
-    const QString file = QFileDialog::getSaveFileName(parent, title, start, exportFilter(), &chosen);
+    const QString file = QFileDialog::getSaveFileName(parent, title, start, filters, &chosen);
     return withSuffix(parent, file, suffixOf(chosen));
 }
 

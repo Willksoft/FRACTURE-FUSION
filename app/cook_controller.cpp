@@ -109,10 +109,10 @@ void CookController::work(const Job& job, std::stop_token stop) {
             out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop, frame);
             if (out.result.cancelled || !out.result.geometry) break;
             if (!job.exportFile.empty())
-                saveMesh(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
+                saveResult(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
         }
         if (job.exportFile.empty()) {
-            if (out.result.geometry)
+            if (out.result.geometry)  // una imagen da una malla vacía
                 out.mesh = std::make_shared<RenderMesh>(buildRenderMesh(*out.result.geometry, {.color = job.color}));
         } else if (!out.result.geometry) {
             error = tr("No se puede exportar porque hay nodos con errores.");

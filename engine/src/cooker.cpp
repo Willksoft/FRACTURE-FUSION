@@ -250,6 +250,10 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
             const auto geometry = run.evaluate(id, frame);
             report.points = geometry->pointCount();
             report.prims = geometry->primCount();
+            if (geometry->picture) {
+                report.width = geometry->picture->width;
+                report.height = geometry->picture->height;
+            }
             if (auto& w = run.infos[id].warnings[run.infos[id].timed ? frame : 0]; !w.empty()) {
                 report.state = NodeReport::State::Warning;
                 report.message = w;

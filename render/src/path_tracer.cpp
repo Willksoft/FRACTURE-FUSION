@@ -242,12 +242,17 @@ struct Hit {
 struct Features {
     Vec3 albedo = Vec3::Ones(), normal = Vec3::Zero();
     float depth = 0;
+    float alpha = 0;  ///< 1 si se ha encontrado algo, 0 si solo se ve el cielo.
 };
 
 }  // namespace
 
 struct PathTracer::Impl {
     int width, height;
+    bool transparent = false;
+    float brightness = 1;           ///< De luz de la escena a luz de la imagen.
+    std::vector<float> alpha, usual;  ///< `usual`: distancia más vista en cada píxel.
+    std::vector<int32_t> votes;
     int samples = 0;
     SceneSettings scene;
     // Cámara
@@ -312,7 +317,10 @@ struct PathTracer::Impl {
         color.assign(n, Vec3::Zero());
         albedo = normal = color;
         squares.assign(n, 0);
-        depth = squares;
+        depth = alpha = squares;
+        usual.assign(n, std::numeric_limits<float>::infinity());
+        votes.assign(n, 0);
+        brightness = std::exp2(scene.exposure) * 0.4f;
     }
 
     void prepareObjects(const Geometry& g) {
@@ -565,10 +573,13 @@ struct PathTracer::Impl {
                 float thickness = 0;
                 const float t = s.march(segment, -std::log(1 - dice()), dice(), thickness, &flames);
                 add(flames, bounce);
+                // Las llamas tapan tanto como brillan.
+                if (bounce == 0) seen.alpha = std::max(seen.alpha, std::min(flames.maxCoeff() * brightness, 1.f));
                 if (t < 0) continue;
                 segment.maxT = t;
                 scatter = &s;
             }
+            if (bounce == 0 && (scatter || hit.material)) seen.alpha = 1;
             if (scatter) {
                 const Vec3 p = ray.origin + ray.direction * segment.maxT, from = ray.direction;
                 carried = carried.cwiseProduct(scatter->color);
@@ -587,6 +598,7 @@ struct PathTracer::Impl {
                 counted = true;
             } else {
                 if (!hit.material) {
+                    if (transparent && bounce == 0) break;
                     add(skyLight(ray.direction), bounce);
                     if (clear && scene.sun > 0 && ray.direction.dot(sunDirection) > sunCosine)
                         add(sunLight / (2 * (1 - sunCosine)), bounce);
@@ -696,23 +708,36 @@ struct PathTracer::Impl {
             albedo[i] += seen[i].albedo;
             normal[i] += seen[i].normal;
             depth[i] += seen[i].depth;
+            alpha[i] += seen[i].alpha;
+            // Por votación, sin guardar todas: gana la distancia que ve la mayoría de las muestras.
+            const float d = seen[i].depth > 0 ? seen[i].depth : std::numeric_limits<float>::infinity();
+            const bool same = d == usual[i] || std::abs(d - usual[i]) < 0.03f * d;
+            if (same) ++votes[i];
+            else if (votes[i] > 0) --votes[i];
+            else {
+                usual[i] = d;
+                votes[i] = 1;
+            }
         }
         ++samples;
         return true;
     }
 
     /// Suaviza el grano sin cruzar bordes, guiándose por el color, la forma y el
-    /// ruido que se ha medido en cada píxel.
+    /// ruido que se ha medido en cada píxel. Con fondo transparente, el color no
+    /// va multiplicado por la opacidad.
     std::vector<Vec3> cleaned(std::stop_token stop) const {
         const auto count = float(samples);
         const size_t n = color.size();
         std::vector<Vec3> now(n), next(n), base(n), direction(n);
         std::vector<float> noise(n), nextNoise(n), depths(n);
         for (size_t i = 0; i < n; ++i) {
-            base[i] = albedo[i] / count;
-            direction[i] = normal[i] / count;
-            depths[i] = depth[i] / count;
-            now[i] = (color[i] / count).cwiseQuotient(base[i]);
+            // Con fondo transparente solo cuentan las muestras que han dado con algo.
+            const float seen = transparent ? std::max(alpha[i], 1e-3f) : count;
+            base[i] = ((albedo[i] - Vec3::Constant(count - seen)) / seen).cwiseMax(0.02f);
+            direction[i] = normal[i] / seen;
+            depths[i] = depth[i] / seen;
+            now[i] = (color[i] / seen).cwiseQuotient(base[i]);
             const float mean = luminance(color[i]) / count, scale = std::max(luminance(base[i]), 0.02f);
             noise[i] = samples > 1 ? std::max(squares[i] / count - mean * mean, 0.f) / (count - 1) / (scale * scale) : 1.f;
         }
@@ -753,11 +778,16 @@ struct PathTracer::Impl {
                             const float exponent = std::abs(luminance(now[j]) - l) / tolerance +
                                                    (base[j] - base[i]).squaredNorm() * 200 + (direction[j] - direction[i]).squaredNorm() * 12 +
                                                    std::abs(depths[j] - depths[i]) / (0.02f * float(step) * std::max(std::max(depths[i], depths[j]), 1e-3f));
-                            const float w = kernel[std::abs(dx)] * kernel[std::abs(dy)] * std::exp(-exponent);
+                            const float w = kernel[std::abs(dx)] * kernel[std::abs(dy)] * std::exp(-exponent) * (transparent ? alpha[j] / count : 1.f);
                             sum += now[j] * w;
                             total += w;
                             spread += w * w * noise[j];
                         }
+                    if (!(total > 0)) {
+                        next[i] = now[i];
+                        nextNoise[i] = noise[i];
+                        continue;
+                    }
                     next[i] = sum / total;
                     nextNoise[i] = spread / (total * total);
                 }
@@ -770,27 +800,44 @@ struct PathTracer::Impl {
     }
 };
 
-PathTracer::PathTracer(std::shared_ptr<const Geometry> geometry, const OrbitCamera& view, int width, int height)
-    : impl_(std::make_unique<Impl>(*geometry, view, width, height)) {}
+PathTracer::PathTracer(std::shared_ptr<const Geometry> geometry, const OrbitCamera& view, int width, int height, bool transparent)
+    : impl_(std::make_unique<Impl>(*geometry, view, width, height)) {
+    impl_->transparent = transparent;
+}
 PathTracer::~PathTracer() = default;
 
 bool PathTracer::addSample(std::stop_token stop) { return impl_->addSample(std::move(stop)); }
 int PathTracer::samples() const { return impl_->samples; }
 
-Image PathTracer::image(bool denoise, std::stop_token stop) const {
+namespace {
+
+/// Curva de película: las luces fuertes se comprimen en vez de quemarse.
+float film(float x) {
+    x = std::max(x, 0.f);
+    return std::clamp(x * (2.51f * x + 0.03f) / (x * (2.43f * x + 0.59f) + 0.14f), 0.f, 1.f);
+}
+
+}  // namespace
+
+Image PathTracer::image(bool denoise, std::stop_token stop) const { return picture(denoise, std::move(stop)).image(); }
+
+Picture PathTracer::picture(bool denoise, std::stop_token stop) const {
     const Impl& s = *impl_;
-    Image out{s.width, s.height, std::vector<uint8_t>(s.color.size() * 4, 255)};
-    if (s.samples == 0) return out;
-    std::vector<Vec3> pixels = denoise ? s.cleaned(std::move(stop)) : s.color;
-    const float scale = std::exp2(s.scene.exposure) * 0.4f / (denoise ? 1.f : float(s.samples));
+    Picture out(s.width, s.height);
+    out.depth = s.usual;
+    out.normal.resize(out.color.size());
+    if (s.samples == 0) {
+        std::fill(out.color.begin(), out.color.end(), Vec4::Ones());
+        return out;
+    }
+    const std::vector<Vec3> pixels = denoise ? s.cleaned(std::move(stop)) : s.color;
+    const float scale = s.brightness / (denoise ? 1.f : float(s.samples));
     tbb::parallel_for(size_t(0), pixels.size(), [&](size_t i) {
-        for (int k = 0; k < 3; ++k) {
-            // Curva de película: las luces fuertes se comprimen en vez de quemarse.
-            const float x = std::max(pixels[i][k] * scale, 0.f);
-            const float y = std::clamp(x * (2.51f * x + 0.03f) / (x * (2.43f * x + 0.59f) + 0.14f), 0.f, 1.f);
-            const float shown = y <= 0.0031308f ? 12.92f * y : 1.055f * std::pow(y, 1 / 2.4f) - 0.055f;
-            out.rgba[4 * i + size_t(k)] = uint8_t(std::lround(shown * 255));
-        }
+        const float alpha = s.transparent ? s.alpha[i] / float(s.samples) : 1.f;
+        if (const float n = s.normal[i].norm(); n > 0) out.normal[i] = s.normal[i] / n;
+        if (!(alpha > 0)) return;
+        for (int k = 0; k < 3; ++k) out.color[i][k] = film(pixels[i][k] * scale / (denoise ? 1.f : alpha)) * alpha;
+        out.color[i].w() = alpha;
     });
     return out;
 }

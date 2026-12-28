@@ -5,6 +5,7 @@
 #include "ff/project_io.h"
 #include "ff/render/offscreen.h"
 #include "ff/render/path_tracer.h"
+#include "ff/render/render_nodes.h"
 #include "ff/script.h"
 
 #include <charconv>
@@ -25,8 +26,8 @@ constexpr const char* kUsage =
     "Uso:\n"
     "  ffusion-cli nodes                              Lista los nodos y sus parámetros\n"
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
-    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl o ply)\n"
-    "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen\n"
+    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl o ply) o la imagen (png, jpg o hdr)\n"
+    "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
@@ -157,6 +158,7 @@ int run(const std::vector<std::string>& args) {
         return 0;
     }
     const Arguments a = parseArguments(args);
+    registerRenderNodes();
     for (const auto& folder : a.extensions)
         for (const auto& problem : loadExtensions(fromUtf8(folder))) std::cerr << "aviso: " << problem << "\n";
     if (a.command == "nodes") {
@@ -184,9 +186,9 @@ int run(const std::vector<std::string>& args) {
     OrbitCamera camera;
     const RenderMeshOptions look{.color = a.pieces ? ColorMode::Pieces : ColorMode::Material};
     if (a.command == "render") {
-        if (!a.final) renderer.emplace();
         // El encuadre es el del primer fotograma, para que no salte durante la animación.
         const CookResult start = cooker.cook(project.graph, target, folder, {}, 1);
+        if (!a.final && !(start.geometry && start.geometry->picture)) renderer.emplace();
         if (start.geometry)
             camera.frame(buildRenderMesh(*start.geometry, look).bounds, float(a.width) / float(std::max(a.height, 1)));
     }
@@ -200,13 +202,18 @@ int run(const std::vector<std::string>& args) {
             else if (report.state == NodeReport::State::Warning && frame == a.firstFrame)
                 log << "aviso en «" << name << "»: " << report.message << "\n";
             if (a.command == "info" && report.state != NodeReport::State::Blocked && report.state != NodeReport::State::Error)
-                std::cout << name << ": " << report.points << " puntos, " << report.prims << " caras, " << report.milliseconds << " ms\n";
+                std::cout << name << ": ";
+            if (a.command == "info" && report.state != NodeReport::State::Blocked && report.state != NodeReport::State::Error) {
+                if (report.width) std::cout << "imagen de " << report.width << "x" << report.height << ", " << report.milliseconds << " ms\n";
+                else std::cout << report.points << " puntos, " << report.prims << " caras, " << report.milliseconds << " ms\n";
+            }
         }
         if (!result.geometry) throw std::runtime_error("No se ha podido calcular el resultado");
         if (a.command == "info") continue;
         auto file = fromUtf8(a.output);
         if (a.lastFrame > a.firstFrame) file = numberedFile(file, frame);
-        if (a.command == "export") saveMesh(*result.geometry, file);
+        if (a.command == "export") saveResult(*result.geometry, file);
+        else if (result.geometry->picture) savePicture(*result.geometry->picture, file);
         else if (a.final) {
             PathTracer tracer(result.geometry, camera, a.width, a.height);
             while (tracer.samples() < a.samples) tracer.addSample();

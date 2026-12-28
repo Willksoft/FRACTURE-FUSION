@@ -290,7 +290,7 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
         editor_.endStep();
     });
     connect(browse, &QPushButton::clicked, this, [this, p, edit] {
-        const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text())
+        const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text(), p->image)
                                                             : QFileDialog::getOpenFileName(this, text(p->label), edit->text(),
                                                                                            p->image ? imageFilter() : importFilter());
         if (file.isEmpty()) return;

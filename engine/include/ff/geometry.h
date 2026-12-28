@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ff/attributes.h"
+#include "ff/picture.h"
 #include "ff/volume.h"
 
 namespace ff {
@@ -33,6 +34,7 @@ public:
     AttributeTable prims;   ///< Una fila por cara.
     AttributeTable detail;  ///< Una sola fila, para el objeto completo.
     std::vector<std::shared_ptr<const Volume>> volumes;  ///< Humo y fuego.
+    std::shared_ptr<const Picture> picture;  ///< En los nodos de composición, el resultado es una imagen.
 
     Geometry();
 

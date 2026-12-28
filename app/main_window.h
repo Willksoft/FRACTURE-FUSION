@@ -8,6 +8,7 @@
 #include <QTimer>
 
 class QLabel;
+class QStackedWidget;
 
 namespace ff {
 
@@ -17,6 +18,7 @@ QString extensionFolder();
 class PropertiesPanel;
 class RenderWindow;
 class TimelineBar;
+class PictureView;
 class Viewport;
 
 class MainWindow : public QMainWindow {
@@ -36,6 +38,7 @@ public:
     NodeScene& scene() { return *scene_; }
     NodeView& nodeView() { return *nodeView_; }
     PropertiesPanel& properties() { return *properties_; }
+    PictureView& pictureView() { return *pictureView_; }
     Viewport& viewport() { return *viewport_; }
     TimelineBar& timeline() { return *timeline_; }
     RenderWindow& renderWindow() { return *render_; }
@@ -61,6 +64,8 @@ private:
     bool saveAs();
     void open();
     void openExample(const QString& resource);
+    /// Los ejemplos van dentro del programa: copia fuera las imágenes que usan.
+    void unpackImages(const QString& opened);
     void exportNode(NodeId node, bool askPath, bool animation = false);
     void showProblem(const QString& title, const QString& text);
 
@@ -70,6 +75,8 @@ private:
     NodeView* nodeView_;
     PropertiesPanel* properties_;
     Viewport* viewport_;
+    PictureView* pictureView_;  ///< Ocupa el lugar de la vista 3D cuando el resultado es una imagen.
+    QStackedWidget* views_;
     TimelineBar* timeline_;
     RenderWindow* render_;
     std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.

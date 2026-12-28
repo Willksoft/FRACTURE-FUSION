@@ -29,6 +29,7 @@ Registry& shared() {
         nodes::registerUv(r);
         nodes::registerLook(r);
         nodes::registerMerge(r);
+        nodes::registerImages(r);
         nodes::registerPython(r);
         nodes::registerObj(r);
         return r;

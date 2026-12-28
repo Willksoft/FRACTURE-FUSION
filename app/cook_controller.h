@@ -35,7 +35,7 @@ public:
     /// No hace nada si el cambio no afecta al resultado, salvo con `force`.
     void request(const Graph& graph, NodeId node, const std::filesystem::path& baseDir, ColorMode color,
                  int frame = 1, bool force = false);
-    /// Calcula un nodo y lo guarda como OBJ. No se cancela con otras peticiones.
+    /// Calcula un nodo y lo guarda, como malla o como imagen. No se cancela con otras peticiones.
     /// Con varios fotogramas, guarda un archivo numerado por cada uno.
     void exportMesh(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
                    const std::filesystem::path& file, int first = 1, int last = 0);

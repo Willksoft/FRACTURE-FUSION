@@ -2,6 +2,7 @@
 #include "dialogs.h"
 #include "main_window.h"
 #include "node_palette.h"
+#include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
 #include "timeline_bar.h"
@@ -9,6 +10,7 @@
 
 #include "ff/files.h"
 #include "ff/project_io.h"
+#include "ff/render/render_nodes.h"
 
 #include <QtTest>
 #include <QtWidgets>
@@ -58,7 +60,10 @@ class AppTest : public QObject {
     }
 
 private Q_SLOTS:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        registerRenderNodes();
+    }
     void editsPythonCode() {
         clear();
         NodeId id = kNoNode;
@@ -541,6 +546,59 @@ private Q_SLOTS:
         QVERIFY(asked);
     }
 
+    void unaImagenSeVeEnLugarDeLaVista3D() {
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QVERIFY(!view.isVisible());
+        NodeId color = 0, box = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            box = g.displayNode();
+            color = g.addNode("image_color");
+            g.setParam(color, "width", 40);
+            g.setParam(color, "height", 20);
+            g.setDisplayNode(color);
+        });
+        QVERIFY(settled());
+        QTRY_VERIFY(view.isVisible());
+        QCOMPARE(view.image().size(), QSize(40, 20));
+
+        // La rueda acerca y el doble clic vuelve a mostrarla entera.
+        QWheelEvent wheel(QPointF(50, 50), view.mapToGlobal(QPointF(50, 50)), {}, QPoint(0, 240), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &wheel);
+        QVERIFY(view.zoom() > 1.2);
+        QTest::mouseDClick(&view, Qt::LeftButton);
+        QCOMPARE(view.zoom(), 1.0);
+
+        // Se exporta como imagen y la ventana de render la enseña sin recalcularla.
+        QTemporaryDir dir;
+        const QString file = dir.filePath("a.png");
+        QSignalSpy spy(&window->cooking(), &CookController::exported);
+        window->cooking().exportMesh(graph(), color, {}, fromUtf8(file.toStdString()));
+        QVERIFY(spy.wait(10000));
+        QVERIFY2(spy[0][1].toString().isEmpty(), qPrintable(spy[0][1].toString()));
+        QCOMPARE(QImage(file).size(), QSize(40, 20));
+        window->renderWindow().start();
+        QCOMPARE(window->renderWindow().image().size(), QSize(40, 20));
+        QSignalSpy ended(&window->renderWindow(), &RenderWindow::ended);
+        window->renderWindow().startAnimation(fromUtf8(dir.filePath("f.png").toStdString()), 1, 2);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"f_*.png"}, QDir::Files).size(), 2);
+
+        window->editor().edit("volver", [&](Graph& g) { g.setDisplayNode(box); });
+        QVERIFY(settled());
+        QTRY_VERIFY(!view.isVisible());
+    }
+    void losEjemplosEncuentranSusTexturas() {
+        QAction* example = nullptr;
+        for (QAction* a : window->findChildren<QAction*>())
+            if (a->text() == "Ladrillos") example = a;
+        QVERIFY(example);
+        example->trigger();
+        QVERIFY(graph().findByName("ladrillo"));
+        const QString path = QString::fromStdString(std::get<std::string>(graph().findByName("ladrillo")->params.at("texture")));
+        QVERIFY2(QFileInfo(path).isAbsolute() && QFileInfo::exists(path), qPrintable(path));
+        QVERIFY(settled());
+    }
     void exportarEscribeElArchivo() {
         QTemporaryDir dir;
         const auto file = fromUtf8((dir.path() + "/salida.obj").toStdString());

@@ -1,7 +1,9 @@
 #include "cook_helpers.h"
 
 #include "ff/look.h"
+#include "ff/picture.h"
 #include "ff/render/path_tracer.h"
+#include "ff/render/render_nodes.h"
 #include "ff/texture.h"
 
 #include <catch2/catch_approx.hpp>
@@ -10,6 +12,7 @@
 #include <tbb/global_control.h>
 
 #include <cmath>
+#include <thread>
 
 using namespace ff;
 using namespace fftest;
@@ -290,4 +293,99 @@ TEST_CASE("render final: la imagen de rugosidad cambia el brillo", "[path]") {
     const double rough = look();
     m.roughTexture = textures::add(dir.path / "n.png");
     CHECK(look() > rough * 1.05);  // pulido, refleja el horizonte claro y no el cielo azul
+}
+
+TEST_CASE("El nodo de render entrega una imagen con distancia, forma y fondo transparente") {
+    registerRenderNodes();
+    registerRenderNodes();  // repetirlo no hace nada
+    Bench b;
+    const NodeId box = b.add("box", {{"size", Vec3(1, 1, 1)}});
+    const NodeId scene = b.add("scene", {{"ground", false}, {"use_camera", true}, {"camera", Vec3(0, 0, 5)}, {"target", Vec3(0, 0, 0)}}, {box});
+    const auto shot = [&](bool transparent, bool denoise) {
+        const NodeId id = b.add("image_render", {{"width", 40}, {"height", 40}, {"samples", 8}, {"transparent", transparent}, {"denoise", denoise}}, {scene});
+        return *b.geometry(id).picture;
+    };
+    for (const bool denoise : {false, true}) {
+        const Picture p = shot(true, denoise);
+        REQUIRE(p.width == 40);
+        CHECK(p.at(20, 20).w() == Approx(1));
+        CHECK(p.at(1, 1).isZero(1e-4f));
+        CHECK(p.depth[20 * 40 + 20] == Approx(4.5).margin(0.05));
+        CHECK(std::isinf(p.depth[0]));
+        CHECK(p.normal[20 * 40 + 20].z() == Approx(1).margin(1e-3));
+    }
+    CHECK(shot(false, false).at(1, 1).w() == 1.f);
+
+    // Lo mismo que se ve en la ventana de render.
+    const Geometry g = b.geometry(scene);
+    PathTracer tracer(std::make_shared<Geometry>(g), {}, 40, 40);
+    while (tracer.samples() < 8) tracer.addSample();
+    const Image direct = tracer.image(false), composed = shot(false, false).image();
+    for (size_t i = 0; i < direct.rgba.size(); ++i) REQUIRE(std::abs(int(direct.rgba[i]) - int(composed.rgba[i])) <= 1);
+}
+
+TEST_CASE("Sin cámara, el nodo de render encuadra el objeto") {
+    registerRenderNodes();
+    Bench b;
+    const NodeId box = b.add("box", {{"size", Vec3(8, 8, 8)}, {"center", Vec3(100, 4, 0)}});
+    const Picture p = *b.geometry(b.add("image_render", {{"width", 40}, {"height", 30}, {"samples", 1}}, {box})).picture;
+    CHECK(std::isfinite(p.depth[15 * 40 + 20]));
+}
+
+TEST_CASE("El render de un nodo se puede interrumpir") {
+    registerRenderNodes();
+    Bench b;
+    const NodeId id = b.add("image_render", {{"samples", 4000}}, {b.add("box")});
+    std::stop_source stop;
+    std::jthread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        stop.request_stop();
+    });
+    CHECK(b.cooker.cook(b.graph, id, {}, stop.get_token()).cancelled);
+}
+
+TEST_CASE("Los bordes sobre fondo transparente tienen el color del objeto") {
+    registerRenderNodes();
+    Bench b;
+    // Luz pareja: todo lo que se vea de la caja tiene el mismo color, también en el borde.
+    const NodeId box = b.add("transform", {{"rotate", Vec3(0, 0, 9)}}, {b.add("box", {{"size", Vec3(1, 1, 1)}})});
+    const NodeId lamp = b.add("material", {{"color", Vec3(0.5f, 0.5f, 0.5f)}, {"emission", 1.0}}, {box});
+    const NodeId scene = b.add("scene", {{"ground", false}, {"sun", 0.0}, {"sky", 0.0}, {"use_camera", true}, {"camera", Vec3(0, 0, 5)}, {"target", Vec3(0, 0, 0)}}, {lamp});
+    for (const bool denoise : {false, true}) {
+        const Picture p = *b.geometry(b.add("image_render", {{"width", 60}, {"height", 60}, {"samples", 8}, {"transparent", true}, {"denoise", denoise}}, {scene})).picture;
+        const float inside = p.at(30, 30).x();
+        int edges = 0;
+        for (const Vec4& c : p.color)
+            if (c.w() > 0.05f && c.w() < 0.95f) {
+                ++edges;
+                REQUIRE(c.x() / c.w() == Approx(inside).epsilon(0.02));
+            }
+        CHECK(edges > 20);
+    }
+}
+
+TEST_CASE("La distancia de un píxel del borde es la de lo que más ocupa") {
+    registerRenderNodes();
+    Bench b;
+    // Girada, sus bordes ocupan cada píxel en una parte distinta.
+    const NodeId box = b.add("transform", {{"rotate", Vec3(0, 0, 9)}}, {b.add("box", {{"size", Vec3(1, 1, 1)}})});
+    const NodeId scene = b.add("scene", {{"ground", false}, {"use_camera", true}, {"camera", Vec3(0, 0, 5)}, {"target", Vec3(0, 0, 0)}, {"fov", 30.0}}, {box});
+    const auto shot = [&](int size) {
+        return *b.geometry(b.add("image_render", {{"width", size}, {"height", size}, {"samples", 40}, {"transparent", true}}, {scene})).picture;
+    };
+    const Picture wide = shot(60);
+    int faint = 0, strong = 0;
+    for (size_t i = 0; i < wide.color.size(); ++i) {
+        const float a = wide.color[i].w();
+        if (a > 0 && a < 0.4f) {
+            ++faint;
+            REQUIRE(std::isinf(wide.depth[i]));
+        } else if (a > 0.6f) {
+            ++strong;
+            REQUIRE(std::isfinite(wide.depth[i]));
+        }
+    }
+    CHECK(faint > 0);
+    CHECK(strong > 100);
+    CHECK(shot(59).depth[59 * 29 + 29] == Approx(4.5).margin(0.02));
 }

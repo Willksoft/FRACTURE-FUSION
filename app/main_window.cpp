@@ -4,6 +4,7 @@
 #include "ff/files.h"
 #include "ff/project_io.h"
 #include "ff/script.h"
+#include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
 #include "timeline_bar.h"
@@ -23,6 +24,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -62,6 +64,10 @@ MainWindow::MainWindow() {
     nodeView_ = new NodeView(editor_, *scene_);
     properties_ = new PropertiesPanel(editor_);
     viewport_ = new Viewport;
+    pictureView_ = new PictureView;
+    views_ = new QStackedWidget;
+    views_->addWidget(viewport_);
+    views_->addWidget(pictureView_);
 
     auto* lower = new QSplitter(Qt::Vertical);
     lower->addWidget(properties_);
@@ -74,7 +80,7 @@ MainWindow::MainWindow() {
     auto* leftLayout = new QVBoxLayout(left);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(0);
-    leftLayout->addWidget(viewport_, 1);
+    leftLayout->addWidget(views_, 1);
     leftLayout->addWidget(timeline_);
     main->addWidget(left);
     main->addWidget(lower);
@@ -229,7 +235,10 @@ void MainWindow::buildMenus() {
     });
 
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
-    add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] { viewport_->frame(); });
+    add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] {
+        if (views_->currentWidget() == pictureView_) pictureView_->fit();
+        else viewport_->frame();
+    });
     add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
     view->addSeparator();
     const auto toggle = [&](const QString& label, const QKeySequence& key, bool on, auto fn) {
@@ -269,7 +278,15 @@ void MainWindow::showKeys() {
 void MainWindow::onCooked(const CookOutput& output) {
     if (busyLabel_->isVisible()) showBusy();
     scene_->setReports(output.result.reports);
-    viewport_->setMesh(output.mesh);
+    if (output.mesh && output.result.geometry->picture) {
+        pictureView_->setPicture(*output.result.geometry->picture);
+        views_->setCurrentWidget(pictureView_);
+    } else {
+        viewport_->setMesh(output.mesh);
+        // Mientras se corrige un error se sigue en la misma vista.
+        if (output.mesh) views_->setCurrentWidget(viewport_);
+        else pictureView_->clear();
+    }
     geometry_ = output.mesh ? output.result.geometry : nullptr;
     timeline_->setSimulated(output.result.simulatedTo);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
@@ -291,7 +308,9 @@ void MainWindow::onCooked(const CookOutput& output) {
         return status_->setText({});
     }
     const NodeReport& r = output.result.reports.at(output.node);
-    QString text = tr("%1  ·  %L2 puntos  ·  %L3 caras").arg(QString::fromStdString(node->name)).arg(r.points).arg(r.prims);
+    const QString name = QString::fromStdString(node->name);
+    QString text = r.width ? tr("%1  ·  imagen de %2 × %3").arg(name).arg(r.width).arg(r.height)
+                           : tr("%1  ·  %L2 puntos  ·  %L3 caras").arg(name).arg(r.points).arg(r.prims);
     if (output.result.geometry)
         if (const auto* pieces = output.result.geometry->prims.find<int32_t>(attr::piece); pieces && !pieces->empty()) {
             std::vector<int32_t> ids(*pieces);
@@ -416,7 +435,29 @@ void MainWindow::openExample(const QString& resource) {
     const QTemporaryDir dir;
     const QString copy = dir.filePath("ejemplo.ffp");
     if (!QFile::copy(resource, copy)) return showProblem(tr("No se ha podido abrir"), tr("No se puede escribir en la carpeta temporal."));
-    if (openFile(fromUtf8(copy.toStdString()), true)) editor_.reset(editor_.graph(), {});  // es una copia sin guardar
+    if (openFile(fromUtf8(copy.toStdString()), true)) {
+        editor_.reset(editor_.graph(), {});  // es una copia sin guardar
+        unpackImages(dir.path());
+    }
+}
+
+void MainWindow::unpackImages(const QString& opened) {
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/ejemplos/";
+    Graph graph = editor_.graph();
+    bool changed = false;
+    for (const auto& [id, node] : editor_.graph().nodes())
+        for (const ParamSpec& p : graph.typeOf(node).params) {
+            if (p.type != ParamType::FileOpen) continue;
+            QString path = QString::fromStdString(std::get<std::string>(node.params.at(p.name)));
+            if (QFileInfo(path).isAbsolute()) path = QDir(opened).relativeFilePath(path);
+            if (path.isEmpty() || !QFile::exists(":/ejemplos/" + path)) continue;
+            const QString copy = folder + path;
+            QDir().mkpath(QFileInfo(copy).path());
+            if (!QFile::exists(copy) && !QFile::copy(":/ejemplos/" + path, copy)) continue;
+            graph.setParam(id, p.name, copy.toStdString());
+            changed = true;
+        }
+    if (changed) editor_.reset(std::move(graph), {});
 }
 
 void MainWindow::exportNode(NodeId id, bool askPath, bool animation) {
@@ -434,7 +475,8 @@ void MainWindow::exportNode(NodeId id, bool askPath, bool animation) {
         }
     }
     if (askPath) {
-        const QString chosen = askExportFile(this, tr("Exportar"), {});
+        const QString chosen = askExportFile(this, tr("Exportar"), {}, id == editor_.graph().displayNode() ? geometry_ && geometry_->picture
+                                                                                           : node->type == "image_write");
         if (chosen.isEmpty()) return;
         file = fromUtf8(chosen.toStdString());
     }
