@@ -3,6 +3,7 @@
 #include "ff/geometry.h"
 #include "physics/bonds.h"
 
+#include <functional>
 #include <memory>
 
 namespace ff {
@@ -40,8 +41,17 @@ public:
                const RigidSettings& settings);
     ~RigidWorld();
 
+    /// Fuerza en newtons sobre una pieza.
+    struct Push {
+        int32_t piece;
+        Vec3 force, at;
+    };
+    /// Fuerzas que dependen de dónde está cada pieza. Se piden en cada paso.
+    using Forces = std::function<void(const std::vector<PieceState>&, std::vector<Push>&)>;
+    float mass(int32_t piece) const;
+
     /// Avanza un fotograma. El obstáculo se mueve hasta la posición indicada.
-    void step(double seconds, const Eigen::Isometry3f& obstacle);
+    void step(double seconds, const Eigen::Isometry3f& obstacle, const Forces& forces = {});
     std::vector<PieceState> state() const;
     size_t bondCount() const;
 

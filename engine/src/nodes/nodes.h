@@ -27,6 +27,7 @@ void registerBoolean(Registry& registry);
 void registerCurves(Registry& registry);
 void registerLSystem(Registry& registry);
 void registerTerrain(Registry& registry);
+void registerSoft(Registry& registry);
 void registerExpression(Registry& registry);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.

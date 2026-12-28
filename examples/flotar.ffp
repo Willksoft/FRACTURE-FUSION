@@ -1,0 +1,373 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 18,
+  "timeline": {
+    "last": 96,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "box",
+      "name": "agua",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          1.3,
+          2.2,
+          2.6
+        ],
+        "center": [
+          -1.25,
+          1.15,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "box",
+      "name": "fondo",
+      "position": [
+        220,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          4,
+          0.5,
+          2.7
+        ],
+        "center": [
+          0,
+          0.3,
+          0
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "merge",
+      "name": "depósito",
+      "position": [
+        0,
+        120
+      ],
+      "inputs": [
+        1,
+        2
+      ],
+      "params": {}
+    },
+    {
+      "id": 4,
+      "type": "liquid",
+      "name": "líquido",
+      "position": [
+        0,
+        240
+      ],
+      "inputs": [
+        3
+      ],
+      "params": {
+        "resolution": 56,
+        "size": [
+          4,
+          3,
+          2.8
+        ],
+        "center": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "box",
+      "name": "caja_0",
+      "position": [
+        440,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.45,
+          0.45,
+          0.45
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "transform",
+      "name": "sitio_0",
+      "position": [
+        440,
+        120
+      ],
+      "inputs": [
+        5
+      ],
+      "params": {
+        "translate": [
+          0.2,
+          0.9,
+          0.4
+        ],
+        "rotate": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "box",
+      "name": "caja_1",
+      "position": [
+        660,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.5,
+          0.5,
+          0.5
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "transform",
+      "name": "sitio_1",
+      "position": [
+        660,
+        120
+      ],
+      "inputs": [
+        7
+      ],
+      "params": {
+        "translate": [
+          0.9,
+          0.9,
+          -0.5
+        ],
+        "rotate": [
+          0,
+          25,
+          0
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "box",
+      "name": "caja_2",
+      "position": [
+        880,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.35,
+          0.35,
+          0.35
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "transform",
+      "name": "sitio_2",
+      "position": [
+        880,
+        120
+      ],
+      "inputs": [
+        9
+      ],
+      "params": {
+        "translate": [
+          1.4,
+          0.9,
+          0.5
+        ],
+        "rotate": [
+          0,
+          50,
+          0
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "box",
+      "name": "caja_3",
+      "position": [
+        1100,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.3,
+          0.3,
+          0.3
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "transform",
+      "name": "sitio_3",
+      "position": [
+        1100,
+        120
+      ],
+      "inputs": [
+        11
+      ],
+      "params": {
+        "translate": [
+          0.5,
+          1.5,
+          -0.2
+        ],
+        "rotate": [
+          0,
+          75,
+          0
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "merge",
+      "name": "cajas",
+      "position": [
+        440,
+        240
+      ],
+      "inputs": [
+        6,
+        8,
+        10,
+        12
+      ],
+      "params": {}
+    },
+    {
+      "id": 14,
+      "type": "rigid_bodies",
+      "name": "flotar",
+      "position": [
+        1320,
+        0
+      ],
+      "inputs": [
+        13,
+        0,
+        4
+      ],
+      "params": {
+        "density": 350.0,
+        "ground": true
+      }
+    },
+    {
+      "id": 15,
+      "type": "material",
+      "name": "madera",
+      "position": [
+        1320,
+        120
+      ],
+      "inputs": [
+        14
+      ],
+      "params": {
+        "color": [
+          0.75,
+          0.45,
+          0.2
+        ],
+        "roughness": 0.7
+      }
+    },
+    {
+      "id": 16,
+      "type": "material",
+      "name": "aspecto_agua",
+      "position": [
+        0,
+        360
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "color": [
+          0.84,
+          0.95,
+          0.97
+        ],
+        "roughness": 0.05,
+        "glass": 1.0
+      }
+    },
+    {
+      "id": 17,
+      "type": "merge",
+      "name": "todo",
+      "position": [
+        0,
+        480
+      ],
+      "inputs": [
+        15,
+        16
+      ],
+      "params": {}
+    },
+    {
+      "id": 18,
+      "type": "scene",
+      "name": "luz",
+      "position": [
+        0,
+        600
+      ],
+      "inputs": [
+        17
+      ],
+      "params": {
+        "use_camera": true,
+        "camera": [
+          3.2,
+          3.6,
+          5.4
+        ],
+        "target": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 38.0
+      }
+    }
+  ]
+}

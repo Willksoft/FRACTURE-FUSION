@@ -375,7 +375,12 @@ RigidWorld::~RigidWorld() {
     }
 }
 
-void RigidWorld::step(double seconds, const Eigen::Isometry3f& obstacle) {
+float RigidWorld::mass(int32_t piece) const {
+    const auto& shape = impl_->shapes[size_t(piece)];
+    return shape ? shape->GetMassProperties().mMass : 0;
+}
+
+void RigidWorld::step(double seconds, const Eigen::Isometry3f& obstacle, const Forces& forces) {
     Impl& w = *impl_;
     auto& interface = w.physics.GetBodyInterface();
     const auto dt = float(seconds / w.settings.substeps);
@@ -394,6 +399,17 @@ void RigidWorld::step(double seconds, const Eigen::Isometry3f& obstacle) {
             const float t = float(i) / float(w.settings.substeps);
             interface.MoveKinematic(w.obstacle, JPH::RVec3(toJolt(Vec3(from + (obstacle.translation() - from) * t))),
                                     toJolt(turn.slerp(t, goal).normalized()), dt);
+        }
+        if (forces) {
+            std::vector<Push> pushes;
+            forces(state(), pushes);
+            std::vector<JPH::BodyID> bodyOf(w.pieces.size());
+            for (const auto& [id, g] : w.groups)
+                for (int32_t p : g.pieces)
+                    if (!g.fixed) bodyOf[size_t(p)] = g.body;
+            for (const Push& p : pushes)
+                if (const JPH::BodyID body = bodyOf[size_t(p.piece)]; !body.IsInvalid())
+                    interface.AddForce(body, toJolt(p.force), JPH::RVec3(toJolt(p.at)), JPH::EActivation::Activate);
         }
         for (auto& [id, g] : w.groups)
             if (g.glued && !g.fixed) interface.GetLinearAndAngularVelocity(g.body, g.velocity, g.spin);

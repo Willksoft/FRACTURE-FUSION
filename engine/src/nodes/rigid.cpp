@@ -1,4 +1,6 @@
+#include "ff/inside.h"
 #include "ff/mesh_ops.h"
+#include "ff/nearest.h"
 #include "nodes/nodes.h"
 #include "parallel.h"
 #include "physics/rigid_world.h"
@@ -98,7 +100,8 @@ public:
         }
         Eigen::Isometry3f move = Eigen::Isometry3f::Identity();
         if (c.hasInput(1)) move = rigidFit(obstacle_.positions(), c.input(1).positions());
-        world_->step(c.frameSeconds(), move);
+        if (c.hasInput(2) && c.input(2).primCount() > 0) world_->step(c.frameSeconds(), move, water(c));
+        else world_->step(c.frameSeconds(), move);
         frames_.push_back(world_->state());
     }
 
@@ -121,6 +124,52 @@ public:
     }
 
 private:
+    /// Empuje del agua: cada pieza se mira en 27 sitios, y los que están
+    /// sumergidos pesan menos y se dejan llevar por la corriente.
+    RigidWorld::Forces water(CookContext& c) {
+        const Geometry& liquid = c.input(2);
+        TriMesh mesh = triangulate(liquid);
+        if (!isClosed(mesh.tris)) throw CookError("El agua tiene que ser un objeto cerrado, como el del nodo Líquido o una caja");
+        const auto inside = std::make_shared<const InsideTester>(std::move(mesh));
+        const auto surface = std::make_shared<const Nearest>(liquid);
+        const auto flow = liquid.points.find<Vec3>(attr::velocity) ? *liquid.points.find<Vec3>(attr::velocity) : std::vector<Vec3>{};
+        if (boxes_.empty()) {
+            boxes_.resize(rest_.size());
+            for (size_t i = 0; i < pieceOf_.size(); ++i)
+                boxes_[size_t(pieceOf_[i])].expand(start_.positions()[i] - rest_[size_t(pieceOf_[i])].position);
+        }
+        const auto density = float(c.getFloat("density")), fluid = float(c.getFloat("water_density"));
+        const auto drag = float(c.getFloat("water_drag")), most = float(0.5 * c.getInt("substeps") / c.frameSeconds());
+        const Vec3 gravity = c.getVec3("gravity");
+        const Bounds reach = liquid.bounds();
+        return [=, this](const std::vector<PieceState>& now, std::vector<RigidWorld::Push>& pushes) {
+            std::vector<std::vector<RigidWorld::Push>> found(now.size());
+            parallelFor(now.size(), 8, [&](size_t p) {
+                const Bounds& box = boxes_[p];
+                const float mass = world_->mass(int32_t(p)) / 27, radius = box.size().norm() / 2 + box.center().norm();
+                if (!(mass > 0)) return;
+                if (((reach.min.array() - radius) > now[p].position.array()).any() ||
+                    ((reach.max.array() + radius) < now[p].position.array()).any()) return;
+                for (int k = 0; k < 27; ++k) {
+                    const Vec3 spot(float(k % 3) - 1, float(k / 3 % 3) - 1, float(k / 9) - 1);
+                    const Vec3 arm = now[p].rotation * Vec3(box.center() + box.size().cwiseProduct(spot) / 3);
+                    const Vec3 at = now[p].position + arm;
+                    if (!inside->contains(at.cast<double>())) continue;
+                    Vec3 stream = Vec3::Zero();
+                    if (!flow.empty())
+                        if (const auto s = surface->surface(at); s.prim >= 0)
+                            for (int j = 0; j < 3; ++j) stream += flow[size_t(s.points[size_t(j)])] * s.weights[j];
+                    const Vec3 speed = now[p].velocity + now[p].spin.cross(arm);
+                    // El freno no puede pasarse de largo en un solo paso.
+                    const float grip = std::min(drag * fluid / density, most);
+                    found[p].push_back({int32_t(p), -gravity * (mass * fluid / density) + (stream - speed) * (mass * grip), at});
+                }
+            });
+            for (const auto& list : found) pushes.insert(pushes.end(), list.begin(), list.end());
+        };
+    }
+
+    std::vector<Bounds> boxes_;
     Geometry start_, obstacle_;
     int startFrame_;
     std::vector<int32_t> pieceOf_;
@@ -163,7 +212,7 @@ void registerRigid(Registry& registry) {
         {.id = "rigid_bodies", .label = "Cuerpos rígidos", .category = category::simulate,
          .description = "Hace caer y chocar las piezas. Con resistencia, las piezas de una fractura siguen pegadas "
                         "hasta que un golpe las separa. Pulsa Reproducir para verlo.",
-         .inputs = {{"Piezas"}, {"Obstáculos", true}},
+         .inputs = {{"Piezas"}, {"Obstáculos", true}, {"Agua", true}},
          .params = {ParamSpec::real("strength", "Resistencia", 0, 0, 100).limits(0, 1e6)
                         .tip("Golpe que aguantan las uniones entre piezas. Con 0 están sueltas desde el principio."),
                     ParamSpec::real("spread", "Propagación", 0.5, 0, 1).limits(0, 0.98)
@@ -176,6 +225,9 @@ void registerRigid(Registry& registry) {
                     ParamSpec::real("density", "Densidad (kg/m³)", 1000, 100, 8000).limits(1, 1e5),
                     ParamSpec::real("friction", "Rozamiento", 0.6, 0, 1).limits(0, 10),
                     ParamSpec::real("bounce", "Rebote", 0.1, 0, 1).limits(0, 1),
+                    ParamSpec::real("water_density", "Densidad del agua (kg/m³)", 1000, 100, 3000).limits(0, 1e5)
+                        .tip("Solo con algo en «Agua». Lo que sea menos denso, flota."),
+                    ParamSpec::real("water_drag", "Freno del agua", 2, 0, 10).limits(0, 1000),
                     ParamSpec::integer("start_frame", "Empieza en el fotograma", 1, 1, 100).limits(1, 1e6),
                     ParamSpec::integer("substeps", "Precisión", 4, 1, 20).limits(1, 100)
                         .tip("Pasos de cálculo por fotograma. Súbelo si algo atraviesa lo que no debe.")},

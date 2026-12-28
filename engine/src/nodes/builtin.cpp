@@ -14,6 +14,7 @@ Registry& shared() {
         nodes::registerSubdivide(r);
         nodes::registerReduce(r);
         nodes::registerExpression(r);
+        nodes::registerSoft(r);
         nodes::registerBoolean(r);
         nodes::registerCurves(r);
         nodes::registerLSystem(r);
