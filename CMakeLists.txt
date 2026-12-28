@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.25)
 project(FractureFusion VERSION 0.1.0 LANGUAGES CXX)
 
 option(FF_BUILD_APP "Compila la aplicación con ventana (requiere Qt 6)" ON)
@@ -26,6 +26,25 @@ endif()
 find_package(Eigen3 REQUIRED NO_MODULE)  # 3.4 o posterior
 find_package(TBB REQUIRED CONFIG)
 find_package(nlohmann_json 3.11 REQUIRED)
+
+# Motor de física. Se descarga su código y se compila con el resto. Sin
+# instrucciones AVX, para que funcione también en procesadores antiguos.
+include(FetchContent)
+function(ff_add_jolt)
+  foreach(option USE_AVX USE_AVX2 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD OVERRIDE_CXX_FLAGS ENABLE_ALL_WARNINGS
+                 INTERPROCEDURAL_OPTIMIZATION DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE
+                 ENABLE_OBJECT_STREAM GENERATE_DEBUG_SYMBOLS FLOATING_POINT_EXCEPTIONS_ENABLED
+                 USE_STATIC_MSVC_RUNTIME_LIBRARY ENABLE_INSTALL)
+    set(${option} OFF)
+  endforeach()
+  set(CROSS_PLATFORM_DETERMINISTIC ON)
+  FetchContent_Declare(jolt
+    URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.3.0.tar.gz
+    URL_HASH SHA256=e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918
+    SOURCE_SUBDIR Build SYSTEM)
+  FetchContent_MakeAvailable(jolt)
+endfunction()
+ff_add_jolt()
 
 add_subdirectory(engine)
 add_subdirectory(render)

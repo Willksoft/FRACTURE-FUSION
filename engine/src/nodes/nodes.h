@@ -14,11 +14,16 @@ void registerScatter(Registry& registry);
 void registerFracture(Registry& registry);
 void registerExplode(Registry& registry);
 void registerMerge(Registry& registry);
+void registerRigid(Registry& registry);
+
+/// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
+std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);
 
 namespace category {
 inline constexpr const char* create = "Crear";
 inline constexpr const char* modify = "Modificar";
 inline constexpr const char* destroy = "Destruir";
+inline constexpr const char* simulate = "Simular";
 inline constexpr const char* organize = "Organizar";
 inline constexpr const char* files = "Archivos";
 }  // namespace category

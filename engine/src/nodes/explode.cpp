@@ -4,9 +4,7 @@
 #include <algorithm>
 
 namespace ff::nodes {
-namespace {
 
-/// Usa las piezas de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& g, int32_t& count) {
     if (const auto* pieces = g.points.find<int32_t>(attr::piece)) {
         const auto [lo, hi] = std::minmax_element(pieces->begin(), pieces->end());
@@ -19,6 +17,8 @@ std::vector<int32_t> pieceOfPoint(const Geometry& g, int32_t& count) {
     count = parts.count;
     return std::move(parts.ofPoint);
 }
+
+namespace {
 
 Geometry explode(CookContext& c) {
     Geometry g = c.input(0);

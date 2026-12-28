@@ -9,6 +9,7 @@ namespace attr {
 inline constexpr std::string_view position = "P";     ///< Vec3 por punto
 inline constexpr std::string_view piece = "piece";    ///< int por punto y por cara
 inline constexpr std::string_view inside = "inside";  ///< int por cara: 1 si la creó un corte
+inline constexpr std::string_view velocity = "v";     ///< Vec3 por punto, en metros por segundo
 }  // namespace attr
 
 /// Geometría que viaja entre nodos: puntos, caras poligonales y sus atributos.
