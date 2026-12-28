@@ -8,7 +8,6 @@
 #include <QPainter>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QStyle>
 #include <QToolButton>
 
 #include <algorithm>
@@ -17,6 +16,28 @@
 namespace ff {
 namespace {
 constexpr double kMargin = 12;
+
+enum class Symbol { Start, Play, Pause };
+
+/// Los iconos del sistema son negros y no se ven sobre el fondo oscuro.
+QIcon icon(Symbol symbol) {
+    QPixmap image(64, 64);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(theme::text);
+    if (symbol == Symbol::Play) p.drawPolygon(QPolygonF({{16, 8}, {56, 32}, {16, 56}}));
+    if (symbol == Symbol::Pause) {
+        p.drawRect(14, 10, 12, 44);
+        p.drawRect(38, 10, 12, 44);
+    }
+    if (symbol == Symbol::Start) {
+        p.drawRect(10, 10, 8, 44);
+        p.drawPolygon(QPolygonF({{54, 10}, {22, 32}, {54, 54}}));
+    }
+    return image;
+}
 }
 
 TimelineRuler::TimelineRuler(QWidget* parent) : QWidget(parent) {
@@ -79,10 +100,10 @@ void TimelineRuler::mouseMoveEvent(QMouseEvent* event) {
 }
 
 TimelineBar::TimelineBar(QWidget* parent) : QWidget(parent) {
-    const auto button = [&](const char* name, QStyle::StandardPixmap icon, const QString& tip) {
+    const auto button = [&](const char* name, Symbol symbol, const QString& tip) {
         auto* b = new QToolButton;
         b->setObjectName(name);
-        b->setIcon(style()->standardIcon(icon));
+        b->setIcon(icon(symbol));
         b->setToolTip(tip);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -98,8 +119,8 @@ TimelineBar::TimelineBar(QWidget* parent) : QWidget(parent) {
         box->setToolTip(tip);
         return box;
     };
-    auto* start = button("timeline.start", QStyle::SP_MediaSkipBackward, tr("Ir al principio"));
-    play_ = button("timeline.play", QStyle::SP_MediaPlay, tr("Reproducir o parar (Espacio)"));
+    auto* start = button("timeline.start", Symbol::Start, tr("Ir al principio"));
+    play_ = button("timeline.play", Symbol::Play, tr("Reproducir o parar (Espacio)"));
     ruler_ = new TimelineRuler;
     current_ = number("timeline.frame", 1, 100000, tr("Fotograma actual"));
     last_ = number("timeline.last", 1, 100000, tr("Último fotograma"));
@@ -147,7 +168,7 @@ void TimelineBar::setFrame(int frame) {
 void TimelineBar::setPlaying(bool on) {
     if (on == playing_) return;
     playing_ = on;
-    play_->setIcon(style()->standardIcon(on ? QStyle::SP_MediaPause : QStyle::SP_MediaPlay));
+    play_->setIcon(icon(on ? Symbol::Pause : Symbol::Play));
     if (on) timer_.start(1000 / fps_->value());
     else timer_.stop();
 }
