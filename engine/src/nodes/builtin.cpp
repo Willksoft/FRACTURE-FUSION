@@ -13,6 +13,8 @@ const Registry& Registry::builtin() {
         nodes::registerExplode(r);
         nodes::registerRigid(r);
         nodes::registerParticles(r);
+        nodes::registerGas(r);
+        nodes::registerLiquid(r);
         nodes::registerMerge(r);
         nodes::registerObj(r);
         return r;

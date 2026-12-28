@@ -1,0 +1,180 @@
+{
+  "format": "fracture-fusion",
+  "version": 2,
+  "display": 7,
+  "timeline": {
+    "last": 96,
+    "fps": 24
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "sphere",
+      "name": "brasas",
+      "position": [
+        0,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "radius": 0.45,
+        "center": [
+          0,
+          0.35,
+          0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "smoke",
+      "name": "fuego",
+      "position": [
+        0,
+        130
+      ],
+      "inputs": [
+        1,
+        0
+      ],
+      "params": {
+        "resolution": 72,
+        "center": [
+          0,
+          1.8,
+          0
+        ],
+        "size": [
+          2.4,
+          3.6,
+          2.4
+        ],
+        "smoke": 0.1,
+        "fire": 1.0,
+        "rise": 9,
+        "swirl": 0.4,
+        "cooling": 2.2,
+        "soot": 0.9,
+        "fade": 0.4,
+        "uneven": 1.0,
+        "color": [
+          0.35,
+          0.33,
+          0.32
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "particles",
+      "name": "chispas",
+      "position": [
+        240,
+        130
+      ],
+      "inputs": [
+        1,
+        0
+      ],
+      "params": {
+        "rate": 60,
+        "velocity": [
+          0,
+          2.5,
+          0
+        ],
+        "spread": 1.2,
+        "size": 0.02,
+        "life": 1.6,
+        "gravity": [
+          0,
+          1.5,
+          0
+        ],
+        "turbulence": 3,
+        "drag": 1.5
+      }
+    },
+    {
+      "id": 4,
+      "type": "box",
+      "name": "tronco",
+      "position": [
+        -240,
+        0
+      ],
+      "inputs": [],
+      "params": {
+        "size": [
+          0.2,
+          1.5,
+          0.2
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "transform",
+      "name": "tronco_a",
+      "position": [
+        -300,
+        130
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "rotate": [
+          0,
+          30,
+          82
+        ],
+        "translate": [
+          0,
+          0.13,
+          0.1
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "transform",
+      "name": "tronco_b",
+      "position": [
+        -160,
+        130
+      ],
+      "inputs": [
+        4
+      ],
+      "params": {
+        "rotate": [
+          0,
+          -70,
+          80
+        ],
+        "translate": [
+          0.05,
+          0.3,
+          0
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "merge",
+      "name": "escena",
+      "position": [
+        0,
+        280
+      ],
+      "inputs": [
+        5,
+        6,
+        2,
+        3
+      ],
+      "params": {}
+    }
+  ]
+}

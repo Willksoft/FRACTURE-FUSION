@@ -16,6 +16,7 @@ static_assert(sizeof(RenderVertex) == 24);
 /// Geometría preparada para la GPU.
 struct RenderMesh {
     std::vector<RenderVertex> triangles, lines, points;
+    std::vector<std::shared_ptr<const Volume>> volumes;
     Bounds bounds;
 };
 

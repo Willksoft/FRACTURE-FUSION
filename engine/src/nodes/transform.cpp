@@ -1,6 +1,7 @@
 #include "nodes/nodes.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ff::nodes {
 namespace {
@@ -15,6 +16,20 @@ Geometry transform(CookContext& c) {
                                     AngleAxisd(angles.x(), Vec3d::UnitX())).toRotationMatrix() * scale.asDiagonal();
     for (Vec3& p : g.editPositions())
         p = (linear * (p.cast<double>() - pivot) + pivot + move).cast<float>();
+
+    // La rejilla del humo no se puede girar ni estirar: solo se mueve y cambia de tamaño entera.
+    const Eigen::Matrix3d even = linear(0, 0) * Eigen::Matrix3d::Identity();
+    if (!g.volumes.empty() && (linear(0, 0) <= 0 || !linear.isApprox(even, 1e-6)))
+        c.warn("El humo solo se puede mover y escalar por igual en los tres ejes; el giro se ha ignorado");
+    const double size = std::cbrt(std::abs(linear.determinant()));
+    for (auto& v : g.volumes) {
+        auto moved = std::make_shared<Volume>(*v);
+        const Vec3d half = v->extent().cast<double>() / 2, center = v->origin.cast<double>() + half;
+        moved->voxel = float(v->voxel * size);
+        moved->origin = (linear * (center - pivot) + pivot + move - half * size).cast<float>();
+        moved->opacity = size > 0 ? float(v->opacity / size) : 0;
+        v = std::move(moved);
+    }
 
     if (linear.determinant() < 0) {
         // Una escala negativa refleja el objeto: se invierte cada cara para que siga mirando hacia fuera.

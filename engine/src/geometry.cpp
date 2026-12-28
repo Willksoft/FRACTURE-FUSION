@@ -60,17 +60,24 @@ void Geometry::append(const Geometry& other) {
     for (int32_t v : incoming->vertices) merged.vertices.push_back(pointOffset + v);
     points.append(other.points);
     prims.append(other.prims);
+    volumes.insert(volumes.end(), other.volumes.begin(), other.volumes.end());
     topology_ = std::make_shared<const Topology>(std::move(merged));
 }
 
 Bounds Geometry::bounds() const {
     Bounds b;
     for (const Vec3& p : positions()) b.expand(p);
+    for (const auto& v : volumes) {
+        b.expand(v->origin);
+        b.expand(v->origin + v->extent());
+    }
     return b;
 }
 
 size_t Geometry::byteSize() const {
-    return points.byteSize() + prims.byteSize() + detail.byteSize() +
+    size_t smoke = 0;
+    for (const auto& v : volumes) smoke += v->byteSize();
+    return smoke + points.byteSize() + prims.byteSize() + detail.byteSize() +
            (topology_->starts.size() + topology_->vertices.size()) * sizeof(int32_t);
 }
 

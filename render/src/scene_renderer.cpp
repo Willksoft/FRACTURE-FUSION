@@ -1,6 +1,7 @@
 #include "ff/render/scene_renderer.h"
 
 #include "gpu_buffer.h"
+#include "volume_texture.h"
 
 #include "background_frag.h"
 #include "background_vert.h"
@@ -10,6 +11,8 @@
 #include "mesh_vert.h"
 #include "point_frag.h"
 #include "point_vert.h"
+#include "volume_frag.h"
+#include "volume_vert.h"
 
 #include <algorithm>
 #include <array>
@@ -36,6 +39,8 @@ template <size_t N>
 std::span<const uint32_t> code(const uint32_t (&words)[N]) {
     return {words, N};
 }
+
+enum class Blend { None, Alpha, Premultiplied };
 
 std::vector<RenderVertex> gridLines() {
     std::vector<RenderVertex> lines;
@@ -66,15 +71,84 @@ struct SceneRenderer::Impl {
     VulkanDevice device;
     ImmediateCommands commands;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline background = VK_NULL_HANDLE, mesh = VK_NULL_HANDLE, lines = VK_NULL_HANDLE, points = VK_NULL_HANDLE;
+    VkPipeline background = VK_NULL_HANDLE, mesh = VK_NULL_HANDLE, lines = VK_NULL_HANDLE, points = VK_NULL_HANDLE, smoke = VK_NULL_HANDLE;
+    VkPipelineLayout smokeLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;
+    std::vector<std::unique_ptr<VolumeTexture>> volumes;
     GpuBuffer gridBuffer, meshBuffer;
     uint32_t gridCount = 0, triangleVertices = 0, lineVertices = 0, pointVertices = 0;
     float pointSize = 1, maxPointSize = 1;
 
     explicit Impl(const VulkanDevice& d) : device(d), commands(device) {}
     ~Impl() {
-        for (VkPipeline p : {background, mesh, lines, points}) device.api.vkDestroyPipeline(device.device, p, nullptr);
+        const auto& vk = device.api;
+        vk.vkDestroyDescriptorPool(device.device, pool, nullptr);
+        vk.vkDestroySampler(device.device, sampler, nullptr);
+        vk.vkDestroyPipelineLayout(device.device, smokeLayout, nullptr);
+        vk.vkDestroyDescriptorSetLayout(device.device, setLayout, nullptr);
+        for (VkPipeline p : {background, mesh, lines, points, smoke}) device.api.vkDestroyPipeline(device.device, p, nullptr);
         device.api.vkDestroyPipelineLayout(device.device, layout, nullptr);
+    }
+
+    void prepareSmoke(const VkPushConstantRange& range) {
+        const auto& vk = device.api;
+        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+        bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set.bindingCount = uint32_t(bindings.size());
+        set.pBindings = bindings.data();
+        checkVulkan(vk.vkCreateDescriptorSetLayout(device.device, &set, nullptr, &setLayout), "preparar el humo");
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.setLayoutCount = 1;
+        info.pSetLayouts = &setLayout;
+        info.pushConstantRangeCount = 1;
+        info.pPushConstantRanges = &range;
+        checkVulkan(vk.vkCreatePipelineLayout(device.device, &info, nullptr, &smokeLayout), "preparar el humo");
+        VkSamplerCreateInfo filter{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        filter.magFilter = filter.minFilter = VK_FILTER_LINEAR;
+        filter.addressModeU = filter.addressModeV = filter.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        checkVulkan(vk.vkCreateSampler(device.device, &filter, nullptr, &sampler), "preparar el humo");
+    }
+
+    void setVolumes(const std::vector<std::shared_ptr<const Volume>>& shown) {
+        const auto& vk = device.api;
+        volumes.clear();
+        vk.vkDestroyDescriptorPool(device.device, pool, nullptr);
+        pool = VK_NULL_HANDLE;
+        if (shown.empty()) return;
+        const auto count = uint32_t(shown.size());
+        const std::array<VkDescriptorPoolSize, 2> sizes{{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count},
+                                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}}};
+        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        info.maxSets = count;
+        info.poolSizeCount = uint32_t(sizes.size());
+        info.pPoolSizes = sizes.data();
+        checkVulkan(vk.vkCreateDescriptorPool(device.device, &info, nullptr, &pool), "preparar el humo");
+        for (const auto& v : shown) {
+            auto texture = std::make_unique<VolumeTexture>(device, commands, *v);
+            VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            allocation.descriptorPool = pool;
+            allocation.descriptorSetCount = 1;
+            allocation.pSetLayouts = &setLayout;
+            checkVulkan(vk.vkAllocateDescriptorSets(device.device, &allocation, &texture->set), "preparar el humo");
+            const VkDescriptorImageInfo image{sampler, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            const VkDescriptorBufferInfo buffer{texture->data.buffer, 0, VK_WHOLE_SIZE};
+            std::array<VkWriteDescriptorSet, 2> writes{};
+            for (uint32_t i = 0; i < 2; ++i) {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = texture->set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = sizes[i].type;
+            }
+            writes[0].pImageInfo = &image;
+            writes[1].pBufferInfo = &buffer;
+            vk.vkUpdateDescriptorSets(device.device, uint32_t(writes.size()), writes.data(), 0, nullptr);
+            volumes.push_back(std::move(texture));
+        }
     }
 
     GpuBuffer upload(std::initializer_list<std::span<const RenderVertex>> parts) {
@@ -111,7 +185,8 @@ struct SceneRenderer::Impl {
 
     VkPipeline makePipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, std::span<const uint32_t> vertexCode,
                             std::span<const uint32_t> fragmentCode, VkPrimitiveTopology topology, bool usesVertices,
-                            bool writesDepth, bool blends, VkFormat secondFormat = VK_FORMAT_R16G16B16A16_SNORM) {
+                            bool writesDepth, Blend blends, VkFormat secondFormat = VK_FORMAT_R16G16B16A16_SNORM,
+                            VkPipelineLayout pipelineLayout = VK_NULL_HANDLE) {
         const auto& vk = device.api;
         std::array<VkShaderModule, 2> modules{};
         const auto cleanUp = [&] {
@@ -157,13 +232,13 @@ struct SceneRenderer::Impl {
         VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         multisample.rasterizationSamples = samples;
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        depth.depthTestEnable = usesVertices;
+        depth.depthTestEnable = usesVertices || pipelineLayout;
         depth.depthWriteEnable = writesDepth;
         depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        blend.blendEnable = blends;
-        blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.blendEnable = blends != Blend::None;
+        blend.srcColorBlendFactor = blends == Blend::Premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -186,7 +261,7 @@ struct SceneRenderer::Impl {
         info.pDepthStencilState = &depth;
         info.pColorBlendState = &blending;
         info.pDynamicState = &dynamic;
-        info.layout = layout;
+        info.layout = pipelineLayout ? pipelineLayout : layout;
         info.renderPass = renderPass;
         VkPipeline pipeline = VK_NULL_HANDLE;
         const VkResult result = vk.vkCreateGraphicsPipelines(device.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
@@ -206,13 +281,16 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
     checkVulkan(device.api.vkCreatePipelineLayout(device.device, &info, nullptr, &s.layout), "preparar el dibujo");
 
     s.background = s.makePipeline(renderPass, samples, code(background_vert), code(background_frag),
-                                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, false);
+                                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, Blend::None);
     s.mesh = s.makePipeline(renderPass, samples, code(mesh_vert), code(mesh_frag),
-                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true, true, false);
+                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true, true, Blend::None);
     s.lines = s.makePipeline(renderPass, samples, code(line_vert), code(line_frag),
-                             VK_PRIMITIVE_TOPOLOGY_LINE_LIST, true, false, true);
+                             VK_PRIMITIVE_TOPOLOGY_LINE_LIST, true, false, Blend::Alpha);
     s.points = s.makePipeline(renderPass, samples, code(point_vert), code(point_frag),
-                              VK_PRIMITIVE_TOPOLOGY_POINT_LIST, true, true, false, VK_FORMAT_R32_SFLOAT);
+                              VK_PRIMITIVE_TOPOLOGY_POINT_LIST, true, true, Blend::None, VK_FORMAT_R32_SFLOAT);
+    s.prepareSmoke(range);
+    s.smoke = s.makePipeline(renderPass, samples, code(volume_vert), code(volume_frag), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                             false, false, Blend::Premultiplied, VK_FORMAT_R16G16B16A16_SNORM, s.smokeLayout);
     if (device.largePoints) {
         VkPhysicalDeviceProperties properties;
         device.api.vkGetPhysicalDeviceProperties(device.physical, &properties);
@@ -237,6 +315,7 @@ void SceneRenderer::setMesh(const RenderMesh& mesh) {
     s.triangleVertices = uint32_t(mesh.triangles.size());
     s.lineVertices = uint32_t(mesh.lines.size());
     s.pointVertices = uint32_t(mesh.points.size());
+    s.setVolumes(mesh.volumes);
 }
 
 void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCamera& camera, const ViewOptions& options) {
@@ -278,6 +357,17 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
     if (options.grid) draw(s.lines, s.gridBuffer.buffer, s.gridCount, 0, 0);
     if (options.wireframe && s.lineVertices)
         draw(s.lines, s.meshBuffer.buffer, s.lineVertices, s.triangleVertices, kLinePull);
+    std::vector<const VolumeTexture*> order;
+    for (const auto& v : s.volumes) order.push_back(v.get());
+    std::sort(order.begin(), order.end(), [&](const VolumeTexture* a, const VolumeTexture* b) {
+        return (a->center - eye).squaredNorm() > (b->center - eye).squaredNorm();
+    });
+    for (const VolumeTexture* v : order) {
+        vk.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.smoke);
+        vk.vkCmdPushConstants(cmd, s.smokeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+        vk.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.smokeLayout, 0, 1, &v->set, 0, nullptr);
+        vk.vkCmdDraw(cmd, v->slices * 6, 1, 0, 0);
+    }
 }
 
 }  // namespace ff

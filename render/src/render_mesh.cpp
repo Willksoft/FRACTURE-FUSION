@@ -52,6 +52,8 @@ RenderVertex makeVertex(const Vec3& p, const Vec3& n, const Color& c) {
 
 RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) {
     RenderMesh out;
+    out.volumes = g.volumes;
+    out.bounds = g.bounds();
     const auto& points = g.positions();
     const auto* pieces = g.prims.find<int32_t>(attr::piece);
     const auto* insides = g.prims.find<int32_t>(attr::inside);
@@ -131,7 +133,6 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
 
     std::vector<int32_t> loose;
     for (size_t i = 0; i < points.size(); ++i) {
-        out.bounds.expand(points[i]);
         if (firstPrim[i] == firstPrim[i + 1])
             loose.push_back(int32_t(i));
     }

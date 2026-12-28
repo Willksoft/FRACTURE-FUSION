@@ -220,3 +220,43 @@ TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {
     }
     for (const auto& message : renderer->validationMessages()) FAIL_CHECK(message);
 }
+
+TEST_CASE("el humo tapa lo de detrás y el fuego brilla", "[render]") {
+    NEEDS_VULKAN();
+    const auto cloud = [](float density, uint8_t heat) {
+        Volume v;
+        v.size = {16, 16, 16};
+        v.voxel = 0.125f;
+        v.origin = Vec3::Constant(-1);
+        v.density.assign(4096, 65535);
+        v.heat.assign(4096, heat);
+        v.densityScale = density;
+        v.color = Vec3(1, 1, 1);
+        Geometry g;
+        g.volumes = {std::make_shared<Volume>(v)};
+        return buildRenderMesh(g);
+    };
+    OrbitCamera camera;
+    const RenderMesh thick = cloud(5, 0), thin = cloud(0, 0), hot = cloud(0, 255);
+    CHECK(thick.bounds.size().isApprox(Vec3::Constant(2)));
+    camera.frame(thick.bounds, 1);
+    const ViewOptions plain{false, false};
+    const Image empty = renderer->render(RenderMesh{}, camera, 64, 64, plain), smoke = renderer->render(thick, camera, 64, 64, plain),
+                nothing = renderer->render(thin, camera, 64, 64, plain), fire = renderer->render(hot, camera, 64, 64, plain);
+    CHECK(smoke.pixel(32, 32)[1] > empty.pixel(32, 32)[1] + 40);
+    CHECK(sameColor(smoke.pixel(1, 1), empty.pixel(1, 1), 2));
+    CHECK(nothing.rgba == empty.rgba);
+    CHECK(fire.pixel(32, 32)[0] > 240);
+    // Un objeto delante no queda tapado; uno detrás, sí.
+    const auto wallAt = [&](float side) {
+        Bench b;
+        const Vec3 toCamera = camera.position().normalized();
+        RenderMesh m = buildRenderMesh(b.geometry(b.add("box", {{"center", Vec3(toCamera * side)}, {"size", Vec3(0.5f, 0.5f, 0.5f)}})));
+        const Image alone = renderer->render(m, camera, 64, 64, plain);
+        m.volumes = thick.volumes;
+        return sameColor(renderer->render(m, camera, 64, 64, plain).pixel(32, 32), alone.pixel(32, 32), 3);
+    };
+    CHECK(wallAt(2.3f));
+    CHECK_FALSE(wallAt(-2.3f));
+    for (const auto& m : renderer->validationMessages()) FAIL_CHECK(m);
+}
