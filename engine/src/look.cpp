@@ -7,7 +7,12 @@ namespace {
 
 constexpr std::string_view kOwn = "material", kRoughness = "roughness", kMetal = "metal", kEmission = "emission", kGlass = "glass";
 
-float valueOr(const std::vector<float>* column, size_t row, float other) { return column ? (*column)[row] : other; }
+/// Un valor imposible, como la división por cero de un código, cuenta como el mínimo.
+float valueOr(const std::vector<float>* column, size_t row, float other, float most = 1) {
+    if (!column) return other;
+    const float v = (*column)[row];
+    return v > 0 ? std::min(v, most) : 0;
+}
 
 }  // namespace
 
@@ -22,7 +27,7 @@ bool Materials::Columns::read(size_t row, Material& out) const {
     if (color) out.color = (*color)[row].cwiseMax(0.f).cwiseMin(1.f);
     out.roughness = valueOr(roughness, row, out.roughness);
     out.metal = valueOr(metal, row, 0);
-    out.emission = valueOr(emission, row, 0);
+    out.emission = valueOr(emission, row, 0, 1e5f);
     out.glass = valueOr(glass, row, 0);
     return true;
 }

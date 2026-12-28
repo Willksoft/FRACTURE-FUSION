@@ -1,6 +1,7 @@
 # Proceso que ejecuta el código Python de los nodos. El programa le envía cada
 # petición por la entrada estándar y recibe la respuesta por la salida.
 import array
+import builtins
 import io
 import json
 import os
@@ -21,6 +22,31 @@ _null = os.open(os.devnull, os.O_RDWR)
 os.dup2(_null, 0)
 os.dup2(_null, 1)
 sys.stdin = io.StringIO()
+
+
+def _seed_numpy():
+    seed = getattr(sys.modules.get("numpy.random"), "seed", None)
+    if seed:
+        seed(0)
+    return bool(seed)
+
+
+def _import(*args, **kwargs):
+    # NumPy se inicia al azar: se fija en cuanto el código lo importa.
+    global _seeded
+    module = _real_import(*args, **kwargs)
+    if not _seeded:
+        _seeded = _seed_numpy()
+    return module
+
+
+_seeded = False
+_real_import = builtins.__import__
+builtins.__import__ = _import
+
+# Atributos que el programa espera de un tipo concreto, se escriban como se escriban.
+_REAL = {"size", "age", "roughness", "metal", "emission", "glass"}
+_WHOLE = {"piece", "inside", "material"}
 
 
 class Vectors:
@@ -68,9 +94,12 @@ def _three(v):
     return float(x), float(y), float(z)
 
 
-def _column(values, count):
-    if isinstance(values, (Vectors, array.array)):
-        column = values
+def _column(name, values, count):
+    # Siempre una copia: cambiar el origen después no debe cambiar el atributo.
+    if isinstance(values, Vectors):
+        column = Vectors(array.array("f", values.data))
+    elif isinstance(values, array.array):
+        column = array.array(values.typecode, values)
     else:
         if isinstance(values, (int, float)):
             values = [values] * count
@@ -83,8 +112,11 @@ def _column(values, count):
             column = array.array("i", values)
         else:
             column = array.array("f", values)
-    if isinstance(column, array.array) and column.typecode not in "fi":
-        column = array.array("f", column)
+    if isinstance(column, array.array):
+        if name in _WHOLE:
+            column = array.array("i", (int(v) for v in column))
+        elif column.typecode not in "fi" or name in _REAL:
+            column = array.array("f", column)
     if len(column) != count:
         raise ValueError("hacen falta %d valores y hay %d" % (count, len(column)))
     return column
@@ -110,7 +142,7 @@ class Attributes:
         return self._columns[name]
 
     def __setitem__(self, name, values):
-        self._columns[str(name)] = _column(values, self._count())
+        self._columns[str(name)] = _column(str(name), values, self._count())
 
     def __delitem__(self, name):
         del self._columns[name]
@@ -140,7 +172,7 @@ class Geometry:
         self.point = Attributes(self, lambda: len(self._points))
         self.prim = Attributes(self, lambda: len(self.starts) - 1)
         self.detail = Attributes(self, lambda: 1)
-        self.volumes = False
+        self.volumes = ()  # entradas de las que viene el humo
 
     @property
     def points(self):
@@ -149,7 +181,7 @@ class Geometry:
 
     @points.setter
     def points(self, values):
-        new = values if isinstance(values, Vectors) else Vectors(values.tolist() if hasattr(values, "tolist") else values)
+        new = Vectors(array.array("f", values.data)) if isinstance(values, Vectors) else Vectors(values.tolist() if hasattr(values, "tolist") else values)
         if len(new) != len(self._points) and (self.point._columns or len(self.vertices)):
             raise ValueError("hay %d puntos y se dan %d; usa geo.clear() para empezar de cero" % (len(self._points), len(new)))
         self._points = new
@@ -190,11 +222,11 @@ def _read(n):
     return data
 
 
-def _load(header):
+def _load(header, index):
     if header is None:
         return None
     g = Geometry()
-    g.volumes = header["volumes"]
+    g.volumes = (index,) if header["volumes"] else ()
     for table, name, kind, count in header["columns"]:
         raw = array.array("i" if kind == "i" else "f")
         raw.frombytes(_read(4 * count))
@@ -212,7 +244,12 @@ def _dump(g):
 
     def put(table, name, c):
         raw = c.data if isinstance(c, Vectors) else c
-        columns.append([table, name, "v" if isinstance(c, Vectors) else c.typecode, len(raw)])
+        if isinstance(c, Vectors) and len(raw) % 3:
+            raise ValueError("«%s» no tiene tres números por elemento" % name)
+        kind = "i" if table == "topology" or (raw is c and c.typecode == "i") else "f"
+        if raw.typecode != kind:
+            raw = array.array(kind, raw)
+        columns.append([table, name, "v" if isinstance(c, Vectors) else kind, len(raw)])
         blobs.append(raw.tobytes())
 
     put("point", "P", g._points)
@@ -224,7 +261,7 @@ def _dump(g):
             if len(c) != t._count():
                 raise ValueError("el atributo «%s» tiene %d valores y hacen falta %d" % (name, len(c), t._count()))
             put(table, name, c)
-    return {"columns": columns, "volumes": bool(g.volumes)}, blobs
+    return {"columns": columns, "volumes": list(g.volumes)}, blobs
 
 
 def _explain(name):
@@ -246,12 +283,12 @@ def _explain(name):
 def _run(request, inputs):
     name = request["name"]
     module = types.ModuleType("nodo")
+    sys.modules["nodo"] = module  # lo consultan dataclasses y otros módulos
     space = module.__dict__
     space.update(Geometry=Geometry, Vectors=Vectors)
     code = compile(request["code"], name, "exec")
     random.seed(0)  # el mismo proyecto da siempre el mismo resultado
-    if "numpy" in sys.modules:
-        sys.modules["numpy"].random.seed(0)
+    _seed_numpy()
     if request["op"] == "describe":
         exec(code, space)
         if not isinstance(space.get("NODE"), dict) or not callable(space.get("cook")):
@@ -274,7 +311,7 @@ def _run(request, inputs):
 
 
 def _reply(header, blobs=()):
-    text = json.dumps(header).encode()
+    text = json.dumps(header, ensure_ascii=False).encode("utf-8", "replace")
     _out.write(struct.pack("<I", len(text)) + text)
     for b in blobs:
         _out.write(b)
@@ -289,7 +326,7 @@ while True:
     printed = sys.stdout = sys.stderr = io.StringIO()
     header, blobs = {}, []
     try:
-        inputs = [_load(h) for h in request["inputs"]]
+        inputs = [_load(h, i) for i, h in enumerate(request["inputs"])]
         node, geometry = _run(request, inputs)
         if node is not None:
             header["node"] = json.loads(json.dumps(node))

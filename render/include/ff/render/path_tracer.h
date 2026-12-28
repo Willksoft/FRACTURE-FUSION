@@ -23,8 +23,9 @@ public:
     bool addSample(std::stop_token stop = {});
     int samples() const;
 
-    /// Imagen con lo acumulado. Con `denoise`, se limpia el grano que queda.
-    Image image(bool denoise = true) const;
+    /// Imagen con lo acumulado. Con `denoise`, se limpia el grano que queda; si se
+    /// interrumpe, la imagen no sirve.
+    Image image(bool denoise = true, std::stop_token stop = {}) const;
 
 private:
     struct Impl;

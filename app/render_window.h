@@ -50,7 +50,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void launch(std::function<void(std::stop_token)> work);
+    void launch(std::function<void(std::stop_token, std::stop_token)> work);
     void post(std::function<void()> fn);
     void showImage(const Image& image);
     void finish(const QString& text, bool failed);
@@ -66,6 +66,7 @@ private:
     QLabel *picture_, *status_;
     QImage image_;
     bool running_ = false;
+    std::stop_source closing_;  ///< Ya nadie verá la imagen: no hay que terminarla.
     std::jthread thread_;
 };
 

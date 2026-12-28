@@ -141,6 +141,7 @@ Geometry receive(Process& p, const Json& header) {
     for (const Json& c : header.at("columns")) {
         Column column{c.at(0), c.at(1), c.at(2), {}};
         const auto count = c.at(3).get<size_t>();
+        if (column.kind == "v" && count % 3 != 0) throw Lost{};
         const auto fill = [&](auto& values, size_t n) {
             values.resize(n);
             if (!p.read(values.data(), count * 4)) throw Lost{};
@@ -228,7 +229,11 @@ Geometry cook(CookContext& c, const char* op, const std::string& name, const std
     const Json answer = ask({{"op", op}, {"name", name}, {"code", code}, {"params", params}, {"inputs", headers},
                              {"frame", c.frame()}, {"fps", std::lround(1 / c.frameSeconds())}, {"time", c.seconds()}},
                             inputs, c.stopToken(), &result, &log);
-    if (answer["geometry"].value("volumes", false) && c.hasInput(0)) result.volumes = c.input(0).volumes;
+    for (const Json& i : answer.at("geometry").at("volumes"))
+        if (i.is_number_unsigned() && c.hasInput(i.get<size_t>())) {
+            const auto& smoke = c.input(i.get<size_t>()).volumes;
+            result.volumes.insert(result.volumes.end(), smoke.begin(), smoke.end());
+        }
     while (!log.empty() && log.back() == '\n') log.pop_back();
     if (!log.empty()) c.warn(log);
     return result;
@@ -345,7 +350,8 @@ void nodes::registerPython(Registry& registry) {
                              ParamSpec::real("c", "Valor c", 0, 0, 1)}};
     type.usesTime = [](const ParamMap& params) {
         const auto& code = std::get<std::string>(params.at("code"));
-        return code.find("frame") != std::string::npos || code.find("time") != std::string::npos;
+        const auto mentions = [&](const char* word) { return code.find(word) != std::string::npos; };
+        return mentions("frame") || mentions("time") || mentions("fps");
     };
     type.cook = [params = type.params](CookContext& c) {
         if (!c.scriptsAllowed())

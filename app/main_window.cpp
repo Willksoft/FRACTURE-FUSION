@@ -22,7 +22,6 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStandardPaths>
@@ -162,7 +161,11 @@ void MainWindow::buildMenus() {
     const auto add = [this](QMenu* menu, const QString& label, const QKeySequence& key, auto fn) {
         QAction* action = menu->addAction(label);
         action->setShortcut(key);
-        connect(action, &QAction::triggered, this, fn);
+        connect(action, &QAction::triggered, this, [this, fn](bool on) {
+            commitTyping();  // ninguna orden debe perder lo que se está escribiendo
+            if constexpr (std::is_invocable_v<decltype(fn), bool>) fn(on);
+            else fn();
+        });
         return action;
     };
     QMenu* file = menuBar()->addMenu(tr("&Archivo"));
@@ -309,10 +312,7 @@ void MainWindow::commitTyping() {
     if (!field || !properties_->isAncestorOf(field)) return;
     if (auto* line = qobject_cast<QLineEdit*>(field)) Q_EMIT line->editingFinished();
     else if (auto* number = qobject_cast<QAbstractSpinBox*>(field)) number->interpretText();
-    else if (qobject_cast<QPlainTextEdit*>(field)) {
-        field->clearFocus();
-        field->setFocus();
-    }
+    else if (auto* apply = properties_->findChild<QAbstractButton*>(field->objectName() + ".apply")) apply->click();
 }
 
 void MainWindow::showReport() { properties_->setReport(scene_->report(scene_->currentNode())); }

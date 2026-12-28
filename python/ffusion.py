@@ -10,7 +10,9 @@
     p.render("caja.png", final=True)
 
 Usa el programa ffusion-cli. Si no está en el PATH, indica dónde está en la
-variable de entorno FFUSION_CLI. `ffusion-cli nodes` lista los nodos y sus valores.
+variable de entorno FFUSION_CLI.
+Al calcular un proyecto se ejecuta sin preguntar el código Python que contenga: abre solo los de confianza.
+ `ffusion-cli nodes` lista los nodos y sus valores.
 """
 import json
 import os

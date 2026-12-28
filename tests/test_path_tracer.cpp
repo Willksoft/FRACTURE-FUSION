@@ -190,6 +190,18 @@ TEST_CASE("render final: limpiar el grano lo acerca a la imagen buena", "[path]"
     CHECK(error(clean) < 0.5 * error(noisy));
 }
 
+TEST_CASE("render final: tamaños y materiales imposibles no lo cierran", "[path]") {
+    std::vector<Vec3> positions;
+    for (int i = 0; i < 20; ++i) positions.push_back(Vec3(float(i), 0, 0));
+    Geometry g = Geometry::fromPoints(positions);
+    g.points.edit<float>(attr::size).assign(20, 0.5f);
+    g.points.edit<float>(attr::size)[7] = std::numeric_limits<float>::infinity();
+    g.points.edit<float>(attr::size)[8] = std::nanf("");
+    setMaterial(g, {Vec3(1, 1, 1), std::nanf(""), std::nanf(""), std::numeric_limits<float>::infinity(), 0}, "all");
+    CHECK(render(g, {}, 2).rgba.size() == 4096);
+    CHECK(Materials(g).point(0).metal == 0);
+}
+
 TEST_CASE("render final: se repite con cualquier número de hilos y se puede parar", "[path]") {
     Bench b;
     const Geometry g = b.geometry(b.add("sphere"));

@@ -101,6 +101,46 @@ TEST_CASE("python: cambia con el fotograma y se repite", "[python]") {
     CHECK(at(other, 25) == p);
 }
 
+TEST_CASE("python: datos mal formados no dañan el programa ni al nodo siguiente", "[python]") {
+    PythonBench b;
+    const NodeId box = b.add("box");
+    CHECK_THAT(b.error(b.code("geo.points.data.extend([1.0] * 8)", {box})), ContainsSubstring("tres números"));
+    CHECK(b.geometry(b.code("import array\ngeo.clear(); geo.points = Vectors(array.array('d', [1, 2, 3]))")).positions()[0] == Vec3(1, 2, 3));
+    CHECK_THAT(b.warning(b.code("print('a\\udc80')")), ContainsSubstring("a?"));
+    CHECK(b.geometry(b.code("from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass A:\n    x: int\n"
+                            "geo.add_point((A(1).x, 0, 0))")).pointCount() == 1);
+}
+
+TEST_CASE("python: los atributos se copian y toman el tipo que espera el programa", "[python]") {
+    PythonBench b;
+    const Geometry g = b.geometry(b.code("geo.point['rest'] = geo.points\ngeo.points[0] = (9, 9, 9)\ngeo.add_point((0, 0, 0))\n"
+                                         "geo.prim['material'] = 1.0\ngeo.prim['emission'] = 5\ngeo.prim['color'] = (1, 0, 0)",
+                                         {b.add("box")}));
+    CHECK(g.pointCount() == 9);
+    CHECK((*g.points.find<Vec3>("rest"))[0] != Vec3(9, 9, 9));
+    CHECK(Materials(g).prim(0).emission == 5);
+}
+
+TEST_CASE("python: el humo sale de la entrada que se devuelve", "[python]") {
+    PythonBench b;
+    const NodeId smoke = b.add("smoke", {{"resolution", 16}}, {b.add("sphere")});
+    CHECK(b.geometry(b.code("geo = inputs[1]", {kNoNode, smoke})).volumes.size() == 1);
+    CHECK(b.geometry(b.code("geo = inputs[1]", {smoke, b.add("box")})).volumes.empty());
+}
+
+TEST_CASE("python: el azar de NumPy también se repite y los fotogramas por segundo cuentan", "[python]") {
+    PythonBench b;
+    const NodeId fps = b.code("geo.add_point((fps, 0, 0))");
+    CHECK(b.geometry(fps).positions()[0].x() == 24);
+    b.graph.setTimeline({120, 60});
+    CHECK(b.geometry(fps).positions()[0].x() == 60);
+    const std::string text = "try:\n    import numpy\n    geo.add_point(numpy.random.rand(3))\nexcept ImportError: geo.add_point((0, 0, 0))";
+    // El segundo cálculo usa un intérprete nuevo, porque el primero se cierra.
+    const Vec3 first = b.geometry(b.code(text)).positions()[0];
+    b.error(b.code("import os; os._exit(1)"));
+    CHECK(b.geometry(b.code(text + "\n")).positions()[0] == first);
+}
+
 TEST_CASE("python: un código que no acaba se puede parar", "[python]") {
     PythonBench b;
     std::stop_source stop;

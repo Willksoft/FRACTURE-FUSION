@@ -330,7 +330,7 @@ struct PathTracer::Impl {
         for (size_t i = 0; i < positions.size(); ++i) {
             if (used[i]) continue;
             const float r = sizes ? (*sizes)[i] / 2 : reach * 0.004f;
-            if (!(r > 0)) continue;
+            if (!(r > 0 && r < 1e6f)) continue;
             Ball b{positions[i], r, looks.point(i)};
             b.material.color = linear(b.material.color);
             loose.push_back(b);
@@ -630,7 +630,7 @@ struct PathTracer::Impl {
 
     /// Suaviza el grano sin cruzar bordes, guiándose por el color, la forma y el
     /// ruido que se ha medido en cada píxel.
-    std::vector<Vec3> cleaned() const {
+    std::vector<Vec3> cleaned(std::stop_token stop) const {
         const auto count = float(samples);
         const size_t n = color.size();
         std::vector<Vec3> now(n), next(n), base(n), direction(n);
@@ -659,6 +659,7 @@ struct PathTracer::Impl {
         const float kernel[3] = {0.375f, 0.25f, 0.0625f};
         for (int step = 1; step <= 16; step *= 2) {
             tbb::parallel_for(0, height, [&](int y) {
+                if (stop.stop_requested()) return;
                 for (int x = 0; x < width; ++x) {
                     const size_t i = size_t(y) * size_t(width) + size_t(x);
                     // El ruido medido también es ruidoso: se promedia con sus vecinos.
@@ -703,11 +704,11 @@ PathTracer::~PathTracer() = default;
 bool PathTracer::addSample(std::stop_token stop) { return impl_->addSample(std::move(stop)); }
 int PathTracer::samples() const { return impl_->samples; }
 
-Image PathTracer::image(bool denoise) const {
+Image PathTracer::image(bool denoise, std::stop_token stop) const {
     const Impl& s = *impl_;
     Image out{s.width, s.height, std::vector<uint8_t>(s.color.size() * 4, 255)};
     if (s.samples == 0) return out;
-    std::vector<Vec3> pixels = denoise ? s.cleaned() : s.color;
+    std::vector<Vec3> pixels = denoise ? s.cleaned(std::move(stop)) : s.color;
     const float scale = std::exp2(s.scene.exposure) * 0.4f / (denoise ? 1.f : float(s.samples));
     tbb::parallel_for(size_t(0), pixels.size(), [&](size_t i) {
         for (int k = 0; k < 3; ++k) {

@@ -80,7 +80,7 @@ RenderWindow::RenderWindow(std::function<RenderSource()> source, QWidget* parent
     refresh();
 }
 
-RenderWindow::~RenderWindow() = default;  // el hilo se detiene y se espera a que acabe
+RenderWindow::~RenderWindow() { closing_.request_stop(); }  // después se detiene el hilo y se espera a que acabe
 
 void RenderWindow::refresh() {
     start_->setText(running_ ? tr("Parar") : tr("Renderizar"));
@@ -106,15 +106,16 @@ void RenderWindow::finish(const QString& text, bool failed) {
     Q_EMIT ended();
 }
 
-void RenderWindow::launch(std::function<void(std::stop_token)> work) {
+void RenderWindow::launch(std::function<void(std::stop_token, std::stop_token)> work) {
     if (thread_.joinable()) thread_.join();  // ya ha terminado: solo se lanza si no hay otro en marcha
+    closing_ = {};
     running_ = true;
     status_->setStyleSheet({});
     refresh();
-    thread_ = std::jthread([this, work = std::move(work)](std::stop_token stop) {
+    thread_ = std::jthread([this, work = std::move(work), closing = closing_.get_token()](std::stop_token stop) {
         QString error;
         try {
-            work(stop);
+            work(stop, closing);
         } catch (const std::bad_alloc&) {
             error = tr("No hay memoria suficiente.");
         } catch (const std::exception& e) {
@@ -133,7 +134,7 @@ void RenderWindow::start() {
     progress_->setRange(0, samples);
     progress_->setValue(0);
     status_->setText(tr("Preparando…"));
-    launch([this, s, w, h, samples, denoise](std::stop_token stop) {
+    launch([this, s, w, h, samples, denoise](std::stop_token stop, std::stop_token closing) {
         QElapsedTimer total, sinceShown;
         total.start();
         PathTracer tracer(s.geometry, s.camera, w, h);
@@ -149,9 +150,9 @@ void RenderWindow::start() {
             }
         }
         const int done = tracer.samples();
-        // Al cerrar la ventana no queda nadie que vea la última imagen.
         std::shared_ptr<const Image> last;
-        if (done > 0) last = std::make_shared<Image>(tracer.image(denoise));
+        if (done > 0) last = std::make_shared<Image>(tracer.image(denoise, closing));
+        if (closing.stop_requested()) last.reset();
         post([this, last, done, samples, seconds = double(total.elapsed()) / 1000] {
             if (last) showImage(*last);
             finish(done < samples ? tr("Parado en la muestra %1").arg(done) : tr("Terminado en %L1 s").arg(seconds, 0, 'f', 1), false);
@@ -168,7 +169,7 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
     progress_->setRange(0, (last - first + 1) * samples);
     progress_->setValue(0);
     status_->setText(tr("Preparando…"));
-    launch([this, s, file, first, last, w, h, samples, denoise](std::stop_token stop) {
+    launch([this, s, file, first, last, w, h, samples, denoise](std::stop_token stop, std::stop_token) {
         Cooker cooker;
         for (int frame = first; frame <= last; ++frame) {
             const CookResult result = cooker.cook(s.graph, s.node, s.folder, stop, frame);
@@ -187,9 +188,11 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
                     });
                 }
                 if (!stop.stop_requested()) {
-                    const Image im = tracer.image(denoise);
-                    savePng(im, numberedFile(file, frame));
-                    post([this, im] { showImage(im); });
+                    const Image im = tracer.image(denoise, stop);
+                    if (!stop.stop_requested()) {
+                        savePng(im, numberedFile(file, frame));
+                        post([this, im] { showImage(im); });
+                    }
                 }
             }
             if (stop.stop_requested()) {
@@ -240,6 +243,7 @@ void RenderWindow::askAnimation() {
 }
 
 void RenderWindow::closeEvent(QCloseEvent* event) {
+    closing_.request_stop();
     if (running_) stop();
     event->accept();
 }

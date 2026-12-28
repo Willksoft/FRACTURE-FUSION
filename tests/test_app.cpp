@@ -78,6 +78,21 @@ private Q_SLOTS:
         window->editor().undo();
         QVERIFY(code->toPlainText().contains("sin("));
     }
+    void menusKeepTypedCode() {
+        clear();
+        NodeId id = kNoNode;
+        window->editor().edit("nodo", [&](Graph& g) { id = g.addNode("python"); });
+        scene().select({id});
+        window->activateWindow();
+        auto* code = control<QPlainTextEdit>("code");
+        code->setFocus();
+        code->setPlainText("pass");
+        code->document()->setModified(true);
+        for (QAction* action : window->findChildren<QAction*>())
+            if (action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_D)) action->trigger();
+        QCOMPARE(graph().nodes().size(), size_t(2));
+        for (const auto& [n, node] : graph().nodes()) QCOMPARE(std::get<std::string>(node.params.at("code")), std::string("pass"));
+    }
     void asksBeforeRunningForeignCode() {
         QTemporaryDir dir;
         const auto file = fromUtf8(dir.filePath("ajeno.ffp").toStdString());
