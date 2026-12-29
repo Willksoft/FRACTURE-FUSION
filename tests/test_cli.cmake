@@ -1,6 +1,8 @@
 # Prueba la línea de comandos como la usaría una persona.
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
+# Con una carpeta de datos vacía da igual lo que haya descargado quien prueba.
+set(ENV{FF_DATA} ${WORK}/datos)
 
 function(run expected)
   execute_process(COMMAND ${CLI} ${ARGN} WORKING_DIRECTORY ${WORK}
@@ -113,6 +115,24 @@ if(size LESS 2000)
   message(FATAL_ERROR "El render final parece vacío")
 endif()
 run(error render ${EXAMPLES}/cubo-roto.ffp -o final.png --final --samples 0)
+
+# Un vídeo lleva su sonido y, si se piden, sus subtítulos.
+file(COPY ${DATA}/tono.ogg DESTINATION ${WORK})
+file(WRITE ${WORK}/habla.ffp [=[{"format": "fracture-fusion", "version": 1, "display": 3, "timeline": {"frames": 24, "fps": 24}, "nodes": [
+ {"id": 1, "type": "box", "name": "caja", "position": [0, 0], "inputs": [], "params": {}},
+ {"id": 2, "type": "sound", "name": "tono", "position": [0, 100], "inputs": [1], "params": {"file": "tono.ogg", "start": 0.25}},
+ {"id": 3, "type": "voice", "name": "ana", "position": [0, 200], "inputs": [2], "params": {"text": "Hola, mundo.", "start": 0.5}}]}]=])
+run(ok render habla.ffp -o habla.avi --frames 13-15 --size 32x32 --final --samples 1 --no-denoise --subtitles)
+file(READ ${WORK}/habla.srt srt)
+expect("${srt}" "00:00:00,000 --> [^\n]*\nHola, mundo\\.")
+file(READ ${WORK}/habla.avi avi HEX)
+string(REGEX MATCHALL "30317762" tracks "${avi}")  # «01wb», un trozo de sonido
+list(LENGTH tracks count)
+if(count LESS 3)
+  message(FATAL_ERROR "El vídeo no lleva sonido: ${count} trozos")
+endif()
+run(error render habla.ffp -o habla.png --subtitles)
+run(error render habla.ffp -o habla.avi --set tono.file=no-existe.wav)
 
 if("$ENV{FF_REQUIRE_VULKAN}")
   run(ok render ${EXAMPLES}/cubo-roto.ffp -o imagen.png --size 320x200)

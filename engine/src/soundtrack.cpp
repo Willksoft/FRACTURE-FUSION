@@ -79,6 +79,23 @@ std::vector<SoundCue> soundtrack(const Graph& graph, NodeId target, const std::f
     return whole;
 }
 
+std::vector<SoundCue> between(const std::vector<SoundCue>& cues, double from, double to) {
+    std::vector<SoundCue> out;
+    for (SoundCue cue : cues) {
+        cue.start -= from;
+        if (cue.start >= to - from || (cue.seconds > 0 && cue.start + cue.seconds <= 0)) continue;
+        if (cue.start < 0) {
+            // Lo que ya ha sonado antes no vuelve a entrar poco a poco.
+            if (cue.seconds > 0) cue.seconds += cue.start;
+            cue.skip -= cue.start;
+            cue.fadeIn = std::max(0., cue.fadeIn + cue.start);
+            cue.start = 0;
+        }
+        out.push_back(std::move(cue));
+    }
+    return out;
+}
+
 std::string subtitles(const std::vector<SoundCue>& cues, double seconds) {
     std::string out;
     int number = 0;

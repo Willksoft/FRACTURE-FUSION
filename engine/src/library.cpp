@@ -59,7 +59,7 @@ std::string hashOf(const fs::path& path) {
 }
 
 /// Valor de la configuración de curl. Las comillas y las barras llevan una barra delante.
-std::string curlText(std::string_view text) {
+std::string inQuotes(std::string_view text) {
     std::string out = "\"";
     for (char c : text) {
         // Un salto de línea en una dirección o una cabecera añadiría opciones o cabeceras.
@@ -93,8 +93,17 @@ Failure failureOf(int code, const std::string& url) {
     }
 }
 
+/// Dirección de este mismo equipo, como la de Ollama: ahí nunca se llega por un proxy.
+bool local(const std::string& url) {
+    const size_t from = url.find("://");
+    if (from == std::string::npos) return false;
+    const std::string host = url.substr(from + 3, url.find_first_of(":/?#", from + 3) - from - 3);
+    return host == "localhost" || host.starts_with("127.") || url.compare(from + 3, 5, "[::1]") == 0;
+}
+
 /// curl en marcha. Lo delicado va por su entrada, que no ve nadie más.
-std::unique_ptr<script::Process> launch(const std::string& configuration, std::vector<std::string> arguments) {
+std::unique_ptr<script::Process> launch(const std::string& url, const std::string& more, std::vector<std::string> arguments) {
+    const std::string configuration = "url = " + inQuotes(url) + "\n" + (local(url) ? "noproxy = \"*\"\n" : "") + more;
     // Sin leer el archivo de opciones de la persona, que podría cambiar lo que devuelve.
     arguments.insert(arguments.begin(), {"-q", "--silent", "--config", "-"});
     for (const auto& program : script::findPrograms("curl"))
@@ -146,7 +155,7 @@ void download(const Item& item, const std::function<void(int64_t)>& progress, st
         // Si se corta, se sigue por donde iba.
         for (int cuts = 0; cuts < 5; ++cuts) {
             const uint64_t from = file.size();
-            const auto process = launch("url = " + curlText(item.url) + "\n", {"--globoff", "--location", "--fail", "--proto", "=https,http,file", "--connect-timeout", "20", "--speed-limit", "500",
+            const auto process = launch(item.url, {}, {"--globoff", "--location", "--fail", "--proto", "=https,http,file", "--connect-timeout", "20", "--speed-limit", "500",
                                                                              "--speed-time", "45", "--continue-at", std::to_string(from)});
             const std::stop_callback onStop(stop, [&] { process->kill(); });
             bool tooMuch = false;
@@ -210,19 +219,19 @@ bool have(const Item& item) {
     std::error_code error;
     const auto size = fs::file_size(place, error);
     if (error || (item.bytes > 0 && size != uint64_t(item.bytes))) return false;
-    const auto stamp = fs::last_write_time(place, error).time_since_epoch().count();
+    const auto time = fs::last_write_time(place, error);
     if (error) return false;
     // Comprobar cien megas cuesta casi medio segundo: basta con una vez, mientras no cambie.
     struct Known {
         uintmax_t size;
-        int64_t time;
+        std::filesystem::file_time_type time;
         std::string hash;
     };
     static std::mutex one;
     static std::map<fs::path, Known> known;
     const std::lock_guard lock(one);
     auto it = known.find(place);
-    if (it == known.end() || it->second.size != size || it->second.time != int64_t(stamp)) it = known.insert_or_assign(place, Known{size, int64_t(stamp), hashOf(place)}).first;
+    if (it == known.end() || it->second.size != size || it->second.time != time) it = known.insert_or_assign(place, Known{size, time, hashOf(place)}).first;
     return it->second.hash == lower(item.sha256);
 }
 
@@ -252,8 +261,8 @@ void fetch(const std::vector<Item>& items, const std::function<void(double)>& pr
 }
 
 Response ask(const Request& request, std::stop_token stop) {
-    std::string configuration = "url = " + curlText(request.url) + "\n";
-    for (const std::string& header : request.headers) configuration += "header = " + curlText(header) + "\n";
+    std::string configuration;
+    for (const std::string& header : request.headers) configuration += "header = " + inQuotes(header) + "\n";
     // Sin esto, con cuerpos de más de un kilobyte algunos servidores tardan un segundo en contestar.
     if (!request.body.empty()) configuration += "header = \"Expect:\"\n";
     std::vector<std::string> arguments{"--globoff", "--proto", "=https,http,file", "--connect-timeout", "20", "--max-time", std::to_string(std::max(1, request.seconds)),
@@ -265,7 +274,7 @@ Response ask(const Request& request, std::stop_token stop) {
         body.emplace(request.body);
         arguments.insert(arguments.end(), {"--data-binary", "@" + toUtf8(body->path)});
     }
-    const auto process = launch(configuration, arguments);
+    const auto process = launch(request.url, configuration, arguments);
     const std::stop_callback onStop(stop, [&] { process->kill(); });
     std::string out;
     std::vector<char> part(1 << 16);

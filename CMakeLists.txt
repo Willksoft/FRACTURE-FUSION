@@ -77,12 +77,38 @@ function(ff_add_readers)
   add_library(ufbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
   target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
   add_library(tinyexr STATIC ${tinyexr_SOURCE_DIR}/tinyexr.cc ${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c)
-  target_include_directories(tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR} PRIVATE ${tinyexr_SOURCE_DIR}/deps/miniz)
+  target_include_directories(tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR} ${tinyexr_SOURCE_DIR}/deps/miniz)
   if(NOT MSVC)
     target_link_libraries(ufbx PRIVATE m)
   endif()
 endfunction()
 ff_add_readers()
+
+# Tarjeta de sonido y lectores de WAV, MP3 y FLAC (miniaudio, dominio público o MIT-0) y de OGG
+# (stb_vorbis, dominio público o MIT). No necesita instalar nada en el sistema.
+function(ff_add_audio)
+  FetchContent_Declare(miniaudio
+    URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.24.tar.gz
+    URL_HASH SHA256=3fdeb62a9387a3164e901475c663f5ab5c8318de268fd2c64af937c6a65980bd
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_MakeAvailable(miniaudio)
+  add_library(ff_miniaudio STATIC ${miniaudio_SOURCE_DIR}/miniaudio.c ${miniaudio_SOURCE_DIR}/extras/stb_vorbis.c)
+  target_include_directories(ff_miniaudio SYSTEM PUBLIC ${miniaudio_SOURCE_DIR})
+  target_compile_definitions(ff_miniaudio PUBLIC MA_NO_ENCODING MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER MA_NO_GENERATION
+    PRIVATE STB_VORBIS_NO_STDIO)
+  if(WIN32)
+    target_compile_definitions(ff_miniaudio PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(ff_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+  endif()
+  if(MSVC)
+    target_compile_options(ff_miniaudio PRIVATE /w)
+  else()
+    target_compile_options(ff_miniaudio PRIVATE -w)
+  endif()
+endfunction()
+ff_add_audio()
 
 add_subdirectory(engine)
 add_subdirectory(render)

@@ -8,10 +8,11 @@
 #include "ff/render/render_nodes.h"
 #include "ff/script.h"
 #include "ff/sequence.h"
+#include "ff/sound.h"
+#include "likeness.h"
 #include "studio.h"
 
-#include "likeness.h"
-
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <map>
@@ -57,6 +58,7 @@ constexpr const char* kOptions =
     "  --device auto|cpu|gpu      Dónde se calcula el render final: la tarjeta gráfica si la hay (auto), o el procesador\n"
     "  --samples N                Calidad del render final (32 si no se indica)\n"
     "  --no-denoise               No limpia con IA el grano del render final\n"
+    "  --subtitles                Al exportar un vídeo, guarda al lado sus subtítulos (srt)\n"
     "  --allow-scripts            Ejecuta el código Python que traiga el proyecto\n"
     "  --extensions CARPETA       Carga los nodos en Python de esa carpeta\n"
     "  --pieces                   Pinta cada pieza de un color\n"
@@ -81,7 +83,7 @@ struct Arguments {
     int width = 1280, height = 720;
     int firstFrame = 1, lastFrame = 1;
     int samples = 32;
-    bool pieces = false, wire = false, final = false, denoise = true, scripts = false;
+    bool pieces = false, wire = false, final = false, denoise = true, scripts = false, subtitles = false;
     RenderDevice device = RenderDevice::Auto;
     std::vector<std::string> extensions;
 };
@@ -107,6 +109,7 @@ Arguments parseArguments(const std::vector<std::string>& args) {
             a.firstFrame = parseNumber<int>(std::string_view(range).substr(0, dash));
             a.lastFrame = parseNumber<int>(std::string_view(range).substr(dash + 1));
         } else if (arg == "--final") a.final = true;
+        else if (arg == "--subtitles") a.subtitles = true;
         else if (arg == "--allow-scripts") a.scripts = true;
         else if (arg == "--extensions") a.extensions.push_back(next());
         else if (arg == "--no-denoise") a.denoise = false;
@@ -228,6 +231,18 @@ int run(const std::vector<std::string>& args) {
     }
     std::optional<SequenceWriter> writer;
     if (a.command != "info") writer.emplace(fromUtf8(a.output), a.firstFrame, a.lastFrame, project.graph.timeline().fps);
+    if (const std::string kind = extensionOf(fromUtf8(a.output)); writer && (kind == "avi" || kind == "mp4")) {
+        // Antes de dibujar nada: si falta un sonido, mejor saberlo ya.
+        const double fps = project.graph.timeline().fps, from = (a.firstFrame - 1) / fps, to = a.lastFrame / fps;
+        const auto cues = between(soundtrack(project.graph, target, folder), from, to);
+        const bool heard = std::any_of(cues.begin(), cues.end(), [](const SoundCue& cue) { return !cue.file.empty(); });
+        if (heard) writer->sound(mix(cues, to - from));
+        if (a.subtitles) {
+            const auto place = fromUtf8(a.output).replace_extension(".srt");
+            writeFileSafely(place, subtitles(cues, to - from));
+            std::cout << "Guardado: " << toUtf8(place) << "\n";
+        }
+    } else if (a.subtitles) throw UsageError("Los subtítulos se guardan al exportar un vídeo avi o mp4");
     for (int frame = a.firstFrame; frame <= a.lastFrame; ++frame) {
         const CookResult result = cooker.cook(project.graph, target, folder, {}, frame);
         std::ostream& log = a.command == "info" ? std::cout : std::cerr;

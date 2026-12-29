@@ -1,6 +1,7 @@
 #include "video.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <optional>
@@ -11,7 +12,6 @@ namespace {
 
 /// Más allá, muchos programas ya no abren un AVI.
 constexpr uint64_t kMaxSize = 2'000'000'000;
-constexpr uint32_t kHeaderSize = 224;
 
 void put32(std::string& out, uint32_t v) {
     for (int k = 0; k < 4; ++k) out += char(uint8_t(v >> (8 * k)));
@@ -113,27 +113,27 @@ private:
 
 }  // namespace
 
-VideoWriter::VideoWriter(const std::filesystem::path& path, int width, int height, int fps)
-    : file_(path), width_(width), height_(height), fps_(std::max(fps, 1)) {
+VideoWriter::VideoWriter(const std::filesystem::path& path, int width, int height, int fps, Sound sound)
+    : file_(path), width_(width), height_(height), fps_(std::max(fps, 1)), sound_(std::move(sound)) {
     file_.write(header());
 }
 
 std::string VideoWriter::header() const {
-    const auto count = uint32_t(frames_.size());
-    const uint64_t index = 8 + uint64_t(count) * 16, total = file_.size() + index;
+    const bool heard = !sound_.samples.empty();
+    const uint64_t index = 8 + uint64_t(chunks_.size()) * 16, total = file_.size() + index;
     std::string h = "RIFF";
     put32(h, uint32_t(total > 8 ? total - 8 : 0));
     h += "AVI LIST";
-    put32(h, 192);
+    put32(h, headerSize() - 32);
     h += "hdrlavih";
     put32(h, 56);
-    for (uint32_t v : {uint32_t(1'000'000 / fps_), largest_ * uint32_t(fps_), 0u, 0x10u, count, 0u, 1u, largest_, uint32_t(width_), uint32_t(height_), 0u, 0u, 0u, 0u}) put32(h, v);
+    for (uint32_t v : {uint32_t(1'000'000 / fps_), largest_ * uint32_t(fps_), 0u, heard ? 0x110u : 0x10u, frames_, 0u, heard ? 2u : 1u, largest_, uint32_t(width_), uint32_t(height_), 0u, 0u, 0u, 0u}) put32(h, v);
     h += "LIST";
     put32(h, 116);
     h += "strlstrh";
     put32(h, 56);
     h += "vidsMJPG";
-    for (uint32_t v : {0u, 0u, 0u, 1u, uint32_t(fps_), 0u, count, largest_, 0xffffffffu, 0u}) put32(h, v);
+    for (uint32_t v : {0u, 0u, 0u, 1u, uint32_t(fps_), 0u, frames_, largest_, 0xffffffffu, 0u}) put32(h, v);
     for (uint32_t v : {0u, 0u, uint32_t(width_), uint32_t(height_)}) put16(h, v);
     h += "strf";
     put32(h, 40);
@@ -144,8 +144,25 @@ std::string VideoWriter::header() const {
     put16(h, 24);
     h += "MJPG";
     for (uint32_t v : {uint32_t(width_) * uint32_t(height_) * 3, 0u, 0u, 0u, 0u}) put32(h, v);
+    if (heard) {
+        const auto channels = uint32_t(sound_.channels), rate = uint32_t(sound_.rate), block = channels * 2;
+        h += "LIST";
+        put32(h, 92);
+        h += "strlstrh";
+        put32(h, 56);
+        h += "auds";
+        for (uint32_t v : {0u, 0u, 0u, 0u, block, rate * block, 0u, uint32_t(heard_), rate * block / uint32_t(fps_) + block, 0xffffffffu, block, 0u, 0u}) put32(h, v);
+        h += "strf";
+        put32(h, 16);
+        put16(h, 1);
+        put16(h, channels);
+        put32(h, rate);
+        put32(h, rate * block);
+        put16(h, block);
+        put16(h, 16);
+    }
     h += "LIST";
-    put32(h, uint32_t(file_.size() > kHeaderSize ? file_.size() - kHeaderSize + 4 : 4));
+    put32(h, uint32_t(file_.size() > headerSize() ? file_.size() - headerSize() + 4 : 4));
     h += "movi";
     return h;
 }
@@ -154,24 +171,37 @@ void VideoWriter::add(const Image& image) {
     if (image.width != width_ || image.height != height_) throw std::runtime_error("Todas las imágenes de un vídeo deben tener el mismo tamaño");
     // Hasta 90, el color va a la mitad de tamaño, que es lo que entienden todos los reproductores.
     std::string bytes = encodeJpg(image, 90);
-    if (file_.size() + bytes.size() + 16 * (frames_.size() + 2) > kMaxSize)
+    ++frames_;
+    largest_ = std::max(largest_, uint32_t(bytes.size()));
+    chunk("00dc", bytes);
+    if (sound_.samples.empty()) return;
+    // Detrás de cada imagen, lo que suena mientras se ve. Si el sonido es más corto, silencio.
+    const auto until = size_t(uint64_t(frames_) * uint64_t(sound_.rate) / uint64_t(fps_));
+    bytes.clear();
+    for (size_t i = heard_ * size_t(sound_.channels); i < until * size_t(sound_.channels); ++i)
+        put16(bytes, uint32_t(uint16_t(i < sound_.samples.size() ? int16_t(std::lround(std::clamp(sound_.samples[i], -1.f, 1.f) * 32767.f)) : int16_t(0))));
+    heard_ = until;
+    chunk("01wb", bytes);
+}
+
+void VideoWriter::chunk(const char* id, const std::string& bytes) {
+    if (file_.size() + bytes.size() + 16 * (chunks_.size() + 2) > kMaxSize)
         throw std::runtime_error("El vídeo pasa de 2 GB: guárdalo por partes o como imágenes");
     const auto size = uint32_t(bytes.size());
-    frames_.push_back({uint32_t(file_.size() - kHeaderSize + 4), size});
-    largest_ = std::max(largest_, size);
-    std::string chunk = "00dc";
-    put32(chunk, size);
-    chunk += bytes;
-    if (size & 1) chunk += '\0';
-    file_.write(chunk);
+    chunks_.push_back({id, uint32_t(file_.size() - headerSize() + 4), size});
+    std::string out = id;
+    put32(out, size);
+    out += bytes;
+    if (size & 1) out += '\0';
+    file_.write(out);
 }
 
 void VideoWriter::finish() {
     const std::string head = header();
     std::string index = "idx1";
-    put32(index, uint32_t(frames_.size() * 16));
-    for (const Entry& f : frames_) {
-        index += "00dc";
+    put32(index, uint32_t(chunks_.size() * 16));
+    for (const Entry& f : chunks_) {
+        index += f.id;
         put32(index, 0x10);
         put32(index, f.offset);
         put32(index, f.size);

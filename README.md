@@ -236,6 +236,18 @@ Anda y corre pisando de verdad, respira y parpadea sola, y si le conectas una «
 Los cuerpos, la ropa y el pelo son de la comunidad de MakeHuman, en dominio público:
 [`personas/LICENCIAS.txt`](personas/LICENCIAS.txt).
 
+## Voces y sonido
+
+El nodo «Voz» dice en español lo que se escribe y mueve los labios a la vez. Hay diez voces y se calculan en
+el procesador, sin internet; antes hay que descargarlas una vez (unos 115 MB). También sirve una grabación propia: si
+además se escribe lo que dice, los labios encajan mejor. «Sonido» añade música o efectos. Los vídeos salen
+con su banda sonora:
+
+```sh
+ffusion-cli render pelicula.ffp --frames 1-240 -o pelicula.mp4 --subtitles
+```
+
+
 ## Expresiones
 
 El nodo «Expresión» repite un código corto en cada punto o cara. `@` da acceso a sus valores:
@@ -302,7 +314,7 @@ C:\Qt\6.8.2\msvc2022_64\bin\windeployqt dist\fracture-fusion.exe
 
 Al configurar se descargan [Jolt Physics](https://github.com/jrouwe/JoltPhysics), para los cuerpos rígidos, y
 [Manifold](https://github.com/elalish/manifold), para combinar formas, [ufbx](https://github.com/ufbx/ufbx), para leer FBX, y
-[TinyEXR](https://github.com/syoyo/tinyexr), para las imágenes EXR. La letra de los textos es DejaVu Sans
+[TinyEXR](https://github.com/syoyo/tinyexr), para las imágenes EXR, y [miniaudio](https://github.com/mackron/miniaudio), para el sonido. La letra de los textos es DejaVu Sans
 ([licencia](engine/fonts/LICENSE-DejaVu.txt)).
 Cada pull request genera además un `.zip` para Windows en la pestaña *Actions*.
 

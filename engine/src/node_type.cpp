@@ -82,6 +82,12 @@ ParamSpec ParamSpec::imageFile(std::string name, std::string label) {
     return s;
 }
 
+ParamSpec ParamSpec::soundFile(std::string name, std::string label) {
+    ParamSpec s = file(std::move(name), std::move(label), ParamType::FileOpen);
+    s.sound = true;
+    return s;
+}
+
 ParamSpec ParamSpec::file(std::string name, std::string label, ParamType openOrSave) {
     ParamSpec s;
     s.name = std::move(name);
