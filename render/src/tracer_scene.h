@@ -77,6 +77,7 @@ struct TracerScene {
         Vec3 center;
         float radius;
         Material material;
+        int32_t point = 0;  ///< Punto de la geometría.
     };
     std::vector<Ball> balls;
     BoxTree ballTree;
@@ -84,6 +85,7 @@ struct TracerScene {
     // Luces
     Vec3 sunDirection, sunLight, zenith, horizon;
     float sunCosine;
+    std::shared_ptr<const Texture> environment;  ///< Fotografía que hace de cielo, o nulo.
     std::vector<int32_t> lamps;
     std::vector<float> lampSums, lampPdf;
     Material groundMaterial;

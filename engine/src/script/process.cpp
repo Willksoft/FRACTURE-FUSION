@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <mutex>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -100,12 +101,28 @@ std::unique_ptr<Process> Process::start(const std::filesystem::path& program, co
 
 Process::~Process() {
     kill();
-    CloseHandle(impl_->in);
+    closeInput();
     CloseHandle(impl_->out);
     CloseHandle(impl_->process);
 }
 
-void Process::kill() { TerminateProcess(impl_->process, 1); }
+void Process::kill() { TerminateProcess(impl_->process, UINT(-1)); }
+
+void Process::closeInput() {
+    if (impl_->in) CloseHandle(impl_->in);
+    impl_->in = nullptr;
+}
+
+int Process::wait() {
+    DWORD code = DWORD(-1);
+    WaitForSingleObject(impl_->process, INFINITE);
+    return GetExitCodeProcess(impl_->process, &code) ? int(code) : -1;
+}
+
+size_t Process::readSome(void* data, size_t size) {
+    DWORD done = 0;
+    return ReadFile(impl_->out, data, DWORD(std::min(size, size_t(1) << 20)), &done, nullptr) ? size_t(done) : 0;
+}
 
 bool Process::write(const void* data, size_t size) {
     const char* p = static_cast<const char*>(data);
@@ -134,6 +151,9 @@ bool Process::read(void* data, size_t size) {
 struct Process::Impl {
     pid_t pid = -1;
     int channel = -1;
+    // Una vez recogido, su número puede ser ya de otro programa.
+    std::mutex one;
+    bool gone = false;
 };
 
 std::unique_ptr<Process> Process::start(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
@@ -171,12 +191,34 @@ std::unique_ptr<Process> Process::start(const std::filesystem::path& program, co
 
 Process::~Process() {
     kill();
+    wait();
     close(impl_->channel);
-    while (waitpid(impl_->pid, nullptr, 0) < 0 && errno == EINTR) {}
+}
+
+int Process::wait() {
+    // Primero se espera sin recogerlo, para que otro hilo pueda terminarlo entretanto.
+    if (siginfo_t info; !impl_->gone)
+        while (waitid(P_PID, id_t(impl_->pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+    const std::lock_guard lock(impl_->one);
+    int status = 0;
+    if (impl_->gone) return -1;
+    while (waitpid(impl_->pid, &status, 0) < 0 && errno == EINTR) {}
+    impl_->gone = true;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+void Process::closeInput() { shutdown(impl_->channel, SHUT_WR); }
+
+size_t Process::readSome(void* data, size_t size) {
+    for (;;) {
+        const ssize_t done = recv(impl_->channel, data, size, 0);
+        if (done < 0 && errno == EINTR) continue;
+        return done > 0 ? size_t(done) : 0;
+    }
 }
 
 void Process::kill() {
-    ::kill(impl_->pid, SIGKILL);
+    if (const std::lock_guard lock(impl_->one); !impl_->gone) ::kill(impl_->pid, SIGKILL);
     // Si el código ha lanzado otros programas, tampoco se espera por ellos.
     shutdown(impl_->channel, SHUT_RDWR);
 }

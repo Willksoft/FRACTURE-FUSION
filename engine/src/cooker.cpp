@@ -328,4 +328,50 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
     return result;
 }
 
+uint64_t Cooker::recipe(const Graph& graph, NodeId target, const std::filesystem::path& baseDir, int frame) {
+    const auto context = [&](const ParamMap& params, int at) { return CookContext(params, {}, baseDir, {}, {at, graph.timeline().fps}, graph.scriptsAllowed()); };
+    std::map<NodeId, uint64_t> whole;
+    // Lo que hay antes de una simulación cuenta entero: depende de todos los fotogramas anteriores.
+    const auto wholeOf = [&](NodeId target) {
+        for (NodeId id : graph.upstream(target))
+            if (!whole.contains(id)) {
+                const Node& node = *graph.find(id);
+                whole[id] = keyOf(node, graph.typeOf(node), context(node.params, 1), whole);
+            }
+        return whole.at(target);
+    };
+    std::map<std::pair<NodeId, int>, uint64_t> known;
+    const auto of = [&](const auto& self, NodeId id, int at) -> uint64_t {
+        if (const auto it = known.find({id, at}); it != known.end()) return it->second;
+        const Node& node = *graph.find(id);
+        const NodeType& type = graph.typeOf(node);
+        Hasher h;
+        if (type.simulate) {
+            h.add(wholeOf(id));
+            h.add(uint64_t(at));
+            h.add(uint64_t(graph.timeline().fps));
+            return known[{id, at}] = h.value();
+        }
+        const ParamMap params = paramsAt(node, at);
+        const CookContext c = context(params, at);
+        h.add(std::string_view(node.type));
+        for (const auto& [name, value] : params) {
+            h.add(std::string_view(name));
+            addValue(h, value);
+        }
+        if (type.externalKey) h.add(type.externalKey(c));
+        if (type.spans || (type.usesTime && type.usesTime(node.params))) {
+            h.add(uint64_t(at));
+            h.add(uint64_t(graph.timeline().fps));
+        }
+        std::vector<int> frames(node.inputs.size(), type.spans ? 0 : at);
+        if (type.spans)
+            for (const InputSpan& s : type.spans(c, node.inputs.size()))
+                if (s.input < frames.size() && at >= s.start && at < s.start + s.length) frames[s.input] = std::max(1, s.first + at - s.start);
+        for (size_t i = 0; i < frames.size(); ++i) h.add(node.inputs[i] == kNoNode || frames[i] == 0 ? uint64_t(0) : self(self, node.inputs[i], frames[i]));
+        return known[{id, at}] = h.value();
+    };
+    return of(of, target, std::max(frame, 1));
+}
+
 }  // namespace ff

@@ -41,6 +41,10 @@ public:
     CookResult cook(const Graph& graph, NodeId target, const std::filesystem::path& baseDir = {},
                     std::stop_token stop = {}, int frame = 1);
 
+    /// Identifica todo lo que interviene en un fotograma, sin calcularlo: si no cambia,
+    /// el resultado tampoco. En una película, solo cuentan los planos que se ven en él.
+    static uint64_t recipe(const Graph& graph, NodeId target, const std::filesystem::path& baseDir, int frame);
+
     size_t cacheByteSize() const { return used_; }
     void clearCache();
 

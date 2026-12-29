@@ -242,6 +242,7 @@ private:
             if (it->contains("KHR_materials_emissive_strength")) light *= real(it->at("KHR_materials_emissive_strength"), "emissiveStrength", 1);
             if (it->contains("KHR_materials_transmission")) m.glass = std::clamp(real(it->at("KHR_materials_transmission"), "transmissionFactor", 0), 0.f, 1.f);
         }
+        if (from.value("alphaMode", "OPAQUE") == "OPAQUE") m.texture = textures::addOpaque(m.texture);
         if (from.value("alphaMode", "OPAQUE") == "BLEND" && alpha < 1) m.glass = std::max(m.glass, std::clamp(1 - alpha, 0.f, 1.f));
         if (const auto it = from.find("normalTexture"); it != from.end()) {
             m.normalTexture = image(*it);

@@ -665,7 +665,22 @@ struct GpuTracer::Impl {
     }
 };
 
-GpuTracer::GpuTracer(const TracerScene& scene, bool software) : impl_(std::make_unique<Impl>(scene, software)) {}
+namespace {
+
+/// Lo que solo sabe hacer el procesador. Se dice antes de preparar nada.
+const TracerScene& possible(const TracerScene& s) {
+    if (s.environment) throw std::runtime_error("La luz de una fotografía de 360° solo se calcula en el procesador");
+    for (const Material& m : s.materials) {
+        if (m.skin > 0) throw std::runtime_error("La piel solo se calcula en el procesador");
+        if (m.hair > 0) throw std::runtime_error("El brillo del pelo solo se calcula en el procesador");
+        if (m.texture && s.images[size_t(m.texture)]->hasAlpha()) throw std::runtime_error("Las imágenes con partes transparentes solo se calculan en el procesador");
+    }
+    return s;
+}
+
+}  // namespace
+
+GpuTracer::GpuTracer(const TracerScene& scene, bool software) : impl_(std::make_unique<Impl>(possible(scene), software)) {}
 GpuTracer::~GpuTracer() = default;
 bool GpuTracer::sample(const SampleKey& key, std::vector<PixelSample>& out, const std::stop_token& stop) { return impl_->sample(key, out, stop); }
 std::string GpuTracer::deviceName() const { return impl_->engine.context.properties().deviceName; }

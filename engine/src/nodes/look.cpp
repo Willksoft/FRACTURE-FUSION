@@ -29,11 +29,17 @@ void registerLook(Registry& registry) {
                                  .tip("La imagen azulada que traen muchos materiales. Da detalle a la luz sin añadir caras."),
                              ParamSpec::real("normal_amount", "Fuerza de las normales", 1, 0, 2).limits(-10, 10)
                                  .tip("Si los bultos parecen hoyos, la imagen es de estilo DirectX: activa la casilla de abajo."),
-                             ParamSpec::boolean("normal_flip", "Verde hacia abajo (DirectX)", false)},
+                             ParamSpec::boolean("normal_flip", "Verde hacia abajo (DirectX)", false),
+                             ParamSpec::real("skin", "Piel", 0, 0, 1).limits(0, 1)
+                                 .tip("La luz entra un poco y sale enrojecida, como en la piel, la cera o el mármol. Se ve en el render final."),
+                             ParamSpec::real("hair", "Pelo", 0, 0, 1).limits(0, 1)
+                                 .tip("Brillo alargado de las hebras. En la imagen, van de abajo arriba.")},
                   .cook = [](CookContext& c) {
                       Geometry g = c.input(0);
                       Material m{c.getVec3("color"), float(c.getFloat("roughness")), float(c.getFloat("metal")),
                                  float(c.getFloat("emission")), float(c.getFloat("glass"))};
+                      m.skin = float(c.getFloat("skin"));
+                      m.hair = float(c.getFloat("hair"));
                       const auto image = [&](const char* name) {
                           if (c.getString(name).empty()) return 0;
                           try {
@@ -79,10 +85,14 @@ void registerLook(Registry& registry) {
                              ParamSpec::boolean("ground", "Suelo", d.ground),
                              ParamSpec::real("ground_height", "Altura del suelo", 0, -5, 5),
                              ParamSpec::vector("ground_color", "Color del suelo", d.groundColor, 0, 1).limits(0, 1),
-                             ParamSpec::real("exposure", "Exposición", 0, -4, 4).limits(-20, 20)},
+                             ParamSpec::real("exposure", "Exposición", 0, -4, 4).limits(-20, 20),
+                             ParamSpec::imageFile("environment", "Fotografía de 360°")
+                                 .tip("Rodea e ilumina la escena, y se ve al fondo y en los reflejos. HDR o EXR, que guardan la luz de verdad, o JPG. Sustituye al sol y al cielo de color; «Luz del cielo» la hace más fuerte. El suelo se funde con ella y recoge las sombras."),
+                             ParamSpec::real("environment_turn", "Giro de la fotografía (grados)", 0, -180, 180)},
                   .cook = [](CookContext& c) {
                       Geometry g = c.input(0);
                       const auto real = [&](const char* name) { return float(c.getFloat(name)); };
+                      const SceneSettings before = SceneSettings::of(g);
                       SceneSettings s;
                       s.hasCamera = c.getBool("use_camera");
                       s.camera = c.getVec3("camera");
@@ -108,10 +118,26 @@ void registerLook(Registry& registry) {
                       s.groundHeight = real("ground_height");
                       s.groundColor = c.getVec3("ground_color");
                       s.exposure = real("exposure");
+                      s.fade = before.fade;
+                      if (!c.getString("environment").empty()) {
+                          try {
+                              s.environment = textures::add(c.getPath("environment"));
+                          } catch (const std::runtime_error& e) {
+                              throw CookError(e.what());
+                          }
+                          s.environmentTurn = real("environment_turn");
+                      } else if (before.environment) {
+                          // La puso antes «Luz de un lugar».
+                          s.environment = before.environment;
+                          s.environmentTurn = before.environmentTurn + real("environment_turn");
+                          s.sky *= before.sky;
+                      }
+                      if (s.environment) s.sun = 0;  // el sol ya sale en la fotografía
                       if (s.hasCamera && (s.camera - s.target).norm() < 1e-4f) c.warn("La cámara está en el mismo punto al que mira");
                       s.store(g);
                       return g;
-                  }});
+                  },
+                  .externalKey = [](const CookContext& c) { return filesKey(c, {"environment"}); }});
 }
 
 }  // namespace ff::nodes

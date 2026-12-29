@@ -1,8 +1,10 @@
 // Línea de comandos: abre proyectos, los calcula, los exporta y los dibuja sin ventana.
 #include "ff/cooker.h"
 #include "ff/files.h"
+#include "ff/library.h"
 #include "ff/mesh_io.h"
 #include "ff/project_io.h"
+#include "ff/render/film_job.h"
 #include "ff/render/offscreen.h"
 #include "ff/render/path_tracer.h"
 #include "ff/render/render_nodes.h"
@@ -29,6 +31,9 @@ constexpr const char* kUsage =
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
     "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl, ply, usda o abc), el humo (vdb) o la imagen (png, jpg, hdr, exr, avi o mp4)\n"
     "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
+    "  ffusion-cli film PROYECTO -o SALIDA.mp4        Hace la película con luz realista (mp4, avi o imágenes). Si se corta, repite la orden y sigue por donde iba\n"
+    "  ffusion-cli download                           Lista las luces, los materiales y los muebles que se pueden descargar\n"
+    "  ffusion-cli download luz|material|mueble ID    Descarga uno de Poly Haven (polyhaven.com), gratuito y de dominio público\n"
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
@@ -38,6 +43,9 @@ constexpr const char* kUsage =
     "  --size ANCHOxALTO          Tamaño de la imagen (1280x720 si no se indica)\n"
     "  --final                    Render final, con luces y materiales\n"
     "  --device auto|cpu|gpu      Dónde se calcula el render final: la tarjeta gráfica si la hay (auto), o el procesador\n"
+    "  --quality borrador|normal|cine  Cuánto se esmera la película (normal si no se indica)\n"
+    "  --part 1/3                 Hace solo una parte de la película, para repartirla entre ordenadores que comparten la carpeta.\n"
+    "                             Cuando estén todas, repite la orden sin --part para juntarla\n"
     "  --samples N                Calidad del render final (32 si no se indica)\n"
     "  --no-denoise               No limpia con IA el grano del render final\n"
     "  --allow-scripts            Ejecuta el código Python que traiga el proyecto\n"
@@ -64,6 +72,9 @@ struct Arguments {
     int width = 1280, height = 720;
     int firstFrame = 1, lastFrame = 1;
     int samples = 32;
+    bool someFrames = false;
+    FilmQuality quality = FilmQuality::Normal;
+    int part = 1, parts = 1;
     bool pieces = false, wire = false, final = false, denoise = true, scripts = false;
     RenderDevice device = RenderDevice::Auto;
     std::vector<std::string> extensions;
@@ -82,13 +93,14 @@ Arguments parseArguments(const std::vector<std::string>& args) {
         if (arg == "-o") a.output = next();
         else if (arg == "--node") a.node = next();
         else if (arg == "--set") a.sets.push_back(next());
-        else if (arg == "--frame") a.firstFrame = a.lastFrame = parseNumber<int>(next());
+        else if (arg == "--frame") a.firstFrame = a.lastFrame = parseNumber<int>(next()), a.someFrames = true;
         else if (arg == "--frames") {
             const std::string& range = next();
             const size_t dash = range.find('-');
             if (dash == std::string::npos) throw UsageError("Los fotogramas se escriben como 1-120");
             a.firstFrame = parseNumber<int>(std::string_view(range).substr(0, dash));
             a.lastFrame = parseNumber<int>(std::string_view(range).substr(dash + 1));
+            a.someFrames = true;
         } else if (arg == "--final") a.final = true;
         else if (arg == "--allow-scripts") a.scripts = true;
         else if (arg == "--extensions") a.extensions.push_back(next());
@@ -102,6 +114,16 @@ Arguments parseArguments(const std::vector<std::string>& args) {
         } else if (arg == "--samples") {
             a.samples = parseNumber<int>(next());
             if (a.samples < 1) throw UsageError("Hace falta al menos una muestra");
+        } else if (arg == "--quality") {
+            const auto quality = filmQualityNamed(next());
+            if (!quality) throw UsageError("La calidad es borrador, normal o cine");
+            a.quality = *quality;
+        } else if (arg == "--part") {
+            const std::string& part = next();
+            const size_t bar = part.find('/');
+            if (bar == std::string::npos) throw UsageError("La parte se escribe como 1/3: la primera de tres");
+            a.part = parseNumber<int>(std::string_view(part).substr(0, bar));
+            a.parts = parseNumber<int>(std::string_view(part).substr(bar + 1));
         } else if (arg == "--pieces") a.pieces = true;
         else if (arg == "--wire") a.wire = true;
         else if (arg == "--size") {
@@ -161,11 +183,87 @@ void listNodes() {
     }
 }
 
+/// Escribe el avance en el mismo renglón cuando cambia.
+class ProgressLine {
+public:
+    void show(double part, const std::string& rest = {}) {
+        const int percent = int(std::clamp(part, 0.0, 1.0) * 100);
+        if (percent == last_ && rest.empty()) return;
+        last_ = percent;
+        std::cerr << "\r" << percent << " %" << rest << "   " << std::flush;
+    }
+    ~ProgressLine() {
+        if (last_ >= 0) std::cerr << "\n";
+    }
+
+private:
+    int last_ = -1;
+};
+
+int downloadAssets(const std::vector<std::string>& args) {
+    if (args.size() == 1) {
+        for (const auto& [kind, title] : {std::pair{"luz", "Luces"}, std::pair{"material", "Materiales"}, std::pair{"mueble", "Muebles y objetos"}}) {
+            std::cout << title << "\n";
+            for (const auto& a : library::catalog()) {
+                if (a.kind != kind) continue;
+                std::cout << "  " << a.id << " — " << a.name << " (" << (a.bytes + 500'000) / 1'000'000 << " MB)" << (library::installed(a.kind, a.id).empty() ? "" : ", descargado") << "\n";
+            }
+        }
+        std::cout << "También vale cualquier otro de polyhaven.com, por su identificador.\n";
+        return 0;
+    }
+    if (args.size() < 3) throw UsageError("Falta decir qué descargar: luz, material o mueble, y su identificador");
+    for (size_t i = 2; i < args.size(); ++i) {
+        {
+            ProgressLine line;
+            library::install(args[1], args[i], [&](double part) { line.show(part, "  " + args[i]); });
+        }
+        std::cout << "Descargado: " << toUtf8(library::installed(args[1], args[i])) << "\n";
+    }
+    return 0;
+}
+
+std::string howLong(double seconds) {
+    const int64_t s = int64_t(seconds + 0.5);
+    if (s < 60) return std::to_string(s) + " s";
+    if (s < 3600) return std::to_string(s / 60) + " min " + std::to_string(s % 60) + " s";
+    return std::to_string(s / 3600) + " h " + std::to_string(s / 60 % 60) + " min";
+}
+
+int makeFilm(const Arguments& a, const Graph& graph, NodeId target, const std::filesystem::path& folder) {
+    FilmJobOptions options;
+    options.image.width = a.width;
+    options.image.height = a.height;
+    options.image.quality = a.quality;
+    options.output = fromUtf8(a.output);
+    if (a.someFrames) options.first = a.firstFrame, options.last = a.lastFrame;
+    options.part = a.part;
+    options.parts = a.parts;
+    FilmJob job(graph, target, folder, options);
+    // Aquí se le da el sonido a la película: job.beforeImages = [&](SequenceWriter& writer, double from, double to) { … };
+    bool whole;
+    {
+        ProgressLine line;
+        whole = job.run([&](const FilmJob::Progress& p) {
+            std::string rest = "  " + std::to_string(p.done) + " de " + std::to_string(p.total) + " fotogramas";
+            if (p.reused > 0) rest += " (" + std::to_string(p.reused) + " ya estaban)";
+            if (p.joining) rest += ", guardando";
+            else if (p.secondsLeft > 0) rest += ", quedan " + howLong(p.secondsLeft);
+            line.show(double(p.done) / std::max(1, p.total), rest);
+        });
+    }
+    if (whole) std::cout << "Guardado: " << a.output << "\n";
+    else std::cout << "Parte " << a.part << " de " << a.parts << " terminada. Cuando estén todas, repite la orden sin --part para juntar la película\n";
+    std::cout << "Los fotogramas están en " << toUtf8(job.folder()) << ": puedes borrar esa carpeta cuando ya no vayas a cambiar nada\n";
+    return 0;
+}
+
 int run(const std::vector<std::string>& args) {
     if (!args.empty() && (args[0] == "--help" || args[0] == "-h")) {
         std::cout << kUsage;
         return 0;
     }
+    if (!args.empty() && args[0] == "download") return downloadAssets(args);
     const Arguments a = parseArguments(args);
     registerRenderNodes();
     for (const auto& folder : a.extensions)
@@ -174,7 +272,7 @@ int run(const std::vector<std::string>& args) {
         listNodes();
         return 0;
     }
-    if (a.command != "info" && a.command != "export" && a.command != "render")
+    if (a.command != "info" && a.command != "export" && a.command != "render" && a.command != "film")
         throw UsageError("No existe la orden «" + a.command + "»");
     if (a.project.empty()) throw UsageError("Falta el proyecto");
     if (a.command != "info" && a.output.empty()) throw UsageError("Falta el archivo de salida (-o)");
@@ -190,6 +288,7 @@ int run(const std::vector<std::string>& args) {
     if (target == kNoNode) throw UsageError("El proyecto no tiene ningún nodo que mostrar");
 
     const auto folder = std::filesystem::absolute(path).parent_path();
+    if (a.command == "film") return makeFilm(a, project.graph, target, folder);
     Cooker cooker;
     std::optional<OffscreenRenderer> renderer;
     OrbitCamera camera;
