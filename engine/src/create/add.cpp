@@ -1,6 +1,7 @@
 #include "ff/create.h"
 
 #include "ff/foley.h"
+#include "join.h"
 #include "words.h"
 
 #include <algorithm>
@@ -57,6 +58,57 @@ std::optional<Object> sound(std::string_view description, bool music) {
     return out;
 }
 
+Place scenePlace(const Graph& graph) {
+    Place at{.shown = graph.displayNode(), .top = graph.displayNode()};
+    while (at.shown != kNoNode) {
+        const Node& n = *graph.find(at.shown);
+        if (n.type.starts_with("image_") && n.type != "image_relief") {
+            // De una composición se pasa a la escena que se renderiza en ella, si hay alguna.
+            NodeId render = kNoNode;
+            for (const NodeId id : graph.upstream(at.shown))
+                if (graph.find(id)->type == "image_render") render = id;
+            if (render == kNoNode) return {.seen = false};
+            at.top = graph.find(render)->inputs[0];
+            at.shown = at.top, at.below = render;
+            continue;
+        }
+        if (n.type != "scene" && n.type != "film" && n.type != "foley" && n.type != "sound") break;
+        at.below = at.shown;
+        at.shown = n.inputs.empty() ? kNoNode : n.inputs[0];
+    }
+    at.seen = at.below == kNoNode;
+    return at;
+}
+
+void joinScene(Graph& graph, const Place& place, const std::vector<NodeId>& solid, float x, std::vector<NodeId>& made) {
+    const NodeId shown = place.shown;
+    NodeId join = shown;
+    if (shown == kNoNode || graph.find(shown)->type != "merge") {
+        join = shown == kNoNode && solid.size() == 1 ? solid[0] : graph.addNode("merge", x, 260);
+        if (join != solid[0]) {
+            made.push_back(join);
+            size_t k = 0;
+            if (shown != kNoNode) graph.connect(shown, join, k++);
+            for (const NodeId id : solid) graph.connect(id, join, k++);
+        }
+        if (place.below != kNoNode) graph.connect(join, place.below, place.slot);
+        else if (place.seen) graph.setDisplayNode(join);
+    } else {
+        size_t k = graph.find(join)->inputs.size();
+        while (k > 0 && graph.find(join)->inputs[k - 1] == kNoNode) --k;
+        for (const NodeId id : solid) graph.connect(id, join, k++);
+    }
+}
+
+void insertAfter(Graph& graph, NodeId before, NodeId after, const std::vector<NodeId>& keep) {
+    std::vector<std::pair<NodeId, size_t>> users;
+    for (const auto& [id, n] : graph.nodes())
+        for (size_t i = 0; i < n.inputs.size(); ++i)
+            if (n.inputs[i] == before && id != after && std::find(keep.begin(), keep.end(), id) == keep.end()) users.emplace_back(id, i);
+    for (const auto& [id, i] : users) graph.connect(after, id, i);
+    if (graph.displayNode() == before) graph.setDisplayNode(after);
+}
+
 std::vector<NodeId> add(Graph& graph, std::string_view request) {
     const Registry& registry = graph.registry();
     // Lo que va entre comillas es lo que dice la última persona nombrada.
@@ -104,6 +156,7 @@ std::vector<NodeId> add(Graph& graph, std::string_view request) {
     }
     if (items.empty()) return {};
 
+    const Place scenery = scenePlace(graph);
     std::vector<NodeId> made, solid, heard;
     float x = 0;
     for (const auto& [id, node] : graph.nodes()) x = std::max(x, node.x + 200);
@@ -172,33 +225,7 @@ std::vector<NodeId> add(Graph& graph, std::string_view request) {
     std::erase(made, kNoNode), std::erase(solid, kNoNode), std::erase(heard, kNoNode);
     if (made.empty()) return {};
 
-    // Se busca dónde está la escena: por encima de los sonidos, la película y la cámara.
-    NodeId shown = graph.displayNode(), below = kNoNode;
-    size_t slot = 0;
-    while (shown != kNoNode) {
-        const Node& n = *graph.find(shown);
-        if (n.type != "scene" && n.type != "film" && n.type != "foley" && n.type != "sound") break;
-        below = shown, slot = 0;
-        shown = n.inputs.empty() ? kNoNode : n.inputs[0];
-    }
-    if (!solid.empty()) {
-        NodeId join = shown;
-        if (shown == kNoNode || graph.find(shown)->type != "merge") {
-            join = shown == kNoNode && solid.size() == 1 ? solid[0] : graph.addNode("merge", x, 260);
-            if (join != solid[0]) {
-                made.push_back(join);
-                size_t k = 0;
-                if (shown != kNoNode) graph.connect(shown, join, k++);
-                for (const NodeId id : solid) graph.connect(id, join, k++);
-            }
-            if (below != kNoNode) graph.connect(join, below, slot);
-            else graph.setDisplayNode(join);
-        } else {
-            size_t k = graph.find(join)->inputs.size();
-            while (k > 0 && graph.find(join)->inputs[k - 1] == kNoNode) --k;
-            for (const NodeId id : solid) graph.connect(id, join, k++);
-        }
-    }
+    if (!solid.empty()) joinScene(graph, scenery, solid, x, made);
     for (const NodeId id : heard) {
         if (graph.displayNode() != kNoNode) graph.connect(graph.displayNode(), id, 0);
         graph.setDisplayNode(id);

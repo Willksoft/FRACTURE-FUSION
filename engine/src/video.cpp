@@ -50,7 +50,7 @@ public:
         while (i > 0 && frames_[i].size == 0) --i;
         std::string bytes(frames_[i].size, '\0');
         if (!read(frames_[i].offset, bytes.data(), bytes.size())) throw std::runtime_error("«" + name_ + "» está cortado o dañado");
-        return {decodeImage(bytes, name_), int(frames_.size())};
+        return {decodeImage(bytes, name_), int(frames_.size()), fps_};
     }
 
 private:
@@ -78,7 +78,11 @@ private:
             } else if (id == "strh") {
                 char kind[4];
                 const bool video = size >= 4 && read(body, kind, 4) && !std::memcmp(kind, "vids", 4);
-                if (video && !stream_) stream_ = streams_, reading_ = true;
+                if (video && !stream_) {
+                    stream_ = streams_, reading_ = true;
+                    char rate[8];
+                    if (size >= 28 && read(body + 20, rate, 8) && get32(rate) > 0) fps_ = double(get32(rate + 4)) / get32(rate);
+                }
                 else reading_ = false;
                 ++streams_;
             } else if (id == "strf" && reading_) {
@@ -103,6 +107,7 @@ private:
     std::vector<Chunk> frames_;
     std::optional<int> stream_;
     int streams_ = 0;
+    double fps_ = 0;
     bool reading_ = false;
 };
 

@@ -72,6 +72,7 @@ StudioPanel::StudioPanel(Editor& editor, QWidget* parent) : QWidget(parent), edi
     pages_->setDocumentMode(true);
     pages_->addTab(scriptPage(), tr("Guion"));
     pages_->addTab(createPage(), tr("Crear"));
+    pages_->addTab(effectsPage(), tr("Efectos"));
     pages_->addTab(scrolled(soundPage()), tr("Sonido"));
     pages_->addTab(scrolled(setupPage()), tr("IA y voces"));
     status_ = new QLabel;
@@ -159,6 +160,49 @@ QWidget* StudioPanel::createPage() {
     layout->addWidget(new QLabel(tr("Se crean al momento, sin IA (doble clic para añadirlo a la frase)")));
     layout->addWidget(known, 1);
     actions_.insert(actions_.end(), {create, change});
+    return page;
+}
+
+QWidget* StudioPanel::effectsPage() {
+    auto* bring = new QPushButton(tr("Traer personaje, modelo o toma…"));
+    bring->setObjectName("bring");
+    connect(bring, &QPushButton::clicked, this, [this] {
+        if (const QString file = askFile(tr("Traer a la escena"), false); !file.isEmpty()) bringFile(file);
+    });
+    auto* list = new QListWidget;
+    for (const std::string& name : create::effects()) list->addItem(text(name));
+    effect_ = new QLineEdit;
+    effect_->setObjectName("effectText");
+    effect_->setPlaceholderText(tr("que arda, aura de energía verde, que se desintegre…"));
+    auto* put = new QPushButton(tr("Poner el efecto"));
+    put->setObjectName("addEffect");
+    put->setToolTip(tr("Se le pone al nodo elegido en la red, a lo que nombre la frase o a lo último que se trajo. Empieza en el fotograma en que estás."));
+    connect(list, &QListWidget::currentTextChanged, effect_, &QLineEdit::setText);
+    connect(list, &QListWidget::itemDoubleClicked, this, [this] { addEffect(); });
+    connect(effect_, &QLineEdit::returnPressed, this, [this] { addEffect(); });
+    connect(put, &QPushButton::clicked, this, [this] { addEffect(); });
+    auto* take = new QPushButton(tr("Toma con croma sobre la escena…"));
+    take->setObjectName("chroma");
+    connect(take, &QPushButton::clicked, this, [this] {
+        if (const QString file = askFile(tr("Toma grabada con fondo verde o azul"), true); !file.isEmpty()) composeTake(file, {});
+    });
+    auto* over = new QPushButton(tr("…sobre otra imagen"));
+    connect(over, &QPushButton::clicked, this, [this] {
+        const QString file = askFile(tr("Toma grabada con fondo verde o azul"), true);
+        const QString back = file.isEmpty() ? QString() : askFile(tr("Fondo"), true);
+        if (!back.isEmpty()) composeTake(file, back);
+    });
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(hint(tr("Trae un personaje o una toma y dile qué le pasa. Todo queda en la red de nodos, para afinarlo a mano.")));
+    layout->addWidget(bring);
+    layout->addWidget(list, 1);
+    layout->addWidget(effect_);
+    layout->addWidget(put);
+    layout->addSpacing(8);
+    layout->addWidget(new QLabel(tr("Croma: el color del fondo se detecta solo")));
+    layout->addLayout(row(take, over));
+    actions_.insert(actions_.end(), {bring, put, take, over});
     return page;
 }
 
@@ -407,14 +451,66 @@ void StudioPanel::createThings() {
     });
 }
 
+QString StudioPanel::askFile(const QString& title, bool pictures) {
+    const QString images = "*.png *.jpg *.jpeg *.exr *.hdr *.avi *.mp4 *.mov *.mkv *.webm";
+    const QString all = pictures ? images : "*.glb *.gltf *.fbx *.usd *.usda *.usdc *.usdz *.obj *.stl *.ply *.abc *.vdb " + images;
+    return QFileDialog::getOpenFileName(this, title, text(toUtf8(editor_.folder())), tr("Se pueden leer (%1)").arg(all));
+}
+
+void StudioPanel::bringFile(const QString& file) {
+    const Graph before = editor_.graph();
+    run(tr("Leyendo…"), [this, before, file = fromUtf8(utf8(file)), folder = editor_.folder()](std::stop_token) -> std::function<void()> {
+        auto after = std::make_shared<Graph>(before);
+        const NodeId made = create::bring(*after, file, folder);
+        const QString name = text(after->find(made)->name);
+        return [this, before, after, name] {
+            say(tr("En la escena: %1").arg(name));
+            replaceScene(before, std::move(*after), tr("Traer"));
+        };
+    });
+}
+
+void StudioPanel::addEffect() {
+    const std::string request = utf8(effect_->text().trimmed());
+    if (request.empty()) return say(tr("Elige un efecto o escríbelo."), true);
+    const Graph before = editor_.graph();
+    NodeId who = chosen();
+    // Con la cámara, un sonido o una imagen elegidos, se busca a quién se refiere.
+    if (const Node* n = before.find(who); n && (n->type == "scene" || n->type == "film" || n->type == "sound" || n->type == "foley" || n->type.starts_with("image_"))) who = kNoNode;
+    if (who == kNoNode) who = create::subject(before, request);
+    if (who == kNoNode) return say(tr("Trae antes un personaje, o crea algo en la escena."), true);
+    run(tr("Preparando el efecto…"), [this, before, request, who, folder = editor_.folder(), start = frame()](std::stop_token) -> std::function<void()> {
+        auto after = std::make_shared<Graph>(before);
+        if (create::effect(*after, who, request, folder, start).empty())
+            throw std::runtime_error("Ese efecto no está en la lista. En «Crear», con «Cambiar la escena con IA», se puede pedir con otras palabras");
+        const QString name = text(before.find(who)->name);
+        return [this, before, after, name, request] {
+            say(tr("%1: %2. Dale a reproducir para verlo.").arg(name, text(request)));
+            replaceScene(before, std::move(*after), tr("Efecto"));
+        };
+    });
+}
+
+void StudioPanel::composeTake(const QString& take, const QString& background) {
+    const Graph before = editor_.graph();
+    run(tr("Recortando la toma…"), [this, before, take = fromUtf8(utf8(take)), back = fromUtf8(utf8(background)), folder = editor_.folder()](std::stop_token) -> std::function<void()> {
+        auto after = std::make_shared<Graph>(before);
+        create::chroma(*after, take, back, folder);
+        return [this, before, after] {
+            say(tr("Toma compuesta. En el nodo «Croma» se afina el recorte."));
+            replaceScene(before, std::move(*after), tr("Croma"));
+        };
+    });
+}
+
 void StudioPanel::changeWithAi() {
     const std::string request = utf8(request_->toPlainText().trimmed());
     if (request.empty()) return say(tr("Escribe qué quieres cambiar."), true);
     const Graph before = editor_.graph();
-    run(tr("La IA está pensando los cambios…"), [this, before, request, s = settings()](std::stop_token stop) -> std::function<void()> {
+    run(tr("La IA está pensando los cambios…"), [this, before, request, s = settings(), folder = editor_.folder()](std::stop_token stop) -> std::function<void()> {
         auto after = std::make_shared<Graph>(before);
         QStringList done;
-        for (const auto& line : assistant::edit(s, *after, request, stop)) done << text(line);
+        for (const auto& line : assistant::edit(s, *after, request, stop, folder)) done << text(line);
         return [this, before, after, done] {
             say(done.join("\n"));
             replaceScene(before, std::move(*after), tr("Cambiar con IA"));

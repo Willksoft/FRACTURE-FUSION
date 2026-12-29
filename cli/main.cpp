@@ -33,6 +33,9 @@ constexpr const char* kUsage =
     "  ffusion-cli guion GUION.txt -o PELÍCULA.ffp    Convierte un guion en una película en 3D (sin GUION, muestra un ejemplo)\n"
     "  ffusion-cli crea \"una taza roja\" -o P.ffp      Crea personas, objetos y sonidos con una frase (--proyecto P0.ffp, --lista)\n"
     "  ffusion-cli sonido \"trueno lejano\" -o S.wav    Hace un efecto de sonido o música desde cero (--variaciones N, --lista)\n"
+    "  ffusion-cli trae PERSONAJE.glb -o P.ffp         Trae un personaje, un modelo, una imagen o un vídeo (--proyecto P0.ffp)\n"
+    "  ffusion-cli efecto \"que arda\" --proyecto P.ffp   Pone un efecto a lo que se diga (--en NODO, --desde FOTOGRAMA)\n"
+    "  ffusion-cli croma TOMA.mp4 -o P.ffp            Recorta una toma y la pone sobre un fondo (--fondo F.jpg) o sobre la escena (--proyecto P0.ffp)\n"
     "  ffusion-cli idea \"una historia\" -o GUION.txt  Escribe un guion con IA (--guion ANTERIOR.txt para cambiarlo)\n"
     "  ffusion-cli cambia \"que sea de noche\" --proyecto P.ffp   Cambia una escena con IA\n"
     "  ffusion-cli mcp CARPETA                        Deja que Claude u otro ayudante haga y vea películas en esa carpeta (MCP)\n"
@@ -174,9 +177,9 @@ int run(const std::vector<std::string>& args) {
         std::cout << kUsage;
         return 0;
     }
+    registerRenderNodes();
     if (const auto code = studioCommand(args)) return *code;
     const Arguments a = parseArguments(args);
-    registerRenderNodes();
     for (const auto& folder : a.extensions)
         for (const auto& problem : loadExtensions(fromUtf8(folder))) std::cerr << "aviso: " << problem << "\n";
     if (a.command == "nodes") {

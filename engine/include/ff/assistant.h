@@ -50,10 +50,12 @@ create::Object model(const Settings& settings, const std::string& description, c
 
 /// Cambia la escena según lo que se pide: «haz que sea de noche», «acerca la cámara a
 /// Ana». Devuelve lo que ha hecho, un renglón por cambio. Si falla, no toca nada.
-std::vector<std::string> edit(const Settings& settings, Graph& graph, const std::string& request, std::stop_token stop = {});
+std::vector<std::string> edit(const Settings& settings, Graph& graph, const std::string& request, std::stop_token stop = {}, const std::filesystem::path& folder = {});
+/// Los nodos que hay, uno por renglón, con sus entradas y sus datos. Con `search`, solo los que tengan que ver.
+std::string nodeGuide(std::string_view search = {}, bool brief = false);
 
 /// Lo mismo, pero con los cambios ya escritos en JSON.
-std::vector<std::string> apply(Graph& graph, std::string_view changes);
+std::vector<std::string> apply(Graph& graph, std::string_view changes, const std::filesystem::path& folder = {});
 /// La escena en pocas líneas: cada nodo con lo que se ha cambiado en él.
 std::string describe(const Graph& graph);
 

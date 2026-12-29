@@ -35,6 +35,13 @@ public:
     bool busy() const { return busy_; }
     const QString& message() const { return message_; }
     QTabWidget& pages() { return *pages_; }
+    /// El nodo elegido en la red, para ponerle el efecto a él.
+    std::function<NodeId()> chosen = [] { return kNoNode; };
+    /// El fotograma en que se está, para que el efecto empiece ahí.
+    std::function<int()> frame = [] { return 1; };
+    void bringFile(const QString& file);
+    /// Con el fondo vacío, la toma va delante de la escena en 3D.
+    void composeTake(const QString& take, const QString& background);
 
 Q_SIGNALS:
     /// Hay una película nueva: ocupa el lugar del proyecto abierto.
@@ -47,6 +54,7 @@ Q_SIGNALS:
 private:
     QWidget* scriptPage();
     QWidget* createPage();
+    QWidget* effectsPage();
     QWidget* soundPage();
     QWidget* setupPage();
 
@@ -54,6 +62,8 @@ private:
     void writeWithAi();
     void createThings();
     void changeWithAi();
+    void addEffect();
+    QString askFile(const QString& title, bool pictures);
     void describeSound();
     void listen();
     void saveSounds();
@@ -79,7 +89,7 @@ private:
     QTabWidget* pages_;
     QPlainTextEdit *script_, *request_;
     QListWidget* shots_;
-    QLineEdit *soundText_, *url_, *model_, *key_;
+    QLineEdit *soundText_, *url_, *model_, *key_, *effect_;
     QComboBox *kind_, *material_, *service_;
     QSlider *intensity_, *size_, *distance_, *room_;
     QSpinBox *seconds_, *seed_, *variations_;

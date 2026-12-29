@@ -89,6 +89,11 @@ MainWindow::MainWindow() {
     leftLayout->addWidget(timeline_);
     main->addWidget(left);
     studio_ = new StudioPanel(editor_);
+    studio_->frame = [this] { return timeline_->frame(); };
+    studio_->chosen = [this] {
+        const auto ids = scene_->selectedNodes();
+        return ids.size() == 1 ? ids[0] : kNoNode;
+    };
     side_ = new QTabWidget;
     side_->setDocumentMode(true);
     side_->tabBar()->setDrawBase(false);

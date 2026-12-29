@@ -129,6 +129,17 @@ run(ok crea "una mujer mayor con abrigo rojo y una taza azul" -o mesa.ffp)
 run(error crea "un zxcvb" -o nada.ffp)
 run(ok sonido "trueno lejano" -o trueno.wav)
 run(error sonido "zxcvb" -o nada.wav)
+run(ok export ${EXAMPLES}/cubo-roto.ffp -o heroe.glb)
+run(ok trae heroe.glb -o heroe.ffp)
+run(ok efecto "que eche humo negro" --proyecto heroe.ffp)
+expect("${out}" "Guardado")
+run(error efecto "que baile salsa" --proyecto heroe.ffp)
+run(ok trae ${EXAMPLES}/texturas/baldosa.png -o foto.ffp)
+run(ok croma ${EXAMPLES}/texturas/baldosa.png --fondo ${EXAMPLES}/texturas/baldosa.png -o fondo.ffp)
+run(ok croma ${EXAMPLES}/texturas/baldosa.png --proyecto heroe.ffp -o sobre.ffp)
+file(READ ${WORK}/sobre.ffp over)
+expect("${over}" "image_render")
+run(error trae no-existe.glb -o nada.ffp)
 file(WRITE ${WORK}/pide.txt [=[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
@@ -137,6 +148,13 @@ file(WRITE ${WORK}/pide.txt [=[{"jsonrpc":"2.0","id":1,"method":"initialize","pa
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ver_imagen","arguments":{"proyecto":"copa.ffp","ancho":64,"alto":64,"muestras":1}}}
 {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"crear","arguments":{"proyecto":"../fuera.ffp","frase":"una taza"}}}
 {"jsonrpc":"2.0","id":7,"method":"no/existe"}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"importar","arguments":{"proyecto":"efecto.ffp","archivo":"heroe.glb"}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"efecto","arguments":{"proyecto":"efecto.ffp","efecto":"que se convierta en oro"}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"exportar","arguments":{"proyecto":"efecto.ffp","archivo":"salida/heroe.avi","hasta":2,"ancho":64,"alto":48,"muestras":1}}}
+{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"exportar","arguments":{"proyecto":"efecto.ffp","archivo":"heroe.glb"}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"importar","arguments":{"proyecto":"efecto.ffp","archivo":"../secreto.glb"}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"croma","arguments":{"proyecto":"efecto.ffp","toma":"salida/heroe.avi"}}}
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"buscar_nodos","arguments":{"texto":"croma"}}}
 esto no es json
 ]=])
 execute_process(COMMAND ${CLI} mcp ${WORK} INPUT_FILE ${WORK}/pide.txt RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -150,6 +168,11 @@ expect("${out}" "image/png")
 expect("${out}" "fuera de la carpeta")
 expect("${out}" "-32601")
 expect("${out}" "-32700")
+expect("${out}" "Importado: ")
+expect("${out}" "Oro")
+expect("${out}" "Guardado: heroe.avi")
+expect("${out}" "Ya existe heroe.glb")
+expect("${out}" "image_key")
 if(EXISTS ${WORK}/../fuera.ffp)
   message(FATAL_ERROR "El servidor MCP ha escrito fuera de su carpeta")
 endif()

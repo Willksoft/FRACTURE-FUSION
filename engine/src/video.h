@@ -28,7 +28,8 @@ private:
 
 struct VideoFrame {
     Image image;
-    int count = 0;  ///< Fotogramas que tiene el vídeo.
+    int count = 0;   ///< Fotogramas que tiene el vídeo.
+    double fps = 0;  ///< Por segundo; 0 si el archivo no lo dice.
 };
 /// Fotograma de un vídeo, desde 0; si no hay tantos, el último. Lanza std::runtime_error.
 VideoFrame readVideoFrame(const std::filesystem::path& path, int index);

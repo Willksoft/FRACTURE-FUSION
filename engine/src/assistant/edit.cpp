@@ -2,10 +2,12 @@
 
 #include "ff/cooker.h"
 #include "ff/screenplay.h"
+#include "create/join.h"
 #include "words.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -80,11 +82,16 @@ ParamValue valueFor(const ParamSpec& spec, const Json& j) {
 
 NodeId named(const Graph& g, const std::string& name) {
     if (const Node* n = g.findByName(name)) return n->id;
-    const std::string wanted = words::plain(name);
+    // Los nombres no llevan espacios, pero quien los escribe no tiene por qué saberlo.
+    const auto spaced = [](std::string text) {
+        std::replace(text.begin(), text.end(), '_', ' ');
+        return words::plain(text);
+    };
+    const std::string wanted = spaced(name);
     const Node* found = nullptr;
     for (const auto& [id, n] : g.nodes())
-        if (words::plain(n.name) == wanted) return id;
-        else if (!wanted.empty() && words::plain(n.name).find(wanted) != std::string::npos) found = found ? found : &n;
+        if (spaced(n.name) == wanted) return id;
+        else if (!wanted.empty() && spaced(n.name).find(wanted) != std::string::npos) found = found ? found : &n;
     if (!found) throw std::runtime_error("No hay ningún nodo llamado «" + name + "»");
     return found->id;
 }
@@ -106,16 +113,20 @@ Cada cambio es uno de estos:
 {"accion":"clave","nodo":"Nombre","dato":"parametro","fotograma":24,"valor":...}   para animar
 {"accion":"crear","texto":"una taza azul"}   personas (con edad, pelo, ropa y «que diga ...»), muebles, objetos o sonidos conocidos
 {"accion":"objeto","nombre":"Trofeo","piezas":"cilindro 0 0 0 0.05 0.02 madera\n...","sitio":[x,y,z]}   algo nuevo hecho con piezas
+{"accion":"efecto","nodo":"Nombre","texto":"que arda"}   efectos listos sobre un personaje u objeto: que arda, que eche humo, que explote, que se rompa, que se desintegre, aura de energía azul, chispas, holograma, de oro, de metal, de hielo, de cristal, de piedra. En «fotograma», cuándo empieza
+{"accion":"nodo","texto":"tipo","nombre":"Nombre nuevo","nodo":"Va detrás de este"}   añade cualquier nodo; con «nodo» vacío queda suelto
+{"accion":"unir","texto":"Nodo que entrega","nodo":"Nodo que recibe","valor":0}   conecta; el valor es el número de la entrada, desde 0
+{"accion":"ver","nodo":"Nombre"}   elige qué nodo se ve
 {"accion":"quitar","nodo":"Nombre"}
 
 Todos los campos van siempre: los que no uses, en "" o null.
 Medidas en metros, Y hacia arriba, ángulos en grados, colores [r,g,b] de 0 a 1. Se actúa cerca de X=0, Z=0 y la cámara mira desde +Z.
 Las personas actúan con el dato «acting», un renglón por orden: «segundo orden». Órdenes: de pie, sentado, anda X Y Z, corre X Y Z, mira X Y Z, mira al frente, gira GRADOS, saluda, señala X Y Z, asiente, niega, se encoge de hombros, piensa, brazos cruzados, habla, alegre, triste, enfadado, asustado, sorprendido, serio. Al cambiarlo, escribe todas las órdenes, también las que ya había.
 De noche: en los nodos de tipo scene, sun 0.35, sky 0.12, sky_color [0.28,0.42,0.75], exposure 1.6. De día: sun 6, sky 2.4, exposure 0.9.
-Usa solo nodos y datos que estén en la escena. Haz solo lo que se pide, con los menos cambios posibles.)";
+Usa solo nodos y datos que estén en la escena o que acabes de añadir. Haz solo lo que se pide, con los menos cambios posibles.)";
 
 constexpr const char* kEditShape = R"({"type":"object","additionalProperties":false,"required":["cambios"],"properties":{"cambios":{"type":"array","items":{"type":"object","additionalProperties":false,
-"required":["accion","nodo","dato","fotograma","valor","texto","nombre","piezas","sitio"],"properties":{"accion":{"type":"string","enum":["poner","clave","crear","objeto","quitar"]},
+"required":["accion","nodo","dato","fotograma","valor","texto","nombre","piezas","sitio"],"properties":{"accion":{"type":"string","enum":["poner","clave","crear","objeto","efecto","nodo","unir","ver","quitar"]},
 "nodo":{"type":["string","null"]},"dato":{"type":["string","null"]},"fotograma":{"type":["integer","null"]},"valor":{"anyOf":[{"type":"number"},{"type":"string"},{"type":"boolean"},{"type":"null"},{"type":"array","items":{"type":"number"}}]},
 "texto":{"type":["string","null"]},"nombre":{"type":["string","null"]},"piezas":{"type":["string","null"]},"sitio":{"anyOf":[{"type":"null"},{"type":"array","items":{"type":"number"}}]}}}}}})";
 
@@ -183,7 +194,37 @@ std::string describe(const Graph& graph) {
     return out + "Fotogramas: 1 a " + std::to_string(graph.timeline().last) + ", " + std::to_string(graph.timeline().fps) + " por segundo\n";
 }
 
-std::vector<std::string> apply(Graph& graph, std::string_view changes) {
+std::string nodeGuide(std::string_view search, bool brief) {
+    const auto asked = words::split(words::plain(search));
+    std::string out;
+    for (const auto& type : Registry::builtin().types()) {
+        if (type->id == "python") continue;
+        std::string all = words::plain(type->id + " " + type->label + " " + type->category + " " + type->description);
+        for (const ParamSpec& p : type->params) all += " " + words::plain(p.label);
+        // Vale cualquier palabra larga, por su principio: «quemar» encuentra «quemado».
+        bool fits = asked.empty();
+        for (const std::string& w : asked)
+            if (type->id == w || (w.size() > 3 && all.find(w.substr(0, std::max<size_t>(4, w.size() - 2))) != std::string::npos)) fits = true;
+        if (!fits) continue;
+        out += type->id + " — " + type->label;
+        if (!brief) out += ". " + type->description;
+        for (size_t i = 0; i < type->inputs.size(); ++i) out += (i ? ", " : brief ? " (" : "\n  entradas: ") + std::to_string(i) + " " + type->inputs[i].label + (type->inputs[i].optional && !brief ? " (opcional)" : "");
+        if (brief && !type->inputs.empty()) out += ")";
+        out += "\n";
+        if (brief) continue;
+        for (const ParamSpec& p : type->params) {
+            out += "  " + p.name + " = " + shown(p.defaultValue) + "  " + p.label;
+            if (!p.choices.empty()) {
+                out += ":";
+                for (const auto& [id, label] : p.choices) out += " " + id;
+            }
+            out += "\n";
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> apply(Graph& graph, std::string_view changes, const std::filesystem::path& folder) {
     const Json j = parsed(changes);
     const Json list = j.is_array() ? j : j.value("cambios", Json::array());
     if (!list.is_array()) throw std::runtime_error("Falta la lista «cambios»");
@@ -224,6 +265,46 @@ std::vector<std::string> apply(Graph& graph, std::string_view changes) {
             const NodeId made = create::add(g, {name, "object", {{"parts", parts}}});
             if (const auto at = c.find("sitio"); at != c.end() && at->is_array()) g.setParam(made, "position", valueFor(*g.typeOf(*g.find(made)).findParam("position"), *at));
             done.push_back("Creado: " + name);
+        } else if (action == "efecto") {
+            const std::string text = textIn(c, "texto"), who = textIn(c, "nodo");
+            const NodeId id = who.empty() ? create::subject(g, text) : create::subject(g, g.find(named(g, who))->name);
+            if (id == kNoNode) throw std::runtime_error("No hay nada en 3D a lo que ponerle el efecto");
+            const std::string label = g.find(id)->name;
+            const auto frame = c.find("fotograma");
+            const int start = frame != c.end() && frame->is_number_integer() ? int(std::clamp<int64_t>(frame->get<int64_t>(), 1, 1'000'000)) : 1;
+            if (create::effect(g, id, text, folder, start).empty()) {
+                std::string known;
+                for (const auto& e : create::effects()) known += (known.empty() ? "" : "; ") + e;
+                throw std::runtime_error("No se conoce el efecto «" + text + "». Hay: " + known);
+            }
+            done.push_back(label + ": " + text);
+        } else if (action == "nodo") {
+            const std::string kind = textIn(c, "texto"), name = textIn(c, "nombre"), behind = textIn(c, "nodo");
+            const NodeType* type = g.registry().find(kind);
+            if (!type) throw std::runtime_error("No existe el tipo de nodo «" + kind + "»");
+            if (kind == "python") throw std::runtime_error("La IA no puede añadir código que se ejecute");
+            const NodeId from = behind.empty() ? kNoNode : named(g, behind);
+            if (from != kNoNode && type->inputs.empty()) throw std::runtime_error("«" + kind + "» no tiene entradas: añádelo suelto y únelo después");
+            float x = 0, y = 0;
+            for (const auto& [id, n] : g.nodes()) x = std::max(x, n.x + 200);
+            if (from != kNoNode) x = g.find(from)->x + 60, y = g.find(from)->y + 90;
+            const NodeId id = g.addNode(kind, x, y);
+            if (!name.empty()) g.setName(id, name);
+            if (from != kNoNode) {
+                create::insertAfter(g, from, id, {});
+                if (!g.connect(from, id, 0)) throw std::runtime_error("No se puede poner «" + kind + "» detrás de «" + behind + "»");
+            } else if (g.displayNode() == kNoNode) g.setDisplayNode(id);
+            done.push_back("Añadido: " + g.find(id)->name + " (" + kind + ")");
+        } else if (action == "unir") {
+            const NodeId from = named(g, textIn(c, "texto")), to = named(g, textIn(c, "nodo"));
+            const Json slot = c.value("valor", Json());
+            const int64_t at = slot.is_number_integer() ? slot.get<int64_t>() : 0;
+            if (at < 0 || at > 1000 || !g.connect(from, to, size_t(at))) throw std::runtime_error("No se puede unir «" + g.find(from)->name + "» a la entrada " + std::to_string(at) + " de «" + g.find(to)->name + "»");
+            done.push_back(g.find(from)->name + " → " + g.find(to)->name);
+        } else if (action == "ver") {
+            const NodeId id = named(g, textIn(c, "nodo"));
+            g.setDisplayNode(id);
+            done.push_back("Se ve: " + g.find(id)->name);
         } else if (action == "quitar") {
             const NodeId id = named(g, textIn(c, "nodo"));
             const Node& node = *g.find(id);
@@ -247,16 +328,16 @@ std::vector<std::string> apply(Graph& graph, std::string_view changes) {
     return done;
 }
 
-std::vector<std::string> edit(const Settings& settings, Graph& graph, const std::string& request, std::stop_token stop) {
+std::vector<std::string> edit(const Settings& settings, Graph& graph, const std::string& request, std::stop_token stop, const std::filesystem::path& folder) {
     Question q;
-    q.rules = std::string(kEditRules) + "\n\nPara «piezas»:\n" + std::string(pieceRules());
+    q.rules = std::string(kEditRules) + (settings.service == Service::Local ? "" : "\n\nTipos de nodo, con el número de sus entradas:\n" + nodeGuide({}, true)) + "\n\nPara «piezas»:\n" + std::string(pieceRules());
     q.schema = kEditShape;
     const std::string start = "ESCENA\n" + describe(graph) + "\nPETICIÓN\n" + request;
     q.text = start;
     for (int attempt = 0;; ++attempt) {
         const std::string answer = ask(settings, q, stop);
         try {
-            const auto done = assistant::apply(graph, answer);
+            const auto done = assistant::apply(graph, answer, folder);
             if (done.empty()) throw std::runtime_error("La IA no ha propuesto ningún cambio. Prueba a decirlo de otra manera");
             return done;
         } catch (const std::exception& problem) {

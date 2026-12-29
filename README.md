@@ -122,8 +122,38 @@ ffusion-cli crea "un robot y una mesa de madera" -o escena.ffp
 ffusion-cli sonido "explosión enorme lejos" --variaciones 20 -o explosion.wav
 ```
 
-`ffusion-cli mcp CARPETA` es un servidor MCP: con él, Claude y otros ayudantes hacen películas, modelan,
-miran el resultado y lo corrigen. Solo toca archivos de esa carpeta.
+## Tu personaje, tu toma y un efecto
+
+En *Estudio > Efectos* se trae un personaje, un modelo o una toma grabada, y se dice qué le pasa. No
+hace falta IA:
+
+| Se escribe | Qué hace |
+|---|---|
+| que arda, que eche humo negro | Simula fuego, pavesas y humo desde el personaje, aunque se mueva |
+| que se desintegre en ceniza | El cuerpo se deshace y se lo lleva el viento |
+| que se rompa en pedazos, que explote | Lo fractura y cae, o salta con una bola de fuego |
+| aura de energía azul, que suelte chispas | Partículas con luz propia |
+| holograma verde, de oro, de metal, de hielo, de cristal, de piedra | Cambia de qué está hecho |
+
+*Toma con croma* detecta el color del plató, recorta a la persona y la pone delante de la escena en 3D o de otra
+imagen. Si no hay plató, la recorta la IA del equipo. Todo queda en la red de nodos, para afinarlo a mano.
+
+```sh
+ffusion-cli trae heroe.glb -o escena.ffp
+ffusion-cli efecto "que se desintegre" --desde 24 --proyecto escena.ffp
+ffusion-cli croma toma.mp4 --fondo ciudad.jpg -o compuesta.ffp
+```
+
+**Con Claude Code.** `ffusion-cli mcp CARPETA` es un servidor MCP. En la carpeta donde están los archivos:
+
+```sh
+claude mcp add fracture-fusion -- ffusion-cli mcp .
+```
+
+Después se le habla normal: «coge heroe.glb y que arda a partir del segundo dos», «pon toma.mp4 sobre una calle de
+noche y expórtalo en vídeo». Claude importa, pone el efecto, mira el resultado y lo corrige; puede usar cualquier nodo
+del programa, menos los de código Python. Solo toca archivos de esa carpeta. En `skills/estudio-3d` hay una guía para que
+lo haga mejor: se copia a `~/.claude/skills`.
 
 ## Texturas
 

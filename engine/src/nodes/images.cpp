@@ -419,7 +419,7 @@ void registerImages(Registry& registry) {
              const Vec4 fog = opaque(toLinear(c.getVec3("color")));
              return recolor(c, [&](const Vec4& v, size_t i) -> Vec4 { return v + (fog * v.w() - v) * (std::clamp((in.depth[i] - start) / range, 0.f, 1.f) * amount); });
          }});
-    add({.id = "image_key", .label = "Quitar fondo de color", .category = {}, .description = "Vuelve transparente un fondo verde, azul o rojo, como el de un plató.",
+    add({.id = "image_key", .label = "Quitar fondo de color", .category = {}, .description = "Croma: vuelve transparente un fondo verde, azul o rojo, como el de un plató.",
          .inputs = {kImage, kMask},
          .params = {colorParam("color", "Color del fondo", Vec3(0.15f, 0.75f, 0.25f)), ParamSpec::real("tolerance", "Tolerancia", 0.5, 0, 1).limits(0, 1),
                     ParamSpec::real("softness", "Suavidad del borde", 0.3, 0, 1).limits(0, 1),

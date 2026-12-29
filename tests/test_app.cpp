@@ -6,6 +6,7 @@
 #include "properties_panel.h"
 #include "render_window.h"
 #include "studio_panel.h"
+#include "ff/mesh_io.h"
 #include "timeline_bar.h"
 #include "viewport.h"
 
@@ -777,6 +778,36 @@ private Q_SLOTS:
         window->editor().edit("nodo", [](Graph& g) { g.addNode("box"); });
         QVERIFY(ended.wait(20000));
         QCOMPARE(graph().nodes().size(), size_t(1));
+        QVERIFY(settled());
+    }
+    void unPersonajeSeTraeYArde() {
+        clear();
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/muñeco.glb";
+        {
+            Graph g;
+            const NodeId id = g.addNode("box");
+            g.setParam(id, "size", Vec3(0.5f, 1.8f, 0.4f));
+            saveMesh(*Cooker().cook(g, id).geometry, fromUtf8(file.toStdString()));
+        }
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.bringFile(file);
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("muñeco"), qPrintable(studio.message()));
+        const size_t before = graph().nodes().size();
+        studio.findChild<QLineEdit*>("effectText")->setText("que eche humo");
+        QTest::mouseClick(studio.findChild<QPushButton*>("addEffect"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("Humo"), qPrintable(studio.message()));
+        QVERIFY(settled());
+        window->editor().undo();
+        QCOMPARE(graph().nodes().size(), before);
+        studio.findChild<QLineEdit*>("effectText")->setText("que cante");
+        QTest::mouseClick(studio.findChild<QPushButton*>("addEffect"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(graph().nodes().size(), before);
+        QVERIFY(!studio.message().isEmpty());
         QVERIFY(settled());
     }
     void unSonidoSeDescribeYSeAnade() {

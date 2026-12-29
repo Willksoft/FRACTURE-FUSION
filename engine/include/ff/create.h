@@ -2,6 +2,7 @@
 
 #include "ff/graph.h"
 
+#include <filesystem>
 #include <optional>
 
 /// Crear personajes y objetos a partir de una descripción corta en español. Sin
@@ -46,5 +47,26 @@ std::vector<std::string> objects();
 std::vector<NodeId> add(Graph& graph, std::string_view request);
 /// Añade un objeto de piezas o un efecto de sonido ya hecho, colocado como los demás.
 NodeId add(Graph& graph, const Object& object);
+
+/// Trae un archivo a la escena: un personaje o modelo (glb, fbx, usd, obj...), una animación
+/// (abc), humo (vdb), una imagen o un vídeo. Los modelos llegan de pie en el suelo y a tamaño
+/// real. `folder` es la del proyecto. Devuelve el nodo que hay que usar. Lanza std::runtime_error.
+NodeId bring(Graph& graph, const std::filesystem::path& file, const std::filesystem::path& folder);
+
+/// De qué habla una frase como «que arda el robot»: lo que se nombre o, si no se nombra
+/// nada, lo último que se trajo o la primera persona. kNoNode si no hay nada en 3D.
+NodeId subject(const Graph& graph, std::string_view request);
+
+/// Pone un efecto a algo de la escena: «que arda», «que se desintegre», «aura azul», «de oro».
+/// Tiene en cuenta su tamaño y por dónde se mueve. Con `start`, empieza en ese fotograma.
+/// Devuelve lo añadido; vacío si no se conoce el efecto.
+std::vector<NodeId> effect(Graph& graph, NodeId subject, std::string_view request, const std::filesystem::path& folder, int start = 1);
+/// Los efectos que se conocen, cada uno con una frase de ejemplo.
+std::vector<std::string> effects();
+
+/// Recorta una toma grabada sobre un fondo de color, que se detecta solo, y la pone delante
+/// de `background` o, si está vacío, de la escena en 3D. Si no hay fondo de color, recorta a
+/// la persona con la IA del equipo. Devuelve la imagen final.
+NodeId chroma(Graph& graph, const std::filesystem::path& file, const std::filesystem::path& background, const std::filesystem::path& folder);
 
 }  // namespace ff::create

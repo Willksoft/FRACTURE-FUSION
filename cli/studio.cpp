@@ -18,7 +18,8 @@ namespace {
 
 struct Options {
     std::vector<std::string> plain;
-    std::string output, base, script, picture;
+    std::string output, base, script, picture, who, back;
+    int frame = 1;
     int variations = 1;
     bool list = false, plan = false, ai = false;
 };
@@ -34,6 +35,13 @@ Options parse(const std::vector<std::string>& args) {
         else if (args[i] == "--proyecto") o.base = next();
         else if (args[i] == "--guion") o.script = next();
         else if (args[i] == "--imagen") o.picture = next();
+        else if (args[i] == "--en") o.who = next();
+        else if (args[i] == "--fondo") o.back = next();
+        else if (args[i] == "--desde") {
+            const std::string& n = next();
+            o.frame = !n.empty() && n.find_first_not_of("0123456789") == std::string::npos && n.size() < 7 ? std::stoi(n) : 0;
+            if (o.frame < 1) throw std::runtime_error("«" + n + "» no es un fotograma válido");
+        }
         else if (args[i] == "--ia") o.ai = true;
         else if (args[i] == "--variaciones") {
             const std::string& n = next();
@@ -94,6 +102,43 @@ int add(const Options& o) {
     return 0;
 }
 
+/// Guarda el proyecto que se ha cambiado: donde se pida o, si no, donde estaba.
+int saved(const Graph& graph, const std::string& output) {
+    saveProject(graph, fromUtf8(output));
+    std::cout << "Guardado: " << output << "\n";
+    return 0;
+}
+
+/// Trae un archivo, pone un efecto o compone una toma con croma. Se pueden encadenar:
+/// «trae personaje.glb -o P.ffp» y después «efecto "que arda" --proyecto P.ffp».
+int bring(const Options& o, const std::string& order) {
+    const std::string output = o.output.empty() ? o.base : o.output;
+    if (o.plain.empty() || output.empty() || (order == "efecto" && o.base.empty()))
+        throw std::runtime_error(order == "trae"   ? "Uso: ffusion-cli trae personaje.glb [--proyecto P.ffp] [-o P.ffp]"
+                                 : order == "croma" ? "Uso: ffusion-cli croma toma.mp4 [--fondo ciudad.jpg] [--proyecto P.ffp] [-o P.ffp]"
+                                                    : "Uso: ffusion-cli efecto \"que arda\" --proyecto P.ffp [--en Personaje] [--desde 24] [-o OTRO.ffp]");
+    Graph graph;
+    if (!o.base.empty()) graph = loadProject(fromUtf8(o.base)).graph;
+    const auto folder = std::filesystem::absolute(fromUtf8(output)).parent_path();
+    const auto here = [](const std::string& name) { return name.empty() ? std::filesystem::path() : std::filesystem::absolute(fromUtf8(name)); };
+    if (order == "efecto") {
+        const std::string what = joined(o.plain);
+        const NodeId who = create::subject(graph, o.who.empty() ? what : o.who);
+        if (who == kNoNode) throw std::runtime_error("No hay nada en 3D a lo que ponerle el efecto");
+        const std::string name = graph.find(who)->name;
+        if (create::effect(graph, who, what, folder, o.frame).empty()) {
+            std::string known;
+            for (const auto& e : create::effects()) known += "\n  " + e;
+            throw std::runtime_error("No conozco ese efecto. Hay:" + known);
+        }
+        std::cout << name << ": " << what << "\n";
+    } else {
+        const NodeId made = order == "trae" ? create::bring(graph, here(o.plain[0]), folder) : create::chroma(graph, here(o.plain[0]), here(o.back), folder);
+        std::cout << graph.find(made)->name << "\n";
+    }
+    return saved(graph, output);
+}
+
 int idea(const Options& o) {
     if (o.plain.empty()) throw std::runtime_error("Uso: ffusion-cli idea \"una nieta descubre que su abuelo fue astronauta\" -o GUION.txt [--guion ANTERIOR.txt]");
     const std::string text = assistant::writeScript(assistant::fromEnvironment(), joined(o.plain), o.script.empty() ? "" : readFile(fromUtf8(o.script)));
@@ -108,7 +153,7 @@ int idea(const Options& o) {
 int change(const Options& o) {
     if (o.plain.empty() || o.base.empty()) throw std::runtime_error("Uso: ffusion-cli cambia \"haz que sea de noche\" --proyecto P.ffp [-o OTRO.ffp]");
     Graph graph = loadProject(fromUtf8(o.base)).graph;
-    for (const auto& line : assistant::edit(assistant::fromEnvironment(), graph, joined(o.plain))) std::cout << line << "\n";
+    for (const auto& line : assistant::edit(assistant::fromEnvironment(), graph, joined(o.plain), {}, std::filesystem::absolute(fromUtf8(o.base)).parent_path())) std::cout << line << "\n";
     const std::string& output = o.output.empty() ? o.base : o.output;
     saveProject(graph, fromUtf8(output));
     std::cout << "Guardado: " << output << "\n";
@@ -154,6 +199,7 @@ std::optional<int> studioCommand(const std::vector<std::string>& args) {
     if (args.empty()) return {};
     if (args[0] == "guion") return film(parse(args));
     if (args[0] == "crea") return add(parse(args));
+    if (args[0] == "trae" || args[0] == "efecto" || args[0] == "croma") return bring(parse(args), args[0]);
     if (args[0] == "idea") return idea(parse(args));
     if (args[0] == "cambia") return change(parse(args));
     if (args[0] == "mcp") return serveMcp(args.size() > 1 ? fromUtf8(args[1]) : std::filesystem::current_path(), std::cin, std::cout);

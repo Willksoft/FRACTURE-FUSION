@@ -35,6 +35,7 @@ void apply(QApplication& app) {
     p.setColor(QPalette::Highlight, accent);
     p.setColor(QPalette::HighlightedText, canvas);
     p.setColor(QPalette::Link, accent);
+    p.setColor(QPalette::Light, raised);  // si no, Fusion dibuja rayas blancas
     app.setPalette(p);
     app.setStyleSheet(R"(
         QMainWindow::separator, QSplitter::handle { background: #131417; }
