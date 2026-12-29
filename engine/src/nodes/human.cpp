@@ -68,8 +68,8 @@ void registerHuman(Registry& registry) {
                              ParamSpec::real("turn", "Hacia dónde mira (°)", 0, -180, 180).tip("Con 0 mira hacia +Z."),
                              ParamSpec::text("acting", "Actuación", "")
                                  .tip("Un renglón por orden: el segundo y lo que hace. Por ejemplo:\n0 de pie\n1 anda 2 0 3\n5 mira 0 1,6 5\n6 saluda\n7 alegre\n"
-                                      "También: sentado, corre X Y Z, gira 90 (hacia su izquierda), mira al frente, señala X Y Z, asiente, niega, se encoge de hombros, piensa, brazos cruzados, brazos sueltos, habla, "
-                                      "triste, enfadado, asustado, sorprendido, serio, asco y tranquilo. Detrás de una emoción puede ir su fuerza, de 0 a 1, y detrás de «anda» o de un gesto, cuánto dura: «en 3».")},
+                                      "Con «anda» pueden ir varios puntos seguidos, para rodear una mesa.\nTambién: sentado, corre X Y Z, gira 90 (hacia su izquierda), mira al frente, señala X Y Z, asiente, niega, se encoge de hombros, piensa, brazos cruzados, brazos sueltos, habla, "
+                                      "triste, enfadado, asustado, sorprendido, serio, asco y tranquilo. Detrás de una emoción puede ir su fuerza, de 0 a 1, y detrás de «anda» o de un gesto, cuánto dura: «en 3». «Habla» dura 4 segundos si no se dice.")},
                   .cook = human, .usesTime = [](const ParamMap&) { return true; }});
 }
 

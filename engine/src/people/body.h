@@ -35,6 +35,7 @@ struct Measures {
     float upperArm = 0, foreArm = 0;
     float seat = 0;        ///< De la cadera a la parte de atrás del muslo.
     float lap = 0;         ///< De la cadera a la de delante, donde se apoyan las manos al sentarse.
+    float skirtSide = 0;   ///< Medio ancho de la falda a la altura de las manos; 0 sin falda.
     float chestFront = 0;  ///< Del hombro a la superficie del pecho, hacia delante.
     float bellyFront = 0;
     float hipSide = 0;     ///< Medio ancho de la cadera, con ropa.
@@ -56,6 +57,8 @@ struct Body {
         float behind;  ///< Lo que tiene que quedar detrás, en metros.
     };
     std::vector<Covered> covered;
+    /// Puntos repartidos por el tronco y los muslos, con la ropa: por ellos no pasan las manos.
+    std::array<std::vector<int32_t>, 4> solid;  ///< Muslo izquierdo, muslo derecho, tronco y falda.
     bool female = true;
     double age = 30;
 };

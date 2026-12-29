@@ -11,6 +11,8 @@
 #include "people/body.h"
 #include "people/pose.h"
 
+#include <tbb/parallel_for.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -138,7 +140,169 @@ int insideOut(const Body& body, const std::vector<std::array<int, 3>>& triangles
     return out;
 }
 
+/// Hasta dónde se meten las manos en el resto del cuerpo, en metros.
+struct Hands {
+    std::vector<size_t> points;
+    std::vector<std::array<int, 3>> rest;
+    explicit Hands(const Body& body) {
+        const Library& library = Library::shared();
+        std::vector<uint8_t> arm(body.rest.pointCount(), 0);
+        for (size_t i = 0; i < arm.size(); ++i) {
+            float hand = 0, all = 0;
+            for (int32_t k = body.weights.starts[i]; k < body.weights.starts[i + 1]; ++k) {
+                const std::string& name = library.bones[size_t(body.weights.bones[size_t(k)])].name;
+                const float w = body.weights.amounts[size_t(k)];
+                if (name.starts_with("finger") || name.starts_with("metacarpal") || name.starts_with("wrist")) hand += w;
+                if (name.starts_with("lowerarm") || name.starts_with("upperarm") || name.starts_with("shoulder") || name.starts_with("clavicle")) all += w;
+            }
+            arm[i] = hand + all > 0.2f;
+            if (hand > 0.9f && i % 5 == 0) points.push_back(i);
+        }
+        const float high = 0.85f * body.measures.height, low = 0.2f * body.measures.height;
+        for (const auto& t : trianglesOf(body.rest)) {
+            const float y = body.rest.positions()[size_t(t[0])].y();
+            if (!arm[size_t(t[0])] && !arm[size_t(t[1])] && !arm[size_t(t[2])] && y > low && y < high) rest.push_back(t);
+        }
+    }
+    float depth(const Points& now) const {
+        const Bvh tree(now, rest);
+        float deepest = 0;
+        for (const size_t i : points) {
+            float out = 1e9f;
+            bool inside = true;
+            for (int k = 0; k < 8 && inside; ++k) {
+                const float a = float(k) * 0.785398f;
+                const Vec3 way(std::cos(a), 0, std::sin(a));
+                const RayHit hit = tree.closest({now[i], way});
+                if (!hit) { inside = false; break; }
+                const auto& t = rest[size_t(hit.triangle)];
+                const Vec3 normal = (now[size_t(t[1])] - now[size_t(t[0])]).cross(now[size_t(t[2])] - now[size_t(t[0])]);
+                inside = normal.dot(way) > 0;
+                out = std::min(out, hit.t);
+            }
+            if (inside) deepest = std::max(deepest, out);
+        }
+        return deepest;
+    }
+};
+
+/// Parte de las manos que queda debajo de la tela suelta.
+float buried(const Body& body, const Hands& hands, const Points& now) {
+    std::vector<std::array<int, 3>> cloth;
+    for (const auto& t : trianglesOf(body.rest))
+        if (t[0] >= body.skirtFrom && t[0] < body.skirtTo) cloth.push_back(t);
+    const Bvh tree(now, cloth);
+    size_t under = 0;
+    for (const size_t i : hands.points) under += bool(tree.closest({now[i], Vec3::UnitY()}));
+    return float(under) / float(hands.points.size());
+}
+
+Vec3 boneSpot(const Body& body, const Points& now, const std::string& name) {
+    const auto& rest = body.rest.positions();
+    const Vec3 at = body.heads[size_t(Library::shared().bone(name))];
+    size_t best = 0;
+    for (size_t i = 0; i < rest.size(); ++i)
+        if ((rest[i] - at).norm() < (rest[best] - at).norm()) best = i;
+    return now[best];
+}
+
 }  // namespace
+
+TEST_CASE("Las manos no atraviesan el cuerpo al andar, sentarse ni hablar") {
+    for (const bool female : {true, false})
+        for (const char* outfit : {"shirt", "long_skirt", "suit"}) {
+            Looks l = someone(female, female ? 34 : 60);
+            l.outfit = std::any_of(outfitNames().begin(), outfitNames().end(), [&](const auto& o) { return o.first == outfit; }) ? outfit : outfitNames().front().first;
+            const auto body = bodyOf(l);
+            const Hands hands(*body);
+            REQUIRE(hands.points.size() > 50);
+            for (const char* acting : {"0 anda 0 0 5", "0 sentado\n0 habla en 6", "0 habla en 6", "0 sentado\n0.6 de pie\n1.8 anda 1 0 2", "0 de pie\n0.5 brazos cruzados\n3 piensa"}) {
+                const Performance p(body, readActing(acting), Vec3::Zero(), 0, 1);
+                if (l.outfit == "long_skirt" && std::string_view(acting).starts_with("0 sentado")) {
+                    // En el regazo la tela se arruga alrededor de las manos: basta con que no las tape.
+                    CHECK(buried(*body, hands, p.at(0.4, {})) < 0.1f);
+                    continue;
+                }
+                float worst = 0;
+                double when = 0;
+                std::vector<float> depths(28);
+                tbb::parallel_for(size_t(0), depths.size(), [&](size_t i) { depths[i] = hands.depth(p.at(double(i) * 0.18, {})); });
+                for (size_t i = 0; i < depths.size(); ++i)
+                    if (depths[i] > worst) worst = depths[i], when = double(i) * 0.18;
+                INFO("entra " << worst * 1000 << " mm en " << when);
+                CHECK(worst < 0.012f);
+            }
+        }
+}
+
+TEST_CASE("Con cualquier ropa, las manos no dan saltos al sentarse ni al levantarse") {
+    for (const char* outfit : {"tshirt", "shirt", "long_skirt", "suit"})
+        for (int seed : {1, 5}) {
+            Looks l = someone();
+            l.outfit = outfit, l.seed = seed;
+            for (const char* acting : {"0 sentado\n0.4 de pie\n1.6 anda 0 0 1", "0 de pie\n0.4 sentado", "0 sentado\n0.3 habla en 3", "0 anda 0 0 3"}) {
+                const Smoothness s = watch(play(l, acting), 0, 4);
+                INFO(outfit << " " << seed << ": " << acting << "\nsalta " << s.jump << " en " << s.jumpAt << ", tirón " << s.jerk << " en " << s.jerkAt);
+                CHECK(s.jump < 0.12f);
+                CHECK(s.jerk < (l.outfit == "long_skirt" ? 0.055f : 0.045f));  // la tela suelta va a tirones de las rodillas
+            }
+        }
+}
+
+TEST_CASE("Quien habla baja las manos al acabar") {
+    const auto body = bodyOf(someone());
+    const Performance talks(body, readActing("0 de pie\n1 habla en 3"), Vec3::Zero(), 0, 1), waits(body, readActing("0 de pie"), Vec3::Zero(), 0, 1);
+    for (const char* wrist : {"wrist.L", "wrist.R"}) CHECK((boneSpot(*body, talks.at(5.2, {}), wrist) - boneSpot(*body, waits.at(5.2, {}), wrist)).norm() < 0.02f);
+    // Y mientras habla las mueve, pero también las deja descansar.
+    float high = 0, low = 9;
+    for (double t = 1; t < 4.5; t += 0.1) {
+        const Points now = talks.at(t, {});
+        const float y = std::max(boneSpot(*body, now, "wrist.L").y(), boneSpot(*body, now, "wrist.R").y());
+        high = std::max(high, y), low = std::min(low, y);
+    }
+    CHECK(high > low + 0.15f);
+}
+
+TEST_CASE("Con cualquier emoción se distinguen las vocales") {
+    const auto body = bodyOf(someone());
+    for (const char* mood : {"", "0 alegre", "0 sorprendido", "0 asustado", "0 triste", "0 enfadado", "0 serio", "0 asco"}) {
+        const Performance p(body, readActing(mood), Vec3::Zero(), 0, 1);
+        const auto gap = [&](Mouth::Shape s) {
+            Mouth m;
+            m.talking = true, m.loud = 0.6f, m.amount[s] = 1;
+            return lipGap(*body, p.at(1, m));
+        };
+        const float a = gap(Mouth::Open), i = gap(Mouth::Wide), u = gap(Mouth::Pucker), b = gap(Mouth::Closed);
+        INFO("«" << mood << "» a " << a * 1000 << ", i " << i * 1000 << ", u " << u * 1000 << ", b " << b * 1000 << " mm");
+        CHECK(a > i + 0.005f);
+        CHECK(a > u + 0.006f);
+        CHECK(i > b + 0.001f);
+    }
+}
+
+TEST_CASE("Da un rodeo por los puntos que se le dicen") {
+    const auto orders = readActing("0 anda 1 0 0 1 0 2 -1 0 2 en 5");
+    REQUIRE(orders.size() == 1);
+    CHECK(orders[0].via.size() == 2);
+    const Path path(orders, Vec3::Zero(), 0, {});
+    float corner = 9, middle = 9, fastest = 0;
+    for (double t = 0; t < 5.5; t += 0.02) {
+        const Stance s = path.at(t);
+        corner = std::min(corner, (s.root - Vec3(1, 0, 0)).norm());
+        middle = std::min(middle, (s.root - Vec3(1, 0, 1)).norm());
+        fastest = std::max(fastest, std::abs(path.at(t + 0.02).heading - s.heading) / 0.02f);
+    }
+    CHECK(corner < 0.25f);
+    CHECK(middle < 0.02f);
+    CHECK(fastest < 5);
+    CHECK((path.at(5.2).root - Vec3(-1, 0, 2)).norm() < 0.01f);
+    CHECK(std::cos(path.at(5.2).heading + 1.5708f) > 0.99f);
+    const Smoothness s = watch(play(someone(), "0.2 anda 1 0 0 1 0 2 -1 0 2"), 0, 5.5);
+    INFO("resbala " << s.slide << " en " << s.slideAt << ", salta " << s.jump << ", tirón " << s.jerk << " en " << s.jerkAt);
+    CHECK(s.slide < 0.0025f);
+    CHECK(s.sink < 0.012f);
+    CHECK(s.jerk < 0.05f);  // dos esquinas de noventa grados seguidas
+}
 
 TEST_CASE("La persona mide lo que se pide") {
     for (const auto& [female, age, height] : {std::tuple{true, 30.0, 1.58}, {true, 30.0, 1.80}, {false, 40.0, 1.90}, {false, 9.0, 1.30}, {false, 80.0, 1.66}}) {

@@ -121,7 +121,7 @@ Cada cambio es uno de estos:
 
 Todos los campos van siempre: los que no uses, en "" o null.
 Medidas en metros, Y hacia arriba, ángulos en grados, colores [r,g,b] de 0 a 1. Se actúa cerca de X=0, Z=0 y la cámara mira desde +Z.
-Las personas actúan con el dato «acting», un renglón por orden: «segundo orden». Órdenes: de pie, sentado, anda X Y Z, corre X Y Z, mira X Y Z, mira al frente, gira GRADOS, saluda, señala X Y Z, asiente, niega, se encoge de hombros, piensa, brazos cruzados, habla, alegre, triste, enfadado, asustado, sorprendido, serio. Al cambiarlo, escribe todas las órdenes, también las que ya había.
+Las personas actúan con el dato «acting», un renglón por orden: «segundo orden». Órdenes: de pie, sentado, anda X Y Z (o varios puntos seguidos, para rodear los muebles), corre X Y Z, mira X Y Z, mira al frente, gira GRADOS (desde donde mira; positivo, a su izquierda), saluda, señala X Y Z, asiente, niega, se encoge de hombros, piensa, brazos cruzados, habla en SEGUNDOS (lo que dure la frase), alegre, triste, enfadado, asustado, sorprendido, serio. Al cambiarlo, escribe todas las órdenes, también las que ya había.
 De noche: en los nodos de tipo scene, sun 0.35, sky 0.12, sky_color [0.28,0.42,0.75], exposure 1.6. De día: sun 6, sky 2.4, exposure 0.9.
 Usa solo nodos y datos que estén en la escena o que acabes de añadir. Haz solo lo que se pide, con los menos cambios posibles.)";
 

@@ -147,6 +147,52 @@ Arm mix(const Arm& a, const Arm& b, float t) {
             mix(a.curl, b.curl, t), mix(a.index, b.index, t), mix(a.thumb, b.thumb, t), mix(a.tuck, b.tuck, t), mix(a.shrug, b.shrug, t)};
 }
 
+float window(double t, double from, double rise, double to, double fall) { return ease((t - from) / rise) * (1 - ease((t - to) / fall)); }
+
+constexpr double kTalk = 4;  ///< Lo que dura «habla» si no se dice.
+
+/// Las manos de quien habla: gestos sueltos que marcan una idea y vuelven a su sitio,
+/// unas veces con una mano y otras con las dos, no las dos en alto todo el rato.
+Arm talking(const Arm& rest, int side, double since, uint64_t seed, float sit) {
+    constexpr double kEvery = 2.1;
+    const double x = since / kEvery, k = std::floor(x);
+    const auto chance = [&](int which) { return float(Random(mix64(seed + 0x7a1c), uint64_t(int64_t(k)) * 8 + uint64_t(which)).unit()); };
+    // La derecha gesticula más que la izquierda.
+    const float who = chance(0);
+    const bool both = who > 0.62f, mine = both || (side == 1) == (who < 0.45f);
+    const double u = (x - k) * kEvery, start = 0.25 * double(chance(1)) + (side == 0 ? 0.05 : 0.0), hold = 0.55 + 0.35 * double(chance(2));
+    const float up = float(window(u, start, 0.5, start + 0.5 + hold - 0.1, 0.6));
+    Arm out = rest;
+    // Mientras tanto, el brazo que no gesticula queda suelto, algo doblado.
+    out.wrist += Vec3(0, 0.03f, 0.07f) * (1 - sit);
+    if (!mine) return out;
+    Arm g;
+    g.elbow = Vec3(0.35f, -1, -0.7f);
+    g.tuck = 0.25f;
+    switch (int(chance(3) * 3.999f)) {
+        case 0:  // la mano abierta, como quien ofrece algo
+            g.wrist = Vec3(0.22f, -0.56f, 0.46f), g.fingers = Vec3(0.35f, 0.15f, 1), g.palm = Vec3(-0.3f, 1, 0.15f);
+            g.curl = 0.24f, g.index = 0.14f, g.thumb = 0;
+            break;
+        case 1:  // los dedos juntos, para precisar
+            g.wrist = Vec3(0.08f, -0.50f, 0.48f), g.fingers = Vec3(-0.12f, 0.45f, 1), g.palm = Vec3(-1, -0.15f, 0.2f);
+            g.curl = 0.62f, g.index = 0.50f, g.thumb = 0.45f;
+            break;
+        case 2:  // de canto, marcando
+            g.wrist = Vec3(0.10f, -0.56f, 0.45f), g.fingers = Vec3(-0.10f, 0.20f, 1), g.palm = Vec3(-1, 0.25f, 0);
+            g.curl = 0.28f, g.index = 0.18f, g.thumb = 0.05f;
+            break;
+        default:  // hacia fuera, quitando importancia
+            g.wrist = Vec3(0.30f, -0.62f, 0.38f), g.fingers = Vec3(0.45f, -0.05f, 1), g.palm = Vec3(-0.7f, 0.45f, 0.3f);
+            g.curl = 0.30f, g.index = 0.22f, g.thumb = 0.05f;
+    }
+    // Cada persona, y cada vez, un poco distinto. En medio, un golpecito de mano con la palabra que importa.
+    g.wrist += Vec3(0.05f * (chance(4) - 0.5f), 0.10f * (chance(5) - 0.5f), 0.06f * (chance(6) - 0.5f));
+    const float tap = float(std::sin(kPi * std::clamp((u - start - 0.45) / 0.42, 0.0, 1.0)));
+    g.wrist += Vec3(0, -0.045f * tap * tap, 0.02f * tap * tap);
+    return mix(out, g, up);
+}
+
 /// Huesos en una postura. Los giros se dan en los ejes del cuerpo en reposo y se
 /// suman a los del hueso del que cuelgan.
 class Rig {
@@ -197,6 +243,18 @@ public:
         return out;
     }
 
+    /// Solo algunos puntos.
+    std::vector<Vec3> mesh(const std::vector<int32_t>& some) const {
+        const auto& points = body_.rest.positions();
+        const Weights& w = body_.weights;
+        std::vector<Vec3> out(some.size(), Vec3::Zero());
+        for (size_t k = 0; k < some.size(); ++k) {
+            const size_t i = size_t(some[k]);
+            for (int32_t j = w.starts[i]; j < w.starts[i + 1]; ++j) out[k] += follow(w.bones[size_t(j)], points[i]) * w.amounts[size_t(j)];
+        }
+        return out;
+    }
+
 private:
     const Library& library_;
     const Body& body_;
@@ -205,6 +263,42 @@ private:
     std::vector<uint8_t> pinned_;
     Mat3 rootTurn_ = Mat3::Identity();
     Vec3 rootPlace_ = Vec3::Zero();
+};
+
+/// Un muslo o el tronco ya en su postura, con ropa, para que las manos no lo atraviesen.
+class Core {
+public:
+    Core(const Vec3& from, const Vec3& to, std::vector<Vec3> skin) : from_(from), axis_((to - from).normalized()), length_((to - from).norm()), skin_(std::move(skin)) {}
+
+    /// Lo que hay que mover un punto para que quede a `gap` por encima de la superficie.
+    /// Varía sin saltos con la postura. `prefer`: hacia dónde salir si está muy dentro.
+    Vec3 exit(const Vec3& p, float gap, const Vec3& prefer) const {
+        const float at = (p - from_).dot(axis_);
+        // Más allá de los extremos cuenta cada vez menos, para que nada entre ni salga de golpe.
+        gap -= 2.5f * (std::max(-at, 0.f) + std::max(at - length_ - 0.05f, 0.f));
+        if (gap < -0.35f) return Vec3::Zero();
+        Vec3 off = p - from_ - axis_ * at;
+        const float reach = off.norm();
+        if (reach > 0.4f) return Vec3::Zero();
+        off += (prefer - axis_ * prefer.dot(axis_)) * (0.6f * std::max(0.08f - reach, 0.f)) + axis_.unitOrthogonal() * 1e-5f;
+        const Vec3 way = off.normalized();
+        float height = -1;
+        for (const Vec3& s : skin_) {
+            const Vec3 q = s - from_;
+            const float along = q.dot(axis_) - at;
+            if (std::abs(along) > 0.08f) continue;
+            const float up = q.dot(way);
+            const float aside = std::max(q.squaredNorm() - (along + at) * (along + at) - up * up, 0.f) + along * along;
+            if (aside < 0.0064f) height = std::max(height, up - 40 * aside);
+        }
+        const float missing = height + gap - reach;
+        return missing > 0 && height > 0 ? Vec3(way * missing) : Vec3(Vec3::Zero());
+    }
+
+private:
+    Vec3 from_, axis_;
+    float length_;
+    std::vector<Vec3> skin_;
 };
 
 /// Cerca de estirarse del todo, la distancia se acorta poco a poco: si no, la
@@ -228,8 +322,6 @@ Bent bent(const Vec3& from, const Vec3& to, float a, float b, const Vec3& pole) 
     const Vec3 middle = line * along + side * out;
     return {middle / a, (line * length - middle) / b, side.cross(line).normalized()};
 }
-
-float window(double t, double from, double rise, double to, double fall) { return ease((t - from) / rise) * (1 - ease((t - to) / fall)); }
 
 /// Reúne los gestos de la cara y los convierte en giros.
 class Face {
@@ -255,7 +347,9 @@ void speak(Face& face, const Mouth& m) {
     const auto a = [&](Mouth::Shape s) { return m.amount[s]; };
     // Con los labios juntos o el labio entre los dientes, la mandíbula no puede estar abierta.
     const float shut = std::clamp(a(Mouth::Closed) + 0.75f * a(Mouth::TeethLip), 0.f, 1.f);
-    const float open = (0.62f * a(Mouth::Open) + 0.26f * a(Mouth::Wide) + 0.36f * a(Mouth::Round) + 0.14f * a(Mouth::Pucker) + 0.20f * a(Mouth::Tongue)) * (1 - shut);
+    // Al hablar normal la mandíbula baja poco, y casi nada en la «i», la «u» y las consonantes: la
+    // diferencia entre unas y otras es lo que se lee en la boca.
+    const float open = (0.44f * a(Mouth::Open) + 0.08f * a(Mouth::Wide) + 0.17f * a(Mouth::Round) + 0.05f * a(Mouth::Pucker) + 0.06f * a(Mouth::Tongue)) * (1 - shut);
     face.add("JawDrop", open);
     face.add("MouthLeftPullSide", 0.55f * a(Mouth::Wide) + 0.10f * a(Mouth::Open));
     face.add("MouthRightPullSide", 0.55f * a(Mouth::Wide) + 0.10f * a(Mouth::Open));
@@ -318,14 +412,25 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
             share.push_back(in);
             moods.push_back(&o);
         }
+        // Al hablar manda lo que se dice: la emoción se queda en los ojos, las cejas y las comisuras.
+        float said = 0;
+        for (const float v : mouth.amount) said += v;
+        const float speaking = ease(double(said) * 1.6), rounded = std::min(mouth.amount[Mouth::Round] + mouth.amount[Mouth::Pucker], 1.f);
         for (size_t i = 0; i < moods.size(); ++i) {
-            const float k = share[i] * float(moods[i]->amount);
+            // La sorpresa y el susto se van pasando: nadie sigue boquiabierto a los tres segundos.
+            const float worn = moods[i]->deed == Deed::Surprised ? 0.6f : moods[i]->deed == Deed::Afraid ? 0.3f : 0.f;
+            const float k = share[i] * float(moods[i]->amount) * (1 - worn * ease((t - moods[i]->at - 1.2) / 1.8));
             if (k <= 0) continue;
             // Una emoción sostenida respira un poco: no es una máscara.
             const float alive = k * (1 + 0.10f * wander(40, 0.5));
             for (const Unit& u : faceOf(moods[i]->deed)) {
-                const bool lips = std::string_view(u.name) == "JawDrop" || std::string_view(u.name).starts_with("lowerLip") || std::string_view(u.name).starts_with("UpperLip");
-                face.add(u.name, alive * u.amount * (lips && mouth.talking ? 0.4f * (1 - mouth.amount[Mouth::Closed]) : 1.f));
+                const std::string_view name = u.name;
+                const float open = 1 - mouth.amount[Mouth::Closed];
+                float left = 1;
+                if (name == "JawDrop") left = 0.10f * open;
+                else if (name.starts_with("lowerLip") || name.starts_with("UpperLip")) left = 0.4f * open;
+                else if (name.starts_with("Mouth")) left = 0.75f - 0.45f * rounded;
+                face.add(name, alive * u.amount * mix(1.f, left, speaking));
             }
             const Bearing b = bearingOf(moods[i]->deed);
             bearing.headPitch += b.headPitch * k, bearing.headTilt += b.headTilt * k, bearing.chest += b.chest * k, bearing.shoulders += b.shoulders * k;
@@ -513,12 +618,15 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
     std::vector<const Order*> gestures;
     for (const Order& o : orders_)
         if (usesArms(o.deed) && t >= o.at) gestures.push_back(&o);
+    const Vec3 waist = (rig.place(hips[0]) + rig.place(hips[1])) / 2, neck = (rig.place(rig.bone("upperarm01.L")) + rig.place(rig.bone("upperarm01.R"))) / 2;
+    const std::array<Core, 4> cores{Core(rig.place(hips[0]), rig.place(knees[0]), rig.mesh(body_->solid[0])), Core(rig.place(hips[1]), rig.place(knees[1]), rig.mesh(body_->solid[1])),
+                                    Core(waist - (neck - waist) * 0.35f, neck, rig.mesh(body_->solid[2])), Core(neck, (rig.place(knees[0]) + rig.place(knees[1])) / 2, rig.mesh(body_->solid[3]))};
     for (int f = 0; f < 2; ++f) {
         const std::string end = f == 0 ? ".L" : ".R";
         const float out = f == 0 ? 1.f : -1.f;  // hacia fuera del cuerpo, en X
         const int shoulder = rig.bone("upperarm01" + end), elbow = rig.bone("lowerarm01" + end), wrist = rig.bone("wrist" + end);
         const Vec3 restShoulder = body_->heads[size_t(shoulder)], restElbow = body_->heads[size_t(elbow)], restWrist = body_->heads[size_t(wrist)];
-        const float room = (m.hipSide + 0.035f - std::abs(restShoulder.x())) / arm;  // para que la mano no entre en la cadera
+        const float room = (std::max(m.hipSide, std::min(m.skirtSide, m.hipSide + 0.06f)) + 0.035f - std::abs(restShoulder.x())) / arm;  // para que la mano no entre en la cadera
         const auto measured = [&](const Vec3& world) {  // de un punto del mundo a la medida de los gestos
             Vec3 v = chestFacing.transpose() * (world - rig.place(shoulder)) / arm;
             v.x() *= out;
@@ -530,7 +638,8 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
         const float swingBack = -out * stride;
         {
             const float angle = rad(5) + rad(21) * swingBack + rad(1.5f) * wander(30 + uint64_t(f), 0.3), bend = 0.975f - 0.05f * std::max(swingBack, 0.f);
-            goal.wrist = Vec3(std::max(0.12f, room), -std::cos(angle) * bend, std::sin(angle) * bend + 0.03f);
+            // Al andar pasan algo más abiertas, para salvar el muslo que viene.
+            goal.wrist = Vec3(std::max(0.12f, room) + 0.07f * (1 - still), -std::cos(angle) * bend, std::sin(angle) * bend + 0.03f);
             goal.fingers = Vec3(-0.05f, -std::cos(angle), std::sin(angle) + 0.12f);
             goal.elbow = Vec3(0.45f, 0, -1);
             Arm running;
@@ -543,11 +652,24 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
             if (sit > 0) {
                 const Vec3 hip = rig.place(hips[f]), knee = rig.place(knees[f]);
                 Arm resting;
-                resting.wrist = measured(mix(hip, knee, 0.62f) + Vec3(0, m.lap + 0.03f, 0) - left * (out * 0.01f));
-                resting.elbow = Vec3(0.75f, -0.2f, -1);
-                resting.fingers = Vec3(-0.22f, -0.12f, 1);
-                resting.palm = Vec3(-0.12f, -1, -0.12f);
-                resting.curl = 0.16f, resting.index = 0.12f;
+                // Cada persona a su manera, y nunca las dos manos iguales: una más adelantada, o una sobre otra.
+                Random manner(mix64(seed_ + 0x5ea7), 0);
+                const bool folded = manner.unit() < 0.5;
+                const float lead = manner.unit() < 0.5 ? 1.f : -1.f;
+                if (folded) {
+                    const bool over = lead * out > 0;
+                    resting.wrist = measured((rig.place(hips[0]) + rig.place(hips[1]) + rig.place(knees[0]) * 0.72f + rig.place(knees[1]) * 0.72f) / 3.44f + Vec3(0, m.lap + (over ? 0.075f : 0.035f), 0) + left * (out * (over ? 0.075f : 0.10f)));
+                    resting.elbow = Vec3(0.55f, -0.5f, -1);
+                    resting.fingers = Vec3(-1, -0.20f, over ? 0.75f : 0.95f);
+                    resting.palm = Vec3(over ? -0.25f : 0.35f, -1, -0.1f);
+                    resting.curl = 0.42f, resting.index = 0.34f, resting.thumb = 0.15f;
+                } else {
+                    resting.wrist = measured(mix(hip, knee, 0.45f + 0.10f * lead * out) + Vec3(0, m.lap + 0.03f, 0));
+                    resting.elbow = Vec3(0.60f, -0.3f, -1);
+                    resting.fingers = Vec3(-0.30f, -0.16f, 1);
+                    resting.palm = Vec3(-0.30f, -1, -0.12f);
+                    resting.curl = 0.30f + 0.08f * lead * out, resting.index = 0.20f, resting.thumb = 0.05f;
+                }
                 goal = mix(goal, resting, sit);
             }
         }
@@ -626,15 +748,10 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     g.curl = 0.38f, g.index = 0.34f, g.thumb = 0.1f;
                     break;
                 }
-                case Deed::Talk: {
-                    const auto beat = [&](uint64_t which, double rate) { return wander(50 + 10 * uint64_t(f) + which, rate); };
-                    g.wrist = Vec3(0.10f + 0.13f * beat(0, 0.9), -0.50f + 0.12f * beat(1, 1.3), 0.46f + 0.11f * beat(2, 0.8));
-                    g.elbow = Vec3(0.45f, -1, -0.6f);
-                    g.fingers = Vec3(-0.25f + 0.35f * beat(3, 0.9), 0.25f + 0.35f * beat(4, 1.2), 1);
-                    g.palm = Vec3(-1, 0.55f + 0.6f * beat(5, 0.7), 0.1f);
-                    g.curl = 0.26f + 0.14f * beat(6, 0.9), g.index = 0.16f, g.thumb = 0, g.tuck = 0.25f;
+                case Deed::Talk:
+                    lasts = kTalk;
+                    g = talking(goal, f, since, seed_ + i, sit);
                     break;
-                }
                 default: g = goal; break;  // brazos sueltos
             }
             if (o.lasts > 0 && o.deed != Deed::Point) lasts = o.lasts;
@@ -656,7 +773,49 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
         const int second = rig.bone("upperarm02" + end), low = rig.bone("lowerarm02" + end);
         rig.settle(shoulder);
         const Vec3 at = rig.place(shoulder);
-        const Bent joint = bent(at, at + outward(goal.wrist) * arm, m.upperArm, m.foreArm, beside(outward(goal.wrist), outward(goal.elbow), outward(Vec3(1, 0.1f, 0))));
+        // La mano no atraviesa los muslos ni el cuerpo: se aparta lo justo por donde está más cerca de salir.
+        Vec3 target = at + outward(goal.wrist) * arm;
+        // La mano no depende de dónde acabe la muñeca: se coloca antes, con los dedos doblados.
+        const int middleFinger = rig.bone("finger3-1" + end);
+        const Vec3 along = (body_->heads[size_t(middleFinger)] - restWrist).normalized();
+        const Vec3 across = body_->heads[size_t(rig.bone("finger2-1" + end))] - body_->heads[size_t(rig.bone("finger5-1" + end))];
+        Vec3 palmRest = along.cross(across) * out;
+        const Mat3 hand = frame(outward(goal.fingers), beside(outward(goal.fingers), outward(goal.palm), outward(Vec3(-0.6f, -0.3f, -1)))) * frame(along, palmRest).transpose();
+        palmRest = (palmRest - along * along.dot(palmRest)).normalized();
+        const Vec3 closing = along.cross(palmRest);
+        const Vec3 thumbWay = body_->tails[size_t(rig.bone("finger1-3" + end))] - body_->heads[size_t(rig.bone("finger1-1" + end))];
+        const Vec3 thumbAxis = thumbWay.cross(palmRest - across.normalized() * 0.8f).normalized();
+        std::array<std::array<Mat3, 3>, 5> bends;
+        for (int j = 0; j < 3; ++j) bends[0][size_t(j)] = Mat3((j == 0 ? around(thumbWay.cross(along).normalized(), goal.tuck) : Mat3(Mat3::Identity())) * around(thumbAxis, goal.thumb * (j == 0 ? 0.6f : 1.f)));
+        for (int finger = 2; finger <= 5; ++finger) {
+            const float curl = (finger == 2 ? goal.index : goal.curl * (0.9f + 0.09f * float(finger - 2))) + rad(1.5f) * wander(60 + uint64_t(finger + 8 * f), 0.35);
+            constexpr float kShare[] = {0.95f, 1.1f, 0.75f};
+            for (int j = 0; j < 3; ++j) bends[size_t(finger) - 1][size_t(j)] = around(closing, curl * kShare[j]);
+        }
+        // Puntos de la mano por los que no puede entrar nada, contados desde la muñeca.
+        std::vector<Vec3> palmPoints{hand * along * -0.03f, hand * along * 0.03f};
+        for (int finger = 1; finger <= 5; ++finger) {
+            Mat3 pointing = hand;
+            Vec3 before = restWrist, spot = Vec3::Zero();
+            for (int j = 0; j < 3; ++j) {
+                const size_t b = size_t(rig.bone("finger" + std::to_string(finger) + "-" + std::to_string(j + 1) + end));
+                spot += pointing * (body_->heads[b] - before);
+                before = body_->heads[b];
+                pointing = pointing * bends[size_t(finger) - 1][size_t(j)];
+                palmPoints.push_back(spot);
+                if (j == 2) palmPoints.push_back(spot + pointing * (body_->tails[b] - before));
+            }
+        }
+        const float overCloth = m.skirtSide > 0 ? mix(0.013f, 0.048f, sit) : 0.013f;  // encima de la falda, no debajo
+        for (int pass = 0; pass < 5; ++pass) {
+            // Donde de verdad llega el brazo.
+            const Vec3 line = target - at;
+            target = at + line.normalized() * eased(line.norm(), arm);
+            // De la pierna de su lado se sale hacia fuera, nunca entre las dos.
+            for (const Vec3& q : palmPoints)
+                for (size_t c = 0; c < cores.size(); ++c) target += cores[c].exit(target + q, c == 3 ? overCloth - 0.5f * sit : overCloth, int(c) == f ? Vec3(left * out) : Vec3(Vec3::Zero()));  // al sentarse, la falda deja de abultar poco a poco
+        }
+        const Bent joint = bent(at, target, m.upperArm, m.foreArm, beside(target - at, outward(goal.elbow), outward(Vec3(1, 0.1f, 0))));
         const Vec3 upRest = (restElbow - restShoulder).normalized(), lowRest = (restWrist - restElbow).normalized(), restHinge = upRest.cross(lowRest);
         const Mat3 upper = frame(joint.first, joint.hinge) * frame(upRest, restHinge).transpose();
         const Mat3 lower = frame(joint.second, joint.hinge) * frame(lowRest, restHinge).transpose();
@@ -664,25 +823,12 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
         const Mat3 parent = rig.turn(rig.bone("shoulder01" + end)), swung = swing(parent * upRest, joint.first) * parent;
         rig.aim(shoulder, swung * around(upRest, twist(swung.transpose() * upper, upRest) * 0.5f));
         rig.aim(second, upper);
-        const int middleFinger = rig.bone("finger3-1" + end);
-        const Vec3 along = (body_->heads[size_t(middleFinger)] - restWrist).normalized();
-        const Vec3 across = body_->heads[size_t(rig.bone("finger2-1" + end))] - body_->heads[size_t(rig.bone("finger5-1" + end))];
-        Vec3 palmRest = along.cross(across) * out;
-        const Mat3 hand = frame(outward(goal.fingers), beside(outward(goal.fingers), outward(goal.palm), outward(Vec3(-0.6f, -0.3f, -1)))) * frame(along, palmRest).transpose();
         const float rolled = twist(lower.transpose() * hand, lowRest);
         rig.aim(elbow, lower * around(lowRest, rolled * 0.2f));
         rig.aim(low, lower * around(lowRest, rolled * 0.65f));
         rig.aim(wrist, hand);
-        palmRest = (palmRest - along * along.dot(palmRest)).normalized();
-        const Vec3 closing = along.cross(palmRest);
-        for (int finger = 2; finger <= 5; ++finger) {
-            const float curl = (finger == 2 ? goal.index : goal.curl * (0.9f + 0.09f * float(finger - 2))) + rad(1.5f) * wander(60 + uint64_t(finger + 8 * f), 0.35);
-            constexpr float kShare[] = {0.95f, 1.1f, 0.75f};
-            for (int j = 0; j < 3; ++j) rig.local("finger" + std::to_string(finger) + "-" + std::to_string(j + 1) + end) = around(closing, curl * kShare[j]);
-        }
-        const Vec3 thumbWay = body_->tails[size_t(rig.bone("finger1-3" + end))] - body_->heads[size_t(rig.bone("finger1-1" + end))];
-        const Vec3 thumbAxis = thumbWay.cross(palmRest - across.normalized() * 0.8f).normalized();
-        for (int j = 0; j < 3; ++j) rig.local("finger1-" + std::to_string(j + 1) + end) = Mat3((j == 0 ? around(thumbWay.cross(along).normalized(), goal.tuck) : Mat3(Mat3::Identity())) * around(thumbAxis, goal.thumb * (j == 0 ? 0.6f : 1.f)));
+        for (int finger = 1; finger <= 5; ++finger)
+            for (int j = 0; j < 3; ++j) rig.local("finger" + std::to_string(finger) + "-" + std::to_string(j + 1) + end) = bends[size_t(finger) - 1][size_t(j)];
     }
     rig.settleAll();
     std::vector<Vec3> out = rig.mesh();
@@ -698,6 +844,16 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
     }
     // Los muslos y las rodillas empujan la falda desde dentro.
     if (body_->skirtTo > body_->skirtFrom) {
+        const float thickest = m.lap * 1.03f;
+        std::vector<Vec3> touching;
+        for (const std::string end : {".L", ".R"}) {
+            const Vec3 wrist = rig.place(rig.bone("wrist" + end));
+            touching.push_back(wrist);
+            for (int finger = 1; finger <= 5; ++finger) {
+                const Vec3 knuckle = rig.place(rig.bone("finger" + std::to_string(finger) + "-1" + end)), tip = rig.place(rig.bone("finger" + std::to_string(finger) + "-3" + end));
+                touching.insert(touching.end(), {Vec3((wrist + knuckle) / 2), knuckle, Vec3((knuckle + tip) / 2), tip, Vec3(tip + (tip - knuckle) * 0.4f)});
+            }
+        }
         parallelFor(size_t(body_->skirtTo - body_->skirtFrom), 512, [&](size_t i) {
             Vec3& p = out[size_t(body_->skirtFrom) + i];
             const Vec3 before = p;
@@ -712,6 +868,19 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     if (away < needed && away > 1e-5f) p += off * ((needed - away) / away);
                 }
             }
+            // Sentada, la tela cae sobre el regazo en vez de quedarse tirante de la cintura a las rodillas.
+            if (sit > 0) {
+                const Vec3 from = (rig.place(hips[0]) + rig.place(hips[1])) / 2, bone = (rig.place(knees[0]) + rig.place(knees[1])) / 2 - from;
+                const float at = (p - from).dot(bone) / bone.squaredNorm();
+                const float top = from.y() + bone.y() * std::clamp(at, 0.f, 1.1f) + mix(thickest, thickest * 0.78f, std::clamp(at, 0.f, 1.f)) + 0.016f;
+                if (p.y() > top) p.y() = mix(p.y(), top, sit * ease((at - 0.05f) / 0.25f));
+            }
+            // Y las manos, apoyadas, la aplastan: van siempre por encima de la tela.
+            if (sit > 0)
+                for (const Vec3& hand : touching) {
+                    const float aside = Vec2(p.x() - hand.x(), p.z() - hand.z()).norm(), most = hand.y() - 0.024f;
+                    if (aside < 0.12f && p.y() > most) p.y() = mix(p.y(), most, sit * (1 - ease((aside - 0.03f) / 0.09f)));
+                }
             // La cinturilla se queda en su sitio.
             const float below = body_->heads[0].y() - body_->rest.positions()[size_t(body_->skirtFrom) + i].y();
             p = mix(before, p, std::clamp(below / (0.06f * tall) - 0.6f, 0.f, 1.f));

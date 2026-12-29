@@ -1,10 +1,16 @@
 #include "ff/screenplay.h"
 #include "ff/sound.h"
 #include "cook_helpers.h"
+#include "people/acting.h"
+#include "screenplay/way.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <map>
+#include <iterator>
+#include <numeric>
+#include <sstream>
 
 using namespace ff;
 using screenplay::LineType;
@@ -148,12 +154,58 @@ TEST_CASE("quien se acerca se queda al lado, no delante", "[screenplay]") {
             const std::string acting = actingOf(film.graph, who);
             const size_t at = acting.rfind(" anda ");
             REQUIRE(at != std::string::npos);
-            float x = 0, y = 0, z = 0;
-            REQUIRE(std::sscanf(acting.c_str() + at, " anda %f %f %f", &x, &y, &z) == 3);
+            // El último punto del recorrido, delante de «en».
+            std::istringstream words(acting.substr(at + 6, acting.find(" en ", at + 6) - at - 6));
+            std::vector<float> all{std::istream_iterator<float>(words), {}};
+            REQUIRE(all.size() >= 3);
+            const float x = all[all.size() - 3], y = all[all.size() - 2], z = all.back();
             return Vec3(x, y, z);
         };
         const Vec3 gap = last("Ana") - last("Luis");
         CHECK(std::abs(gap.x()) > 0.7f);
         CHECK(std::abs(gap.z()) < 0.6f);
+    }
+}
+
+TEST_CASE("nadie atraviesa los muebles, y se miran al hablar", "[screenplay]") {
+    for (const char* place : {"SALÓN", "COCINA", "DORMITORIO", "OFICINA", "BAR"}) {
+        const auto film = screenplay::direct(screenplay::read(std::string("PERSONAJES\nAna: mujer\nLuis: hombre\n\nINT. ") + place +
+            " - DÍA\n\nAna está sentada. Luis entra.\n\nANA\nHola, papá, cuánto tiempo.\n\nAna se levanta y se acerca a Luis.\n\nLUIS\nHola, hija, qué alegría verte.\n\nLuis se acerca a la ventana.\n\nANA\nQuédate un poco más, por favor.\n"), steady());
+        const auto stage = screenplay::placeFor(place, "DÍA", true);
+        const auto floor = screenplay::Floor::of(stage, Registry::builtin());
+        std::map<std::string, people::Path> paths;
+        for (const char* who : {"Ana", "Luis"}) {
+            const Node* n = film.graph.findByName(who);
+            REQUIRE(n);
+            const auto value = [&](const char* key) { return n->params.at(key); };
+            paths.emplace(who, people::Path(people::readActing(std::get<std::string>(value("acting"))), std::get<Vec3>(value("position")), float(std::get<double>(value("turn")) * kPi / 180), people::Gait{}));
+            INFO(place << ", " << who << "\n" << std::get<std::string>(value("acting")));
+            float least = 1;
+            double when = 0;
+            for (double t = 0; t < film.seconds; t += 0.05) {
+                const people::Stance s = paths.at(who).at(t);
+                // Al sentarse y levantarse se está pegado al asiento, y de detrás de una mesa se sale de lado.
+                const float r = floor->room(s.root), seat = std::accumulate(stage.seats.begin(), stage.seats.end(), 9.f, [&](float d, const auto& q) { return std::min(d, (s.root - q.at).norm()); });
+                if (seat > 0.3f) CHECK(r > 0.02f);
+                if (seat > 0.8f && r < least) least = r, when = t;
+            }
+            INFO("a " << least << " m de un mueble en " << when);
+            CHECK(least > 0.16f);
+        }
+        float apart = 9;
+        for (double t = 0; t < film.seconds; t += 0.05) apart = std::min(apart, (paths.at("Ana").at(t).root - paths.at("Luis").at(t).root).norm());
+        INFO(place);
+        CHECK(apart > 0.4f);
+        // Quien habla tiene al otro delante, no a la espalda.
+        for (const auto& [id, n] : film.graph.nodes()) {
+            if (n.type != "voice") continue;
+            const bool ana = n.name.find("Ana") != std::string::npos;
+            const double t = std::get<double>(n.params.at("start")) + 1.2;
+            const people::Stance me = paths.at(ana ? "Ana" : "Luis").at(t), you = paths.at(ana ? "Luis" : "Ana").at(t);
+            if (me.sit > 0) continue;
+            const Vec3 way = (you.root - me.root).normalized();
+            INFO(place << ", " << n.name << " a los " << t);
+            CHECK(way.dot(Vec3(std::sin(me.heading), 0, std::cos(me.heading))) > 0.6f);
+        }
     }
 }

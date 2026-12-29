@@ -48,7 +48,7 @@ constexpr Phrase kPhrases[] = {
     {"serio", Deed::Serious}, {"seria", Deed::Serious}, {"asco", Deed::Disgust}, {"con asco", Deed::Disgust},
 };
 constexpr const char* kKnown =
-    "Se puede escribir: de pie, sentado, anda X Y Z, corre X Y Z, gira 90, mira X Y Z, mira al frente, saluda, señala X Y Z, asiente, niega, se encoge de hombros, "
+    "Se puede escribir: de pie, sentado, anda X Y Z (o varios puntos seguidos), corre X Y Z, gira 90, mira X Y Z, mira al frente, saluda, señala X Y Z, asiente, niega, se encoge de hombros, "
     "piensa, brazos cruzados, brazos sueltos, habla, alegre, triste, enfadado, asustado, sorprendido, serio, asco y tranquilo";
 
 bool number(std::string word, double& out) {
@@ -115,7 +115,13 @@ std::vector<Order> readActing(const std::string& text) {
             values.push_back(v);
         }
         switch (o.deed) {
-            case Deed::Walk: case Deed::Run: case Deed::LookAt: case Deed::Point:
+            case Deed::Walk: case Deed::Run:
+                if (values.empty() || values.size() % 3) wrong("detrás de " + name + " van tres números, el punto X Y Z, como «" + std::string(best->text) + " 1,5 0 3», o varios puntos seguidos para dar un rodeo");
+                for (size_t i = 0; i < values.size(); i += 3) o.via.emplace_back(float(values[i]), float(values[i + 1]), float(values[i + 2]));
+                o.point = o.via.back();
+                o.via.pop_back();
+                break;
+            case Deed::LookAt: case Deed::Point:
                 if (values.size() != 3) wrong("detrás de " + name + " van tres números, el punto X Y Z, como «" + std::string(best->text) + " 1,5 0 3»");
                 o.point = Vec3(float(values[0]), float(values[1]), float(values[2]));
                 break;
@@ -147,17 +153,68 @@ double Path::Leg::pace(double t) const {
     return entry + (speed - entry) * smooth(u / up) - speed * smooth((u - (total - down)) / down);
 }
 
-Vec3 Path::Leg::place(double t) const {
-    const Vec3 way = end - start;
-    const float distance = way.norm();
-    const double u = t - from - delay, total = to - from - delay;
-    if (distance < 1e-6f || speed <= 0 || u <= 0) return start;
-    if (u >= total) return end;
-    const double done = entry * u + (speed - entry) * up * ramp(u / up) - speed * down * ramp((u - (total - down)) / down);
-    return start + way * float(std::clamp(done / double(distance), 0.0, 1.0));
+void Path::Leg::follow(const std::vector<Vec3>& points) {
+    // En cada esquina se da una curva, como hace cualquiera al rodear una mesa.
+    route = {points.front()};
+    for (size_t i = 1; i + 1 < points.size(); ++i) {
+        const Vec3 in = points[i] - points[i - 1], out = points[i + 1] - points[i];
+        const float room = std::min({0.45f, in.norm() / 2, out.norm() / 2});
+        const Vec3 a = points[i] - in.normalized() * room, b = points[i] + out.normalized() * room;
+        for (int k = 0; k <= 8; ++k) {
+            const float u = float(k) / 8;
+            route.push_back(a * ((1 - u) * (1 - u)) + points[i] * (2 * u * (1 - u)) + b * (u * u));
+        }
+    }
+    route.push_back(points.back());
+    along = {0};
+    bends.clear();
+    float first = 0, last = 0;
+    for (size_t i = 1; i < route.size(); ++i) {
+        const Vec3 way = route[i] - route[i - 1];
+        along.push_back(along.back() + way.norm());
+        if (Vec2(way.x(), way.z()).norm() > 1e-4f) {
+            const float to = std::atan2(way.x(), way.z());
+            if (bends.empty()) first = to;
+            last += wrapped(to - first - last);
+        }
+        bends.push_back(last);
+    }
+    bends.push_back(last);
 }
 
-float Path::Leg::facing(double t) const { return heading + turn * ease(turning > 0 ? (t - from) / turning : 1.0); }
+float Path::Leg::walked(double t) const {
+    const float distance = length();
+    const double u = t - from - delay, total = to - from - delay;
+    if (distance < 1e-6f || speed <= 0 || u <= 0) return 0;
+    if (u >= total) return distance;
+    const double done = entry * u + (speed - entry) * up * ramp(u / up) - speed * down * ramp((u - (total - down)) / down);
+    return float(std::clamp(done, 0.0, double(distance)));
+}
+
+Vec3 Path::Leg::place(double t) const {
+    if (route.size() < 2) return start;
+    const float at = walked(t);
+    const size_t k = std::clamp<size_t>(size_t(std::upper_bound(along.begin(), along.end(), at) - along.begin()), 1, route.size() - 1);
+    const float piece = along[k] - along[k - 1];
+    return piece > 1e-6f ? Vec3(route[k - 1] + (route[k] - route[k - 1]) * ((at - along[k - 1]) / piece)) : route[k];
+}
+
+float Path::Leg::facing(double t) const {
+    float bend = 0;
+    if (route.size() > 2) {
+        // El cuerpo empieza a volverse un poco antes de la curva y termina un poco después.
+        constexpr int kSide = 8;
+        const float at = walked(t) + 0.10f;
+        for (int i = -kSide; i <= kSide; ++i) {
+            const float x = at + 0.36f * float(i) / kSide;
+            const size_t k = x <= 0 ? 0 : std::min(size_t(std::upper_bound(along.begin(), along.end(), x) - along.begin()) - 1, bends.size() - 1);
+            bend += bends[k] / (2 * kSide + 1);
+        }
+        // Al llegar ya mira en la última dirección.
+        bend += (bends.back() - bend) * ease((t - (to - 0.5)) / 0.5);
+    }
+    return heading + bend + turn * ease(turning > 0 ? (t - from) / turning : 1.0);
+}
 
 Path::Path(const std::vector<Order>& orders, const Vec3& start, float heading, const Gait& gait) : gait_(gait), start_(start), heading_(heading) {
     for (const Order& o : orders) {
@@ -206,8 +263,13 @@ void Path::walkTo(const Order& o) {
     root(from, leg.start, leg.heading);
     leg.end = o.point;
     leg.entry = legs_.empty() ? 0.0 : legs_.back().pace(from);
-    const Vec3 way = leg.end - leg.start;
-    const float distance = way.norm();
+    std::vector<Vec3> points{leg.start};
+    for (const Vec3& p : o.via)
+        if ((p - points.back()).norm() > 0.05f && (p - leg.end).norm() > 0.05f) points.push_back(p);
+    points.push_back(leg.end);
+    leg.follow(points);
+    const Vec3 way = points[1] - points[0];
+    const float distance = leg.length();
     if (distance < 0.02f) return;
     const float flat = Vec2(way.x(), way.z()).norm();
     if (flat > 0.02f) leg.turn = wrapped(std::atan2(way.x(), way.z()) - leg.heading);
@@ -284,7 +346,7 @@ void Path::makeSteps() {
         // En las curvas los primeros pasos son más cortos.
         const double shorter = flowing ? 0.35 * std::min(double(std::abs(leg.turn)) / 1.5, 1.0) : 0;
         constexpr int kShort = 4;
-        const int count = std::max(leg.speed > 0 && double((leg.end - leg.start).norm()) < 0.25 ? 2 : leg.speed > 0 ? 3 : 2, int(std::lround((total - pace * air) / pace + kShort * shorter)) + 1);
+        const int count = std::max(leg.speed > 0 && double(leg.length()) < 0.25 ? 2 : leg.speed > 0 ? 3 : 2, int(std::lround((total - pace * air) / pace + kShort * shorter)) + 1);
         pace = total / (count - 1 + air - shorter * std::min(count - 1, kShort));
         for (int k = 0; k < count; ++k) {
             Step s;

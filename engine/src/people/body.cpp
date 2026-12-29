@@ -6,6 +6,7 @@
 #include "parallel.h"
 #include "random.h"
 
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <list>
@@ -607,8 +608,11 @@ std::shared_ptr<const Body> build(const Looks& l) {
     const Vec3 hip = at("upperleg01.L"), shoulder = at("upperarm01.L"), head = at("head"), ankle = at("foot.L");
     float chest = shoulder.z(), belly = hip.z(), chinLow = 1e9f;
     for (size_t i = 0; i < all.points.size(); ++i) {
-        if (int32_t(i) >= body->skirtFrom && int32_t(i) < body->skirtTo) continue;  // la tela suelta no es cuerpo
         const Vec3& p = all.points[i];
+        if (int32_t(i) >= body->skirtFrom && int32_t(i) < body->skirtTo) {  // la tela suelta no es cuerpo
+            if (p.y() < hip.y() - 0.02f * m.height && p.y() > hip.y() - 0.12f * m.height) m.skirtSide = std::max(m.skirtSide, std::abs(p.x()));
+            continue;
+        }
         if (p.y() < m.ankle * 0.9f && p.x() > 0) {
             m.heelBack = std::max(m.heelBack, ankle.z() - p.z());
             m.toe = std::max(m.toe, p.z() - ankle.z());
@@ -629,6 +633,31 @@ std::shared_ptr<const Body> build(const Looks& l) {
     m.bellyFront = belly - shoulder.z();
 
     body->weights = std::move(all.weights);
+    {
+        // Uno por casilla de dos centímetros: el más salido, que es la ropa.
+        std::array<std::map<std::array<int, 4>, std::pair<float, int32_t>>, 4> best;
+        const float low = at("lowerleg01.L").y() - 0.07f * m.height, high = shoulder.y() + 0.01f * m.height;
+        for (size_t i = 0; i < all.points.size(); ++i) {
+            const Vec3& p = all.points[i];
+            if (p.y() < low || p.y() > high) continue;
+            const bool skirt = int32_t(i) >= body->skirtFrom && int32_t(i) < body->skirtTo;
+            float arm = 0, side[2] = {0, 0};
+            for (int32_t k = body->weights.starts[i]; k < body->weights.starts[i + 1]; ++k) {
+                const std::string& name = library.bones[size_t(body->weights.bones[size_t(k)])].name;
+                const float w = body->weights.amounts[size_t(k)];
+                if (name.starts_with("upperarm") || name.starts_with("lowerarm") || name.starts_with("wrist") || name.starts_with("finger") || name.starts_with("metacarpal") || name.starts_with("shoulder")) arm += w;
+                if (name.starts_with("upperleg") || name.starts_with("lowerleg")) side[name.ends_with(".L") ? 0 : 1] += w;
+            }
+            if (arm > 0.2f) continue;
+            const int which = skirt ? 3 : side[0] + side[1] < 0.5f ? 2 : side[0] > side[1] ? 0 : 1;
+            const float cx = which >= 2 ? 0.f : which == 0 ? hip.x() : -hip.x(), out = std::hypot(p.x() - cx, p.z() - hip.z());
+            const std::array<int, 4> cell{int(std::floor(p.x() / 0.02f)), int(std::floor(p.y() / 0.02f)), int(std::floor(p.z() / 0.02f)), 0};
+            auto& [most, point] = best[size_t(which)].try_emplace(cell, -1.f, 0).first->second;
+            if (out > most) most = out, point = int32_t(i);
+        }
+        for (size_t w = 0; w < 4; ++w)
+            for (const auto& [cell, found] : best[w]) body->solid[w].push_back(found.second);
+    }
     std::vector<int32_t> starts(all.look.size() + 1);
     for (size_t i = 0; i < starts.size(); ++i) starts[i] = int32_t(3 * i);
     body->rest = Geometry::fromPolygons(std::move(all.points), std::move(starts), std::move(all.corners));

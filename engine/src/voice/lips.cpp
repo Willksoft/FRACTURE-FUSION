@@ -89,7 +89,7 @@ Mouth mouthAt(const Speech& speech, double seconds) {
     float total = 1e-4f, closed = 0, teeth = 0;
     for (auto p = here; p != phones.end() && p->start < now + 0.25f; ++p) {
         const float middle = (p->start + p->end) / 2, half = (p->end - p->start) / 2;
-        const float away = std::max(0.f, std::abs(now - middle) - half * 0.4f) / 0.055f;
+        const float away = std::max(0.f, std::abs(now - middle) - half * 0.55f) / 0.042f;
         // Un silencio corto entre palabras no llega a cerrar la boca.
         const float w = strength(p->sound) * std::exp(-away * away / 2) * (p->sound == U' ' ? std::min(1.f, half / 0.09f) : 1.f);
         const Shape& shape = voice::shapeOf(p->sound);
@@ -97,7 +97,11 @@ Mouth mouthAt(const Speech& speech, double seconds) {
         for (size_t c = 0; c < Mouth::Count; ++c) blend[c] += shape[c] * size * w;
         total += w;
         // Lo que se cierra tiene que verse cerrado, por rápido que se hable.
-        if (any(p->sound, U"pbm")) closed = std::max(closed, inside(now, p->start, p->end, 0.05f));
+        if (any(p->sound, U"pbm")) {
+            // Al menos tres centésimas a cada lado: si no, a 24 fotogramas por segundo no se vería.
+            const float held = std::max(half, 0.033f);
+            closed = std::max(closed, inside(now, middle - held, middle + held, 0.05f));
+        }
         if (p->sound == U'β') closed = std::max(closed, 0.8f * inside(now, p->start, p->end, 0.045f));
         if (p->sound == U'f') teeth = std::max(teeth, inside(now, p->start, p->end, 0.05f));
     }

@@ -1,6 +1,7 @@
 #include "ff/screenplay.h"
 #include "ff/voice.h"
 #include "screenplay/places.h"
+#include "screenplay/way.h"
 #include "words.h"
 
 #include <algorithm>
@@ -31,6 +32,8 @@ Vec3 facing(float turn) {
     return {std::sin(a), 0, std::cos(a)};
 }
 Vec3 flat(const Vec3& v) { return {v.x(), 0, v.z()}; }
+/// El ángulo equivalente entre -180 y 180.
+float wrapped(float degrees) { return degrees - 360 * std::round(degrees / 360); }
 
 /// Dónde está alguien en cada momento de la escena.
 struct Pose {
@@ -231,24 +234,51 @@ private:
         a.acting = a.seated ? "0 sentado\n" : "0 de pie\n";
     }
 
-    double walk(int who, Vec3 to, double at, bool run, bool faceOther = true) {
+    /// Los pies de los demás.
+    std::vector<Vec3> others(int who) const {
+        std::vector<Vec3> out;
+        for (size_t i = 0; i < actors_.size(); ++i)
+            if (int(i) != who && actors_[i].here) out.push_back(actors_[i].at);
+        return out;
+    }
+    /// Se vuelve hacia un rumbo. En la actuación los giros se cuentan desde donde ya mira.
+    void face(int who, float turn, double at) {
+        Actor& a = actors_[size_t(who)];
+        const float by = wrapped(turn - a.turn);
+        a.turn = turn;
+        if (std::abs(by) > 4) a.order(at, "gira " + num(by));
+    }
+
+    double walk(int who, Vec3 to, double at, bool run, bool faceOther = true, bool exact = false) {
         Actor& a = actors_[size_t(who)];
         if (a.seated) at = rise(who, at);
         to = to.cwiseMax(place_.walkMin).cwiseMin(place_.walkMax);
         to.y() = 0;
-        const float distance = (to - a.at).norm();
-        if (distance < 0.15f) return at;
-        const double seconds = distance / (run ? 3.2 : 1.25) + 0.25;
-        a.order(at, std::string(run ? "corre " : "anda ") + num(to) + " en " + num(seconds));
+        const std::vector<Vec3> people = others(who);
+        if (!exact) to = floor_->clear(to, people);
+        if ((to - a.at).norm() < 0.15f) return at;
+        const Vec3 began = a.at;
+        const std::vector<Vec3> way = floor_->route(a.at, to, people);
+        float distance = 0;
+        std::string points;
+        for (size_t i = 0; i < way.size(); ++i) distance += (way[i] - (i ? way[i - 1] : a.at)).norm(), points += num(way[i]) + " ";
+        const double seconds = distance / (run ? 3.2 : 1.25) + 0.35;
+        a.order(at, std::string(run ? "corre " : "anda ") + points + "en " + num(seconds));
         a.pose(at);
-        a.turn = turnTo(a.at, to);
-        a.at = to;
-        a.pose(at + seconds);
+        float done = 0;
+        for (const Vec3& p : way) {
+            done += (p - a.at).norm();
+            if ((p - a.at).norm() > 0.02f) a.turn = turnTo(a.at, p);
+            a.at = p;
+            a.pose(at + seconds * done / distance);
+        }
         sounds_.push_back({at + 0.1, seconds - 0.2, false, std::string(run ? "pasos rapidos en " : "pasos en ") + place_.ground, 0.5});
         const int other = partner(who);
         if (faceOther && other >= 0) {
-            a.turn = turnTo(a.at, actors_[size_t(other)].at);
-            a.order(at + seconds, "gira " + num(a.turn));
+            // Mientras llega ya mira a quien va a ver, si no lo tiene a la espalda.
+            const Vec3 there = actors_[size_t(other)].at;
+            if (seconds > 1.2 && std::abs(wrapped(turnTo(began, there) - turnTo(began, way.front()))) < 80) lookAt(who, other, at + 0.35);
+            face(who, turnTo(a.at, actors_[size_t(other)].at), at + seconds);
             a.pose(at + seconds + 0.5);
         }
         return at + seconds;
@@ -259,8 +289,9 @@ private:
         a.order(at, "de pie");
         a.pose(at);
         a.seated = false;
-        a.pose(at + 1.1);
-        return at + 1.1;
+        const double takes = a.person->age > 65 ? 1.65 : 1.2;
+        a.pose(at + takes);
+        return at + takes;
     }
     double sit(int who, double at) {
         Actor& a = actors_[size_t(who)];
@@ -269,10 +300,9 @@ private:
         if (!seat) return at;
         const Vec3 keep = place_.walkMin;
         place_.walkMin = keep.cwiseMin(seat->at);
-        at = walk(who, seat->at, at, false, false);
+        at = walk(who, seat->at, at, false, false, true);
         place_.walkMin = keep;
-        a.turn = seat->turn;
-        a.order(at, "gira " + num(a.turn));
+        face(who, seat->turn, at);
         a.order(at + 0.5, "sentado");
         a.pose(at + 0.5);
         a.seated = true;
@@ -287,7 +317,7 @@ private:
         Actor& a = actors_[size_t(who)];
         if (a.emotion == what) return;
         a.emotion = what;
-        a.order(at, a.emotion + " 0.8");
+        a.order(at, a.emotion + " 0.6");
     }
 
     void beat(Beat b) {
@@ -417,8 +447,7 @@ private:
                                 break;
                             }
                             case What::Turn:
-                                a.turn = target >= 0 ? turnTo(a.at, actors_[size_t(target)].at) : a.turn + 180;
-                                a.order(now, "gira " + num(a.turn));
+                                face(who, target >= 0 ? turnTo(a.at, actors_[size_t(target)].at) : wrapped(a.turn + 180), now);
                                 a.pose(now), a.pose(now + 0.8);
                                 done = now + 1;
                                 break;
@@ -483,11 +512,20 @@ private:
             }
         if (mood) feel(who, mood->word, std::max(0.0, now - 0.25));
         if (other >= 0) {
+            // De pie, el cuerpo también se vuelve: nadie habla con el cuello torcido.
+            for (const auto& [one, two] : {std::pair{who, other}, std::pair{other, who}}) {
+                Actor& p = actors_[size_t(one)];
+                const float to = turnTo(p.at, actors_[size_t(two)].at), off = std::abs(wrapped(to - p.turn));
+                if (p.seated || off < (one == who ? 35 : 60)) continue;
+                p.pose(now);
+                face(one, wrapped(to), std::max(0.0, now - 0.2));
+                p.pose(now + 0.9);
+            }
             lookAt(who, other, now);
             for (size_t i = 0; i < actors_.size(); ++i)
                 if (actors_[i].here && int(i) != who) lookAt(int(i), who, now + 0.25);
         } else if (talk_ == 0) a.order(now, "mira al frente");
-        if (seconds > 2.2) a.order(now + 0.4, "habla");
+        if (seconds > 1.6) a.order(now + 0.15, "habla en " + num(std::max(0.8, seconds - 0.6)));
         a.says.push_back({now, line.text, a.person->speed});
         const double end = now + seconds + 0.35;
 
@@ -665,6 +703,7 @@ private:
         const Scene& scene = script_.scenes[size_t(index)];
         const std::string title = "Escena " + std::to_string(++sceneCount_);
         place_ = placeFor(scene.place, scene.time, scene.inside);
+        floor_ = Floor::of(place_, registry_);
         if (place_.guessed) film_.notes.push_back("No hay un decorado hecho para «" + scene.place + "»: se ha usado el más parecido. Puedes cambiar sus nodos o pedirle a la IA uno nuevo.");
         actors_.clear(), beats_.clear(), entered_.clear(), left_.clear(), sides_.clear(), forced_.clear(), sounds_.clear();
         for (const Person& p : script_.cast) {
@@ -862,6 +901,7 @@ private:
     const Registry& registry_;
     Film film_;
     Place place_;
+    std::shared_ptr<const Floor> floor_;
     std::vector<Actor> actors_;
     std::vector<Beat> beats_;
     std::map<int, double> entered_, left_;

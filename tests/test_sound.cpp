@@ -461,3 +461,17 @@ TEST_CASE("voz instalada: dice la frase, la guarda y sabe cuándo suena cada son
     std::sort(errors.begin(), errors.end());
     CHECK(errors[errors.size() / 2] < 0.04);
 }
+
+TEST_CASE("Los labios se juntan en cada «p», por corta que sea, en algún fotograma", "[sound]") {
+    Speech s;
+    s.seconds = 1;
+    s.loud.assign(100, 0.6f);
+    const auto say = [&](char32_t c, float from, float to) { Speech::Phone p; p.sound = c, p.start = from, p.end = to; s.phones.push_back(p); };
+    say(U'a', 0.2f, 0.4f), say(U'p', 0.4f, 0.43f), say(U'a', 0.43f, 0.6f);
+    for (int offset = 0; offset < 8; ++offset) {
+        float most = 0;
+        for (double t = 0.25 + offset / 192.0; t < 0.55; t += 1 / 24.0) most = std::max(most, mouthAt(s, t).amount[Mouth::Closed]);
+        INFO("desfase " << offset);
+        CHECK(most > 0.95f);
+    }
+}

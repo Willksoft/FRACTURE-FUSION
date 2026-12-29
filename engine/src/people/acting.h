@@ -19,6 +19,7 @@ struct Order {
     double at = 0;  ///< Segundos.
     Deed deed = Deed::Stand;
     Vec3 point = Vec3::Zero();
+    std::vector<Vec3> via;  ///< Por dónde pasa antes de llegar, al andar.
     double amount = 1;  ///< Grados del giro o fuerza de la emoción.
     double lasts = 0;   ///< Lo que se pide con «en»; 0, lo natural.
 };
@@ -79,6 +80,12 @@ private:
         double turning = 0, delay = 0, up = 0, down = 0;
         double entry = 0, speed = 0;
         bool run = false;
+        std::vector<Vec3> route;    ///< Del principio al final, con las curvas ya suaves.
+        std::vector<float> along;   ///< Metros andados hasta cada punto.
+        std::vector<float> bends;   ///< Rumbo al salir de cada punto, respecto al del principio.
+        float length() const { return along.empty() ? 0.f : along.back(); }
+        void follow(const std::vector<Vec3>& points);
+        float walked(double t) const;
         Vec3 place(double t) const;
         float facing(double t) const;
         double pace(double t) const;

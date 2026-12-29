@@ -256,6 +256,9 @@ en que ocurre:
 ```
 
 Anda y corre pisando de verdad, respira y parpadea sola, y si le conectas una «Voz» mueve los labios con ella.
+Con «anda» se pueden dar varios puntos seguidos (`1 anda 1 0 0 1 0 2`) para rodear una mesa, y las manos se
+apartan solas del cuerpo y de la ropa. En las películas hechas con guion, cada persona busca el camino entre los
+muebles y se vuelve hacia quien le habla.
 Los cuerpos, la ropa y el pelo son de la comunidad de MakeHuman, en dominio público:
 [`personas/LICENCIAS.txt`](personas/LICENCIAS.txt).
 

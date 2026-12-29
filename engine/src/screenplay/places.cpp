@@ -102,7 +102,7 @@ Place placeFor(const std::string& name, const std::string& time, bool inside) {
         return p;
     }
     if (hasAny(t, {"oficina", "despacho", "comisaria", "consulta", "clase", "aula", "estudio", "laboratorio", "biblioteca", "libreria"})) {
-        p.things = {{"room", name, walls(6, 5, 2, 0, {0.66f, 0.66f, 0.61f})}, piece("Escritorio", "desk", 0, -0.85f, 180), piece("Silla del escritorio", "chair", 0, -1.55f, 0), piece("Silla de visita", "chair", 0.7f, 0.05f, 205),
+        p.things = {{"room", name, walls(6, 5, 2, 0, {0.66f, 0.66f, 0.61f})}, piece("Escritorio", "desk", 0, -0.85f, 180), piece("Silla del escritorio", "chair", 0, -1.68f, 0), piece("Silla de visita", "chair", 0.7f, 0.05f, 205),
                     piece("Estantería 1", "shelf", -1.1f, -2.3f, 0, {{"seed", 1}}), piece("Estantería 2", "shelf", 0, -2.3f, 0, {{"seed", 2}}), piece("Estantería 3", "shelf", 1.1f, -2.3f, 0, {{"seed", 3}}),
                     piece("Lámpara", "lamp", 2.3f, -2.0f, 0, {{"light", lamp}}), piece("Planta", "plant", -2.5f, -1.9f)};
         if (const auto laptop = create::object("portátil")) {
@@ -110,7 +110,7 @@ Place placeFor(const std::string& name, const std::string& time, bool inside) {
             p.things.back().params["position"] = Vec3(-0.35f, 0.74f, -0.85f);
             p.things.back().params["turn"] = 180.0;
         }
-        p.seats = {{{0, 0, -1.12f}, 0}, {{0.55f, 0, -0.3f}, 205}};
+        p.seats = {{{0, 0, -1.25f}, 0}, {{0.55f, 0, -0.3f}, 205}};
         p.surfaces = {{0.4f, 0.74f, -0.75f}, {0.1f, 0.74f, -0.7f}, {-0.6f, 0.74f, -0.7f}};
         return p;
     }
