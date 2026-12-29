@@ -230,9 +230,12 @@ bool have(const Item& item) {
     static std::mutex one;
     static std::map<fs::path, Known> known;
     const std::lock_guard lock(one);
-    auto it = known.find(place);
-    if (it == known.end() || it->second.size != size || it->second.time != time) it = known.insert_or_assign(place, Known{size, time, hashOf(place)}).first;
-    return it->second.hash == lower(item.sha256);
+    const auto it = known.find(place);
+    if (it != known.end() && it->second.size == size && it->second.time == time) return it->second.hash == lower(item.sha256);
+    const std::string hash = hashOf(place);
+    // Recién escrito, podría volver a cambiar sin que se note en la fecha, que en algunos sistemas va a saltos.
+    if (fs::file_time_type::clock::now() - time > std::chrono::seconds(3)) known.insert_or_assign(place, Known{size, time, hash});
+    return hash == lower(item.sha256);
 }
 
 void fetch(const std::vector<Item>& items, const std::function<void(double)>& progress, std::stop_token stop) {

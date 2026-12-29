@@ -157,8 +157,12 @@ TEST_CASE("biblioteca: un archivo local se copia, se comprueba y no se vuelve a 
     // Con otro contenido del mismo tamaño deja de valer.
     std::string other = content;
     other[0] = 'C';
-    std::filesystem::remove(library::folder() / "a/b/copia.txt");
-    writeFileSafely(library::folder() / "a/b/copia.txt", other);
+    // El reloj de los archivos va a saltos: dos escrituras seguidas pueden tener la misma fecha.
+    const auto copy = library::folder() / "a/b/copia.txt";
+    const auto time = std::filesystem::last_write_time(copy);
+    std::filesystem::remove(copy);
+    writeFileSafely(copy, other);
+    std::filesystem::last_write_time(copy, time);
     CHECK_FALSE(library::have(item));
 }
 
