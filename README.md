@@ -24,6 +24,8 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 - **Personajes:** abre los de archivos GLTF y FBX con sus huesos, gestos y materiales, y mueve cualquier malla con huesos propios: girarlos o llevar la punta a un lugar. Los pesos se pueden pintar.
 - **Aspecto:** materiales (metal, vidrio, luz propia), texturas de color, rugosidad y relieve, mapas de normales, sol, cielo y cámara.
 - **Render final:** trazado de caminos con la tarjeta gráfica o, si no la hay, con el procesador, imagen a imagen o animación.
+- **Película realista sin tarjeta gráfica:** luz de fotografías de 360°, piel, pelo, desenfoque de movimiento y color de cine, sin parpadeo entre fotogramas. Si se corta, sigue por donde iba, y se puede repartir entre varios ordenadores.
+- **Luces, materiales y muebles reales:** una lista de 76 para descargar de [Poly Haven](https://polyhaven.com), gratuitos y de dominio público (CC0). Solo se descarga lo que se pide.
 - **IA en el propio equipo, sin internet:** limpiar el grano de los renders, quitar el fondo, sacar la profundidad de una foto, convertirla en relieve 3D y ampliar imágenes.
 - **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, recorte a mano animado, seguimiento de puntos y de cámara 3D en vídeo, estabilizar, texto y secuencias.
 - **Programar:** nodo de expresiones, rápido y sin permisos; nodo con código Python, nodos propios en archivos `.py` y proyectos desde un programa.
@@ -68,7 +70,26 @@ ffusion-cli export examples/cubo-roto.ffp --set fractura.pieces=200 -o piezas.ob
 ffusion-cli render examples/roca.ffp -o roca.png --size 1920x1080
 ffusion-cli render examples/hoguera.ffp --frames 1-96 --final -o hoguera.png
 ffusion-cli render examples/composicion.ffp -o composicion.png
+ffusion-cli download luz lebombo
+ffusion-cli film mi-escena.ffp -o mi-escena.mp4 --frames 1-240 --quality normal
 ```
+
+## Película
+
+`ffusion-cli film` hace el vídeo con luz realista. Hay tres calidades: `borrador`, para ver si la escena
+funciona; `normal`, y `cine`, con más detalle en luces y sombras. La cámara, el
+sol y la luz se ponen en el nodo «Escena».
+
+Cada fotograma se guarda en una carpeta junto al vídeo, así que se puede parar cuando se quiera: al
+repetir la orden solo se hacen los que faltan o los que han cambiado. Con `--part 1/3`, `2/3` y `3/3`, tres
+ordenadores que comparten la carpeta hacen un tercio cada uno; al final, la misma orden sin `--part` lo junta todo.
+
+Una habitación amueblada con una persona que se mueve, a 1280x720 y sin tarjeta gráfica, tardó unos 4 segundos por fotograma
+en `borrador`, entre 7 y 11 en `normal` y unos 20 en `cine`, en un equipo de 4 núcleos ocupado a medias con otras cosas.
+El primer fotograma de cada plano tarda unas tres veces más. En `normal` usa unos 2 GB de memoria y, en disco, 1,5 MB por fotograma.
+
+La vista 3D muestra las fotografías de 360° de forma aproximada, sin las sombras que dan. El render con
+tarjeta gráfica todavía no las admite, ni tampoco la piel, el pelo o los recortes: esas escenas las hace el procesador.
 
 ## Texturas
 
