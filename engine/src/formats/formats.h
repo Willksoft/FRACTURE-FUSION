@@ -5,6 +5,7 @@
 #include "ff/node_type.h"
 
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -59,6 +60,16 @@ Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const 
 void writeObj(const Geometry& geometry, const std::filesystem::path& path);
 /// Humo y fuego. `empty`: si no hay nada de nada, da un archivo sin humo en vez de fallar.
 std::string writeVdb(const Geometry& geometry, bool empty = false);
+
+struct VdbOptions {
+    std::string density, heat;  ///< Nombre de cada rejilla. Vacío: la de costumbre.
+    double thickness = 1;       ///< Por cuánto se multiplica la densidad.
+    double opacity = 8, scale = 1;
+    Vec3 color = Vec3::Constant(0.75f);
+    bool zUp = false;
+};
+/// Humo y fuego de un archivo de OpenVDB. Lanza std::runtime_error.
+Geometry readVdb(std::string_view bytes, const VdbOptions& options, const std::function<void(std::string)>& warn);
 std::string writeStl(const Geometry& geometry);
 std::string writePly(const Geometry& geometry);
 std::string writeGlb(const Geometry& geometry);

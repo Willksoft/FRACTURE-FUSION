@@ -220,3 +220,15 @@ TEST_CASE("uv: combinar y remallar conservan la imagen de un objeto que se movi�
     for (const char* op : {"subtract", "union"}) CHECK(close(uvAt(b.geometry(b.add("boolean", {{"operation", op}}, {small, hole})), where), expected, 1e-3f));
     CHECK(close(uvAt(b.geometry(b.add("remesh", {{"resolution", 40}}, {small})), where), expected, 2e-2f));
 }
+
+TEST_CASE("Escena: se puede mirar por una cámara conectada", "[look]") {
+    Bench b;
+    const NodeId other = b.add("scene", {{"use_camera", true}, {"camera", Vec3(1, 2, 3)}, {"target", Vec3(0, 1, 0)}, {"fov", 25.0}, {"roll", 12.0}, {"sun", 9.0}}, {b.add("box")});
+    const NodeId scene = b.add("scene", {{"camera", Vec3(9, 9, 9)}, {"sun", 2.0}}, {b.add("sphere"), other});
+    const SceneSettings s = SceneSettings::of(b.geometry(scene));
+    CHECK((s.hasCamera && s.camera == Vec3(1, 2, 3) && s.target == Vec3(0, 1, 0)));
+    CHECK((s.fov == 25 && s.roll == 12));
+    CHECK(s.sun == 2);  // de la otra solo se toma la cámara
+    b.graph.setParam(other, "use_camera", false);
+    CHECK(b.error(scene).find("no trae ninguna") != std::string::npos);
+}

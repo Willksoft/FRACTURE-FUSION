@@ -6,7 +6,7 @@ find_program(FF_GLSLANG NAMES glslangValidator glslang
 
 # Cada shader se compila a SPIR-V y se incluye en el programa como una matriz de C++.
 set(FF_SHADER_HEADERS)
-foreach(shader background.vert background.frag mesh.vert mesh.frag line.vert line.frag point.vert point.frag volume.vert volume.frag)
+foreach(shader background.vert background.frag mesh.vert mesh.frag line.vert line.frag point.vert point.frag volume.vert volume.frag trace.comp)
   string(REPLACE "." "_" symbol ${shader})
   set(header ${CMAKE_CURRENT_BINARY_DIR}/shaders/${symbol}.h)
   add_custom_command(OUTPUT ${header}

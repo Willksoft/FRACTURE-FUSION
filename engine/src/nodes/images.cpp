@@ -5,6 +5,7 @@
 #include "ff/sequence.h"
 #include "hash.h"
 #include "nodes/nodes.h"
+#include "ffmpeg.h"
 #include "video.h"
 
 #include <tbb/parallel_for.h>
@@ -87,38 +88,6 @@ ParamSpec sizeParam(double value, double softMax = 10) {
 }
 ParamSpec colorParam(std::string name, std::string label, Vec3 value) { return ParamSpec::vector(std::move(name), std::move(label), value, 0, 1).limits(0, 1); }
 const InputSpec kImage{"Imagen"}, kMask{"Máscara", true};
-
-/// Imagen de una secuencia: cambia por el fotograma el último número del nombre.
-std::filesystem::path sequenceFile(const std::filesystem::path& path, int frame) {
-    std::string name = toUtf8(path.stem());
-    if (name.find('#') != std::string::npos) return numberedFile(path, frame);
-    const size_t last = name.find_last_of("0123456789");
-    if (last == std::string::npos) throw CookError("El nombre no tiene ningún número que cambiar en cada fotograma, como «toma_0001.png»");
-    const size_t before = name.find_last_not_of("0123456789", last), first = before == std::string::npos ? 0 : before + 1;
-    name.replace(first, last - first + 1, std::string(last - first + 1, '#'));
-    return numberedFile(path.parent_path() / fromUtf8(name + toUtf8(path.extension())), frame);
-}
-
-/// Resume las fechas de todas las imágenes de la secuencia: al calcular la clave
-/// de un nodo no se sabe qué fotograma se pedirá.
-uint64_t sequenceStamp(const std::filesystem::path& path) {
-    const auto pattern = [](const std::filesystem::path& p) {
-        std::string name = toUtf8(p.filename());
-        std::erase_if(name, [](char c) { return c == '#' || (c >= '0' && c <= '9'); });
-        return name;
-    };
-    const std::string wanted = pattern(path);
-    uint64_t sum = 0;
-    std::error_code error;
-    for (std::filesystem::directory_iterator it(path.parent_path(), error), end; !error && it != end; it.increment(error)) {
-        if (pattern(it->path()) != wanted) continue;
-        Hasher h;
-        h.add(toUtf8(it->path().filename()));
-        h.add(stampOf(it->path()));
-        sum += h.value();  // el orden de la carpeta no importa
-    }
-    return sum;
-}
 
 Vec4 over(const Vec4& a, const Vec4& b) { return a + b * (1 - std::clamp(a.w(), 0.f, 1.f)); }
 
@@ -297,22 +266,59 @@ Geometry text(CookContext& c) {
 
 }  // namespace
 
+std::filesystem::path sequenceFile(const std::filesystem::path& path, int frame) {
+    std::string name = toUtf8(path.stem());
+    if (name.find('#') != std::string::npos) return numberedFile(path, frame);
+    const size_t last = name.find_last_of("0123456789");
+    if (last == std::string::npos) throw CookError("El nombre no tiene ningún número que cambiar en cada fotograma, como «toma_0001.png»");
+    const size_t before = name.find_last_not_of("0123456789", last), first = before == std::string::npos ? 0 : before + 1;
+    name.replace(first, last - first + 1, std::string(last - first + 1, '#'));
+    return numberedFile(path.parent_path() / fromUtf8(name + toUtf8(path.extension())), frame);
+}
+
+uint64_t sequenceStamp(const std::filesystem::path& path) {
+    const auto pattern = [](const std::filesystem::path& p) {
+        std::string name = toUtf8(p.filename());
+        std::erase_if(name, [](char c) { return c == '#' || (c >= '0' && c <= '9'); });
+        return name;
+    };
+    const std::string wanted = pattern(path);
+    uint64_t sum = 0;
+    std::error_code error;
+    for (std::filesystem::directory_iterator it(path.parent_path(), error), end; !error && it != end; it.increment(error)) {
+        if (pattern(it->path()) != wanted) continue;
+        Hasher h;
+        h.add(toUtf8(it->path().filename()));
+        h.add(stampOf(it->path()));
+        sum += h.value();  // el orden de la carpeta no importa
+    }
+    return sum;
+}
+
 void registerImages(Registry& registry) {
     const auto add = [&](NodeType type) {
         type.category = category::compose;
         registry.add(std::move(type));
     };
     add({.id = "image_load", .label = "Leer imagen", .category = {},
-         .description = "Lee una imagen, una secuencia numerada o un vídeo AVI, para componerlos con los renders.", .inputs = {},
-         .params = {ParamSpec::imageFile("path", "Archivo"),
+         .description = "Lee una imagen, una secuencia numerada o un vídeo, para componerlos con los renders.", .inputs = {},
+         .params = {ParamSpec::imageFile("path", "Archivo").tip("Los vídeos AVI se leen siempre; los MP4, MOV, MKV y WEBM, si está instalado ffmpeg."),
                     ParamSpec::boolean("sequence", "Es una secuencia", false).tip("Lee en cada fotograma la imagen con su número: «toma_0001.png», «toma_0002.png»…"),
                     ParamSpec::integer("shift", "Empieza en el número", 1, 0, 200).limits(0, 1000000).tip("Número de la imagen, o del fotograma del vídeo, que va en el primer fotograma.")},
          .cook = [](CookContext& c) {
              auto path = c.getPath("path");
              if (path.empty()) throw CookError("Elige un archivo");
-             if (extensionOf(path) == "avi") {
+             if (isVideo(extensionOf(path))) {
                  const int wanted = c.frame() - 1 + c.getInt("shift");
-                 const VideoFrame f = readVideoFrame(path, wanted - 1);
+                 const auto video = [&] {
+                     try {
+                         return playableVideo(path, c.stopToken());
+                     } catch (const std::runtime_error&) {
+                         c.checkCancelled();
+                         throw;
+                     }
+                 }();
+                 const VideoFrame f = readVideoFrame(video, wanted - 1);
                  if (wanted > f.count) c.warn("El vídeo tiene " + std::to_string(f.count) + " fotogramas: a partir de ahí se repite el último");
                  return deliver(c, Picture(f.image));
              }
@@ -326,7 +332,7 @@ void registerImages(Registry& registry) {
              h.add(folder);
              return h.value();
          },
-         .usesTime = [](const ParamMap& p) { return std::get<bool>(p.at("sequence")) || extensionOf(fromUtf8(std::get<std::string>(p.at("path")))) == "avi"; }});
+         .usesTime = [](const ParamMap& p) { return std::get<bool>(p.at("sequence")) || isVideo(extensionOf(fromUtf8(std::get<std::string>(p.at("path"))))); }});
     add({.id = "image_color", .label = "Fondo de color", .category = {}, .description = "Una imagen de un color, o un degradado de arriba abajo.",
          .inputs = {},
          .params = {widthParam(), heightParam(), colorParam("color", "Color", Vec3(0.18f, 0.35f, 0.62f)), ParamSpec::boolean("gradient", "Degradado", false),
@@ -393,22 +399,22 @@ void registerImages(Registry& registry) {
              });
          }});
     add({.id = "image_focus", .label = "Enfoque por distancia", .category = {},
-         .description = "Desenfoca lo que queda lejos del foco, sin repetir el render. Necesita una imagen de «Renderizar escena».", .inputs = {kImage, kMask},
+         .description = "Desenfoca lo que queda lejos del foco, sin repetir el render. Necesita una imagen de «Renderizar escena», o una foto con «Profundidad (IA)».", .inputs = {kImage, kMask},
          .params = {ParamSpec::real("distance", "Distancia nítida (m)", 5, 0.1, 30).limits(1e-3, 1e6), ParamSpec::real("range", "Margen nítido (m)", 0.5, 0, 5).limits(0, 1e6),
                     sizeParam(2, 6)},
          .cook = [](CookContext& c) {
              const Picture& in = picture(c, 0);
-             if (in.depth.empty()) throw CookError("Esta imagen no sabe a qué distancia está cada cosa: solo lo saben las de «Renderizar escena»");
+             if (in.depth.empty()) throw CookError("Esta imagen no sabe a qué distancia está cada cosa: solo lo saben las de «Renderizar escena». Para una foto, conecta antes «Profundidad (IA)»");
              const auto soft = focused(in, float(c.getFloat("distance")), float(c.getFloat("range")), pixels(c, "size", in), c.stopToken());
              return recolor(c, [&](const Vec4&, size_t i) { return soft[i]; });
          }});
-    add({.id = "image_fog", .label = "Niebla por distancia", .category = {}, .description = "Cubre con un color lo que está lejos de la cámara. Necesita una imagen de «Renderizar escena».",
+    add({.id = "image_fog", .label = "Niebla por distancia", .category = {}, .description = "Cubre con un color lo que está lejos de la cámara. Necesita una imagen de «Renderizar escena», o una foto con «Profundidad (IA)».",
          .inputs = {kImage, kMask},
          .params = {ParamSpec::real("start", "Empieza a (m)", 5, 0, 50).limits(0, 1e6), ParamSpec::real("end", "Lo cubre todo a (m)", 40, 0, 200).limits(0, 1e6),
                     colorParam("color", "Color", Vec3(0.75f, 0.8f, 0.86f)), ParamSpec::real("amount", "Intensidad", 1, 0, 1).limits(0, 1)},
          .cook = [](CookContext& c) {
              const Picture& in = picture(c, 0);
-             if (in.depth.empty()) throw CookError("Esta imagen no sabe a qué distancia está cada cosa: solo lo saben las de «Renderizar escena»");
+             if (in.depth.empty()) throw CookError("Esta imagen no sabe a qué distancia está cada cosa: solo lo saben las de «Renderizar escena». Para una foto, conecta antes «Profundidad (IA)»");
              const auto start = float(c.getFloat("start")), range = std::max(float(c.getFloat("end")) - start, 1e-4f), amount = float(c.getFloat("amount"));
              const Vec4 fog = opaque(toLinear(c.getVec3("color")));
              return recolor(c, [&](const Vec4& v, size_t i) -> Vec4 { return v + (fog * v.w() - v) * (std::clamp((in.depth[i] - start) / range, 0.f, 1.f) * amount); });

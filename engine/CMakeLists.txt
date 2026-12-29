@@ -13,6 +13,8 @@ file(CONFIGURE OUTPUT font_data.cpp @ONLY CONTENT
   "namespace ff::fonts {\nextern const unsigned char kFont[];\nconst unsigned char kFont[] = {\n@FF_FONT@};\n}\n")
 add_library(ff_engine STATIC ${FF_ENGINE_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/worker_source.cpp ${CMAKE_CURRENT_BINARY_DIR}/font_data.cpp)
 target_include_directories(ff_engine PUBLIC include PRIVATE src)
+# Los modelos de IA van junto al programa; al compilar, se usan los del proyecto.
+target_compile_definitions(ff_engine PRIVATE FF_SOURCE_AI="${PROJECT_SOURCE_DIR}/ia")
 find_path(FF_STB_INCLUDE_DIR stb_image.h PATH_SUFFIXES stb REQUIRED)
 target_include_directories(ff_engine SYSTEM PRIVATE ${FF_STB_INCLUDE_DIR})
 target_link_libraries(ff_engine

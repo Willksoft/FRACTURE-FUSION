@@ -9,7 +9,7 @@ namespace ff {
 class Geometry;
 struct Image;
 
-/// Guarda una animación fotograma a fotograma. En USDA y en AVI va toda en un
+/// Guarda una animación fotograma a fotograma. En USDA, ABC, AVI y MP4 va toda en un
 /// archivo; en los demás formatos, cada fotograma en el suyo, con su número.
 class SequenceWriter {
 public:
@@ -21,7 +21,7 @@ public:
     /// Lo que entrega un nodo: su imagen, si la tiene, o su geometría. Los
     /// fotogramas van en orden. Lanza std::runtime_error.
     void add(const Geometry& result, int frame);
-    /// Una imagen ya calculada, en PNG, JPG o AVI.
+    /// Una imagen ya calculada, en PNG, JPG, AVI o MP4.
     void add(const Image& image, int frame);
     void finish();
 

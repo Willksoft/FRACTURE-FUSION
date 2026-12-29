@@ -1,4 +1,5 @@
-#include "formats/formats.h"
+#include "formats/alembic.h"
+#include "formats/usd_read.h"
 
 #include "ff/files.h"
 #include "ff/sequence.h"
@@ -204,12 +205,14 @@ Geometry loadMesh(const std::filesystem::path& path, const ImportOptions& option
         if (kind == "ply") return formats::assemble(formats::readPly(bytes), options);
         if (kind == "glb" || kind == "gltf") return formats::assemble(formats::readGltf(bytes, path, options), options);
         if (kind == "fbx") return formats::assemble(formats::readFbx(bytes, path, options), options);
+        if (kind.starts_with("usd")) return formats::assemble(formats::readUsd(bytes, path, options), options);
         // Sin extensión, o con una de copia como «.bak», se prueba como OBJ.
         if (kind == "obj" || kind.empty()) return formats::assemble(formats::readObj(bytes, path.parent_path(), options), options);
     } catch (const std::runtime_error& e) {
         throw CookError(e.what());
     }
-    throw CookError("No se pueden abrir archivos «." + kind + "». Sirven OBJ, STL, PLY, GLB, GLTF y FBX");
+    if (kind == "abc") throw CookError("Los archivos de Alembic se leen con el nodo «Importar Alembic»");
+    throw CookError("No se pueden abrir archivos «." + kind + "». Sirven OBJ, STL, PLY, GLB, GLTF, FBX y USD");
 }
 
 void saveMesh(const Geometry& g, const std::filesystem::path& path) {
@@ -225,10 +228,15 @@ void saveMesh(const Geometry& g, const std::filesystem::path& path) {
             writer.add(g, 1);
             return writer.finish();
         }
+        if (kind == "abc") {
+            formats::AbcWriter writer(path, 1, 24);
+            writer.add(g);
+            return writer.finish();
+        }
     } catch (const std::runtime_error& e) {
         throw CookError(e.what());
     }
-    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY, GLB y USDA, y VDB para el humo");
+    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY, GLB, USDA y ABC, y VDB para el humo");
 }
 
 }  // namespace ff

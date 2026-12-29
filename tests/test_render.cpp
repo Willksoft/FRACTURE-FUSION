@@ -298,6 +298,46 @@ TEST_CASE("render: la vista 3D usa los mapas de normales", "[render]") {
     CHECK(right[3] == 255);
 }
 
+TEST_CASE("render: la pintura cambia el color de cada punto y tapa la imagen", "[render]") {
+    TempDir dir;
+    savePng({1, 1, {255, 0, 0, 255}}, dir.path / "r.png");
+    Geometry g = unitCube();
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    setMaterial(g, m, "all");
+    Geometry painted = g;
+    auto& amounts = painted.points.edit<float>(attr::paintAmount);
+    auto& colors = painted.points.edit<Vec3>(attr::paint);
+    // Los puntos de la izquierda, verdes del todo; uno, con un valor imposible.
+    for (size_t i = 0; i < amounts.size(); ++i) {
+        amounts[i] = i % 2 == 0 ? 1.f : 0.f;
+        colors[i] = Vec3(0, amounts[i], 0);
+    }
+    amounts[1] = std::nanf("");
+    const RenderMesh before = buildRenderMesh(g), after = buildRenderMesh(painted);
+    REQUIRE(before.triangles.size() == after.triangles.size());
+    for (size_t i = 0; i < after.triangles.size(); ++i) {
+        const RenderVertex& v = after.triangles[i];
+        if (v.position[0] > 0) CHECK(std::equal(v.color, v.color + 4, before.triangles[i].color));
+        else CHECK((v.color[0] == 0 && v.color[1] == 255 && v.color[2] == 0));
+    }
+    // Por piezas no se ve la pintura.
+    const RenderMesh pieces = buildRenderMesh(painted, {.color = ColorMode::Pieces});
+    CHECK(pieces.triangles[0].color[0] == buildRenderMesh(g, {.color = ColorMode::Pieces}).triangles[0].color[0]);
+
+    NEEDS_VULKAN();
+    m.texture = textures::add(dir.path / "r.png");
+    setMaterial(painted, m, "all");
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;
+    camera.distance = 3;
+    const Image im = renderer->render(buildRenderMesh(painted), camera, 64, 64, {.grid = false});
+    const uint8_t *left = im.pixel(21, 32), *right = im.pixel(42, 32);
+    CHECK(left[1] > left[0] + 60);
+    CHECK(right[0] > right[1] + 60);
+}
+
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {
     // Las pruebas anteriores comparten dispositivo; aquí se revisa todo lo que han hecho.
     NEEDS_VULKAN();

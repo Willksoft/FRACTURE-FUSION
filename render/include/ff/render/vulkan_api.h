@@ -11,6 +11,10 @@ namespace ff {
 struct VulkanError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+/// La tarjeta gráfica ha dejado de responder: no se puede seguir usando.
+struct VulkanLost : VulkanError {
+    using VulkanError::VulkanError;
+};
 
 #define FF_VK_FUNCTIONS(X)                                                                                     \
     X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceProperties) X(vkQueueSubmit) X(vkQueueWaitIdle) \
@@ -26,7 +30,8 @@ struct VulkanError : std::runtime_error {
     X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer)                                \
     X(vkCmdCopyBufferToImage) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateDescriptorSetLayout)            \
     X(vkDestroyDescriptorSetLayout) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool)                       \
-    X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdBindDescriptorSets)
+    X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdBindDescriptorSets)            \
+    X(vkCreateComputePipelines) X(vkCmdDispatch)
 
 /// Funciones de Vulkan obtenidas en tiempo de ejecución. El programa no se
 /// enlaza con la biblioteca de Vulkan, así que arranca aunque no esté instalada.

@@ -30,6 +30,8 @@ struct ParamSpec {
 
     std::vector<std::pair<std::string, std::string>> choices;  ///< (identificador, texto)
     std::string help;
+    bool inView = false; ///< Texto que se rellena dibujando en la vista. No se enseña.
+    bool volume = false;  ///< En los archivos: es humo.
     bool image = false;  ///< En los archivos: es una imagen y no una malla.
 
     static ParamSpec boolean(std::string name, std::string label, bool value);
@@ -40,6 +42,8 @@ struct ParamSpec {
                             std::vector<std::pair<std::string, std::string>> choices);
     /// Texto de varias líneas, como un programa.
     static ParamSpec text(std::string name, std::string label, std::string value);
+    /// Lo que se dibuja con el ratón en la vista, escrito.
+    static ParamSpec drawn(std::string name, std::string label);
     static ParamSpec file(std::string name, std::string label, ParamType openOrSave);
     static ParamSpec imageFile(std::string name, std::string label);
 

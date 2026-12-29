@@ -1,5 +1,6 @@
 // Huesos: una curva es una cadena de articulaciones. Se gira o se lleva a un
 // lugar, y la malla la sigue.
+#include "ff/paint.h"
 #include "ff/texture.h"
 #include "nodes/nodes.h"
 #include "parallel.h"
@@ -186,10 +187,13 @@ Geometry deform(CookContext& c) {
         Vec3 a, side;
         float length2;
         Motion motion;
+        const std::vector<float>* painted;  ///< Cuánto sigue cada punto solo a este hueso, si se ha pintado.
     };
     std::vector<Bone> bones;
+    int number = 0;
     for (const Chain& chain : chains)
         for (size_t i = chain.first; i + 1 < chain.first + chain.count; ++i) {
+            ++number;
             const Vec3 a = rest.positions()[i], b = rest.positions()[i + 1], a1 = posed.positions()[i], b1 = posed.positions()[i + 1];
             if ((b - a).squaredNorm() < 1e-16f) continue;
             Quat q = (turn1 ? fromVector((*turn1)[i + 1]) : Quat::Identity()) * (turn0 ? fromVector((*turn0)[i + 1]).conjugate() : Quat::Identity());
@@ -198,9 +202,11 @@ Geometry deform(CookContext& c) {
             q.normalize();
             const Vec3 t = a1 - q * a;
             Quat half = Quat(0, t.x() / 2, t.y() / 2, t.z() / 2) * q;
-            bones.push_back({a, b - a, (b - a).squaredNorm(), {q.coeffs(), half.coeffs()}});
+            bones.push_back({a, b - a, (b - a).squaredNorm(), {q.coeffs(), half.coeffs()}, c.input(0).points.find<float>(boneAttribute(number))});
         }
     if (bones.empty()) throw CookError("Los huesos no tienen longitud");
+    const bool anyPainted = std::any_of(bones.begin(), bones.end(), [](const Bone& b) { return b.painted; });
+    // Las columnas siguen vivas aunque la malla cambie: son de la entrada.
     keepRest(g);
     // De muy suave a muy marcado.
     const float power = 2 + 10 * (1 - float(c.getFloat("softness")));
@@ -219,15 +225,35 @@ Geometry deform(CookContext& c) {
         }
         if (!std::isfinite(best[0].first)) return;
         Motion sum;
+        // Lo pintado manda; el reparto automático se queda con lo que falte hasta 1.
+        float painted = 0;
+        Motion fixed;
+        const Eigen::Vector4f& side = bones[best[0].second].motion.turn;
+        if (anyPainted)
+            for (const Bone& b : bones) {
+                const float v = b.painted ? (*b.painted)[i] : 0;
+                if (!(v > 0) || !std::isfinite(v)) continue;
+                painted += v;
+                const float w = b.motion.turn.dot(side) < 0 ? -v : v;
+                fixed.turn += b.motion.turn * w;
+                fixed.move += b.motion.move * w;
+            }
+        float total = 0;
         const float nearest = std::max(best[0].first, 1e-12f * bones[best[0].second].length2);
         for (const auto& [d, b] : best) {
             if (!std::isfinite(d)) continue;
             // Relativo al más cercano para no salirse de los números posibles.
             const float w = std::pow(nearest / std::max(d, nearest), power / 2);
             const Motion& m = bones[b].motion;
+            total += w;
             const float sign = m.turn.dot(bones[best[0].second].motion.turn) < 0 ? -w : w;
             sum.turn += m.turn * sign;
             sum.move += m.move * sign;
+        }
+        if (painted > 0) {
+            const float remaining = std::max(1 - painted, 0.f) / total;
+            sum.turn = sum.turn * remaining + fixed.turn;
+            sum.move = sum.move * remaining + fixed.move;
         }
         const float n = sum.turn.norm();
         if (!(n > 1e-6f)) return;
@@ -258,7 +284,7 @@ void registerBones(Registry& registry) {
                              ParamSpec::real("mix", "Mezcla", 1, 0, 1).limits(0, 1).tip("0 deja los huesos como estaban.")},
                   .cook = reach});
     registry.add({.id = "bone_deform", .label = "Mover con huesos", .category = category::modify,
-                  .description = "La malla sigue a los huesos: cada parte se mueve con los más cercanos.",
+                  .description = "La malla sigue a los huesos: cada parte se mueve con los más cercanos. Para decidir tú qué parte sigue a un hueso, píntala antes con «Pintar».",
                   .inputs = {{"Malla"}, {"Huesos en reposo"}, {"Huesos movidos"}},
                   .params = {ParamSpec::real("softness", "Suavidad de las articulaciones", 0.5, 0, 1).limits(0, 1)},
                   .cook = deform});

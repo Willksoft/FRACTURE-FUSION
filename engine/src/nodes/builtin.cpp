@@ -35,6 +35,11 @@ Registry& shared() {
         nodes::registerObj(r);
         nodes::registerCharacter(r);
         nodes::registerBones(r);
+        nodes::registerPaint(r);
+        nodes::registerVolumes(r);
+        nodes::registerAlembic(r);
+        nodes::registerAi(r);
+        nodes::registerCameraTrack(r);
         return r;
     }();
     return registry;

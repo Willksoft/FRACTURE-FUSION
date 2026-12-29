@@ -1,7 +1,7 @@
 // Personajes y objetos animados de otros programas.
 #include "ff/files.h"
 #include "ff/texture.h"
-#include "formats/formats.h"
+#include "formats/usd_read.h"
 #include "hash.h"
 #include "nodes/nodes.h"
 
@@ -48,7 +48,8 @@ std::shared_ptr<const Character> load(const std::filesystem::path& path, const I
         formats::Parts parts;
         if (kind == ".fbx") out->rig = formats::fbxRig(bytes, path, options, parts);
         else if (kind == ".glb" || kind == ".gltf") out->rig = formats::gltfRig(bytes, path, options, parts);
-        else throw CookError("Los personajes se leen de archivos GLB, GLTF y FBX");
+        else if (kind.starts_with(".usd")) out->rig = formats::usdRig(bytes, path, options, parts);
+        else throw CookError("Los personajes se leen de archivos GLB, GLTF, FBX y USD");
         parts.placement = &out->placement;
         out->rest = formats::assemble(std::move(parts), options);
     } catch (const std::runtime_error& e) {
@@ -112,7 +113,7 @@ Geometry importCharacter(CookContext& c) {
 
 void registerCharacter(Registry& registry) {
     registry.add({.id = "import_character", .label = "Importar personaje", .category = category::files,
-                  .description = "Lee un personaje u objeto animado de un archivo GLB, GLTF o FBX, con su esqueleto, sus gestos y sus materiales.",
+                  .description = "Lee un personaje u objeto animado de un archivo GLB, GLTF, FBX o USD, con su esqueleto, sus gestos y sus materiales.",
                   .inputs = {},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileOpen),
                              ParamSpec::integer("clip", "Animación", 1, 1, 10).limits(1, 10000).tip("Un archivo puede traer varias, como andar y correr."),

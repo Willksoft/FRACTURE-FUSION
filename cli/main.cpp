@@ -27,18 +27,19 @@ constexpr const char* kUsage =
     "Uso:\n"
     "  ffusion-cli nodes                              Lista los nodos y sus parámetros\n"
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
-    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl, ply o usda), el humo (vdb) o la imagen (png, jpg, hdr, exr o avi)\n"
+    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl, ply, usda o abc), el humo (vdb) o la imagen (png, jpg, hdr, exr, avi o mp4)\n"
     "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
     "  --set NODO.PARÁMETRO=VALOR Cambia un valor sin tocar el proyecto (X,Y,Z en vectores)\n"
     "  --frame N                  Fotograma de la animación (1 si no se indica)\n"
-    "  --frames A-B               Varios fotogramas: en archivos numerados o, en usda y avi, todos en uno\n"
+    "  --frames A-B               Varios fotogramas: en archivos numerados o, en usda, abc, avi y mp4, todos en uno\n"
     "  --size ANCHOxALTO          Tamaño de la imagen (1280x720 si no se indica)\n"
-    "  --final                    Render final, con luces y materiales (no usa la tarjeta gráfica)\n"
-    "  --samples N                Calidad del render final (64 si no se indica)\n"
-    "  --no-denoise               Deja el grano del render final sin limpiar\n"
+    "  --final                    Render final, con luces y materiales\n"
+    "  --device auto|cpu|gpu      Dónde se calcula el render final: la tarjeta gráfica si la hay (auto), o el procesador\n"
+    "  --samples N                Calidad del render final (32 si no se indica)\n"
+    "  --no-denoise               No limpia con IA el grano del render final\n"
     "  --allow-scripts            Ejecuta el código Python que traiga el proyecto\n"
     "  --extensions CARPETA       Carga los nodos en Python de esa carpeta\n"
     "  --pieces                   Pinta cada pieza de un color\n"
@@ -62,8 +63,9 @@ struct Arguments {
     std::vector<std::string> sets;
     int width = 1280, height = 720;
     int firstFrame = 1, lastFrame = 1;
-    int samples = 64;
+    int samples = 32;
     bool pieces = false, wire = false, final = false, denoise = true, scripts = false;
+    RenderDevice device = RenderDevice::Auto;
     std::vector<std::string> extensions;
 };
 
@@ -91,7 +93,13 @@ Arguments parseArguments(const std::vector<std::string>& args) {
         else if (arg == "--allow-scripts") a.scripts = true;
         else if (arg == "--extensions") a.extensions.push_back(next());
         else if (arg == "--no-denoise") a.denoise = false;
-        else if (arg == "--samples") {
+        else if (arg == "--device") {
+            const std::string& name = next();
+            if (name == "auto") a.device = RenderDevice::Auto;
+            else if (name == "cpu") a.device = RenderDevice::Cpu;
+            else if (name == "gpu") a.device = RenderDevice::Gpu;
+            else throw UsageError("El dispositivo es auto, cpu o gpu");
+        } else if (arg == "--samples") {
             a.samples = parseNumber<int>(next());
             if (a.samples < 1) throw UsageError("Hace falta al menos una muestra");
         } else if (arg == "--pieces") a.pieces = true;
@@ -215,8 +223,10 @@ int run(const std::vector<std::string>& args) {
         if (a.command == "info") continue;
         if (a.command == "export" || result.geometry->picture) writer->add(*result.geometry, frame);
         else if (a.final) {
-            PathTracer tracer(result.geometry, camera, a.width, a.height);
+            PathTracer tracer(result.geometry, camera, a.width, a.height, false, a.device);
             while (tracer.samples() < a.samples) tracer.addSample();
+            if (frame == a.firstFrame) std::cout << "Calculado en: " << tracer.deviceName() << "\n";
+            if (frame == a.firstFrame && a.device == RenderDevice::Gpu && !tracer.onGpu()) std::cerr << "aviso: " << tracer.gpuProblem() << "\n";
             writer->add(tracer.image(a.denoise), frame);
         } else writer->add(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), frame);
         if (!writer->oneFile()) std::cout << "Guardado: " << toUtf8(writer->file(frame)) << "\n";

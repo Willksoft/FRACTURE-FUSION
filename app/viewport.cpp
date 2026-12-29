@@ -1,8 +1,11 @@
 #include "viewport.h"
 
+#include "paint_tool.h"
+
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QStackedLayout>
 #include <QTimer>
 #include <QVersionNumber>
@@ -36,8 +39,20 @@ protected:
     void mousePressEvent(QMouseEvent* e) override {
         last_ = e->position();
         requestActivate();
+        // Donde no hay malla, arrastrar gira la vista como siempre.
+        if (owner_.paint_ && e->button() == Qt::LeftButton && !(e->modifiers() & (Qt::ShiftModifier | Qt::AltModifier)))
+            owner_.paint_->press(owner_.rayAt(last_), e->modifiers() & Qt::ControlModifier);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (owner_.paint_ && e->button() == Qt::LeftButton) owner_.paint_->release();
+        showBrush(e->position());
     }
     void mouseMoveEvent(QMouseEvent* e) override {
+        if (owner_.paint_ && owner_.paint_->painting()) {
+            last_ = e->position();
+            return owner_.paint_->drag(owner_.rayAt(last_));
+        }
+        if (e->buttons() == Qt::NoButton) return showBrush(e->position());
         const QPointF d = e->position() - last_;
         last_ = e->position();
         const auto dx = float(d.x() / std::max(height(), 1)), dy = float(d.y() / std::max(height(), 1));
@@ -55,11 +70,39 @@ protected:
     }
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_F) owner_.frame();
+        else if (owner_.paint_ && owner_.paint_->ready() && (e->text() == "[" || e->text() == "]")) {
+            owner_.paint_->scale(e->text() == "[" ? 1 / 1.2 : 1.2);
+            showBrush(mapFromGlobal(QCursor::pos()));
+        }
         else QVulkanWindow::keyPressEvent(e);
     }
 
 private:
+    /// El puntero es un círculo del tamaño del pincel.
+    void showBrush(const QPointF& at) {
+        const auto size = owner_.paint_ ? owner_.paint_->apparentSize(owner_.rayAt(at)) : std::nullopt;
+        // Windows no admite punteros muy grandes.
+        const int side = size ? std::clamp(int(std::lround(*size / std::tan(owner_.camera_.fov / 2) * float(height()))), 6, 250) : 0;
+        if (side == brush_) return;
+        brush_ = side;
+        if (!side) return unsetCursor();
+        const double dense = devicePixelRatio();
+        QPixmap image(QSize(side + 4, side + 4) * dense);
+        image.setDevicePixelRatio(dense);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF circle(2, 2, side, side);
+        for (const auto& [color, width] : {std::pair(QColor(0, 0, 0, 150), 3.0), std::pair(QColor(255, 255, 255), 1.3)}) {
+            painter.setPen(QPen(color, width));
+            painter.drawEllipse(circle);
+        }
+        painter.end();
+        setCursor(QCursor(image, side / 2 + 2, side / 2 + 2));
+    }
+
     QPointF last_;
+    int brush_ = 0;  ///< Diámetro del círculo del puntero; 0 si es la flecha.
     bool checked_ = false;
 };
 
@@ -201,6 +244,18 @@ void Viewport::fail(const QString& reason) {
     message_->setText(tr("No se puede mostrar la vista 3D.\n\n%1\n\nActualizar el controlador de la tarjeta gráfica "
                          "suele resolverlo. Mientras tanto puedes editar los nodos, guardar y exportar.").arg(reason));
     stack_->setCurrentWidget(message_);
+}
+
+Ray Viewport::rayAt(const QPointF& at) const {
+    const QSizeF size = view_ ? QSizeF(view_->size()) : QSizeF(this->size());
+    const double tall = std::max(size.height(), 1.0);
+    const auto x = float((2 * at.x() - size.width()) / tall), y = float(1 - 2 * at.y() / tall);
+    const Mat4 m = camera_.view();
+    const Vec3 right = m.block<1, 3>(0, 0).transpose(), up = m.block<1, 3>(1, 0).transpose(), back = m.block<1, 3>(2, 0).transpose();
+    Ray ray;
+    ray.origin = camera_.position();
+    ray.direction = ((right * x + up * y) * std::tan(camera_.fov / 2) - back).normalized();
+    return ray;
 }
 
 QString Viewport::problem() const { return view_ ? QString() : message_->text(); }

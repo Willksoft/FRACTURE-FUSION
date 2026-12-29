@@ -6,6 +6,8 @@
 #include "ff/mesh_io.h"
 #include "ff/picture.h"
 #include "ff/sequence.h"
+#include "ffmpeg.h"
+#include "video.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
@@ -212,4 +214,37 @@ TEST_CASE("VDB: solo se guardan los cubos con humo", "[sequences]") {
     w.add(Geometry(), 1);
     w.add(smoke(16, true), 2);
     CHECK(std::filesystem::exists(dir.path / "s_0001.vdb"));
+}
+
+TEST_CASE("Los vídeos MP4 se guardan y se leen con ffmpeg") {
+    TempDir dir;
+    const auto file = dir.path / "vídeo.mp4";
+    if (!ffmpegFound()) {
+        CHECK_THROWS_WITH(SequenceWriter(file, 1, 3, 24), ContainsSubstring("ffmpeg"));
+        SKIP("No está instalado ffmpeg");
+    }
+    SequenceWriter w(file, 1, 3, 24);
+    CHECK(w.oneFile());
+    w.add(flat(64, 33, 250, 10, 10), 1);
+    w.add(flat(64, 33, 10, 250, 10), 2);
+    w.add(flat(64, 33, 10, 10, 250), 3);
+    w.finish();
+    CHECK(filesIn(dir.path) == 1);  // no quedan restos
+    const auto avi = playableVideo(file);
+    CHECK(playableVideo(file) == avi);
+    for (int k = 0; k < 3; ++k) {
+        const VideoFrame f = readVideoFrame(avi, k);
+        CHECK(f.count == 3);
+        CHECK(f.image.width == 64);
+        for (int c = 0; c < 3; ++c) CHECK(std::abs(int(f.image.rgba[size_t(4 * (10 * 64 + 30) + c)]) - (c == k ? 250 : 10)) < 12);
+    }
+    std::filesystem::remove(avi);
+    Bench b;
+    const NodeId load = b.add("image_load", {{"path", toUtf8(file)}});
+    const Geometry g = b.geometry(load);
+    REQUIRE(g.picture);
+    CHECK(g.picture->width == 64);
+    b.graph.setParam(load, "path", toUtf8(dir.write("falso.mp4", "esto no es un vídeo")));
+    CHECK_THAT(b.error(load), ContainsSubstring("no ha podido leer"));
+    std::filesystem::remove(playableVideo(file));
 }

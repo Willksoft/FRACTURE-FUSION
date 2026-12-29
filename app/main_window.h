@@ -4,6 +4,7 @@
 #include "ff/render/scene_renderer.h"
 #include "ff/roto.h"
 #include "node_scene.h"
+#include "paint_tool.h"
 
 #include <QMainWindow>
 #include <QTimer>
@@ -43,6 +44,7 @@ public:
     Viewport& viewport() { return *viewport_; }
     TimelineBar& timeline() { return *timeline_; }
     RenderWindow& renderWindow() { return *render_; }
+    PaintTool& paint() { return paint_; }
     CookController& cooking() { return cooking_; }
 
 protected:
@@ -77,6 +79,7 @@ private:
 
     Editor editor_;
     CookController cooking_;
+    PaintTool paint_{editor_};
     NodeScene* scene_;
     NodeView* nodeView_;
     PropertiesPanel* properties_;

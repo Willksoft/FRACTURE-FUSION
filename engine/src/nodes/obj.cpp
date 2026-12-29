@@ -98,7 +98,7 @@ uint64_t stampOf(const std::filesystem::path& path) {
 
 void registerObj(Registry& registry) {
     registry.add({.id = "import_obj", .label = "Importar malla", .category = category::files,
-                  .description = "Lee un archivo OBJ, STL, PLY, GLB, GLTF o FBX, con sus materiales y texturas.", .inputs = {},
+                  .description = "Lee un archivo OBJ, STL, PLY, GLB, GLTF, FBX o USD, con sus materiales y texturas.", .inputs = {},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileOpen),
                              ParamSpec::boolean("weld", "Soldar puntos repetidos", true)
                                  .tip("Muchos programas exportan las caras sueltas. Al soldarlas, la malla se cierra."),
@@ -107,7 +107,7 @@ void registerObj(Registry& registry) {
                                  .tip("Muchos STL y PLY tienen el eje Z hacia arriba: si el objeto sale tumbado, elige Z.")},
                   .cook = importMesh, .externalKey = meshKey});
     registry.add({.id = "export_obj", .label = "Exportar malla", .category = category::files,
-                  .description = "Guarda la geometría en OBJ, STL, PLY, GLB o USDA, y el humo en VDB, según la extensión del archivo.",
+                  .description = "Guarda la geometría en OBJ, STL, PLY, GLB, USDA o ABC, y el humo en VDB, según la extensión del archivo.",
                   .inputs = {{"Geometría"}},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileSave)},
                   .cook = [](CookContext& c) { return c.input(0); }, .externalKey = {}, .exportsFile = true});

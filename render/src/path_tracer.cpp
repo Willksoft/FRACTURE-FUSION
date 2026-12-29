@@ -1,44 +1,26 @@
 #include "ff/render/path_tracer.h"
 
-#include "ff/bvh.h"
-#include "ff/look.h"
-#include "ff/mesh_ops.h"
-#include "ff/texture.h"
+#include "ff/ai.h"
 
+#include "gpu_tracer.h"
+#include "tracer_scene.h"
+
+#include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <limits>
+#include <new>
 #include <stdexcept>
 
 namespace ff {
 namespace {
 
-constexpr float kPiF = float(kPi);
 constexpr int kBounces = 10;
 constexpr float kIor = 1.4f;
 constexpr float kForward = 0.35f;  ///< Cuánto sigue la luz de frente al chocar con el humo.
-constexpr float kFireLight = 20;
 
-/// Secuencia rápida y repetible para cada píxel y cada muestra.
-class Dice {
-public:
-    Dice(uint64_t pixel, uint64_t sample) : state_(mix(pixel * 0x9e3779b97f4a7c15ull ^ mix(sample + 0x632be59bd9b4e019ull))) {}
-    float operator()() { return float(mix(state_ += 0x9e3779b97f4a7c15ull) >> 40) * 0x1.0p-24f; }
-
-private:
-    static uint64_t mix(uint64_t x) {
-        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
-        x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
-        return x ^ (x >> 31);
-    }
-    uint64_t state_;
-};
-
-float luminance(const Vec3& c) { return c.dot(Vec3(0.2126f, 0.7152f, 0.0722f)); }
-Vec3 linear(const Vec3& c) { return toLinear(c); }
-Vec3 mix(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 float power(float a, float b) { return a * a / std::max(a * a + b * b, 1e-20f); }
 
 struct Frame {
@@ -113,122 +95,37 @@ struct Surface {
     }
 };
 
-/// Parte de la luz que devuelve el brillo de microfacetas, según el ángulo y la
-/// rugosidad. Lo que falta hasta 1 son rebotes entre microfacetas que la fórmula
-/// no cuenta; sin compensarlo, el metal rugoso se vería demasiado oscuro.
-class GlossTable {
-public:
-    static float at(float cosine, float alpha) {
-        static const GlossTable table;
-        const float x = std::clamp(cosine, 0.f, 1.f) * (kSize - 1), y = std::clamp(alpha, 0.f, 1.f) * (kSize - 1);
-        const int i = std::min(int(x), kSize - 2), j = std::min(int(y), kSize - 2);
-        const float a = x - float(i), b = y - float(j);
-        const auto read = [&](int u, int v) { return table.values_[size_t(v * kSize + u)]; };
-        return (read(i, j) * (1 - a) + read(i + 1, j) * a) * (1 - b) + (read(i, j + 1) * (1 - a) + read(i + 1, j + 1) * a) * b;
-    }
-
-private:
-    static constexpr int kSize = 24;
-    GlossTable() {
-        for (int j = 0; j < kSize; ++j)
-            for (int i = 0; i < kSize; ++i) {
-                Material mirror;
-                mirror.metal = 1;
-                mirror.roughness = std::sqrt(float(j) / (kSize - 1));
-                const float c = std::max(float(i) / (kSize - 1), 0.01f);
-                const Surface surface(mirror, Vec3::Ones(), c);
-                const Vec3 out(std::sqrt(1 - c * c), 0, c);
-                Dice dice(uint64_t(j * kSize + i), 0);
-                float sum = 0;
-                constexpr int kTries = 1024;
-                for (int n = 0; n < kTries; ++n) {
-                    float pdf;
-                    const float f = surface.evaluate(out, surface.choose(out, dice), pdf).x();
-                    if (pdf > 0) sum += f / pdf;
-                }
-                values_[size_t(j * kSize + i)] = std::clamp(sum / kTries, 0.05f, 1.f);
+GlossTable makeGlossTable() {
+    GlossTable table;
+    for (int j = 0; j < kGlossSize; ++j)
+        for (int i = 0; i < kGlossSize; ++i) {
+            Material mirror;
+            mirror.metal = 1;
+            mirror.roughness = std::sqrt(float(j) / (kGlossSize - 1));
+            const float c = std::max(float(i) / (kGlossSize - 1), 0.01f);
+            const Surface surface(mirror, Vec3::Ones(), c);
+            const Vec3 out(std::sqrt(1 - c * c), 0, c);
+            Dice dice(uint64_t(j * kGlossSize + i), 0);
+            float sum = 0;
+            constexpr int kTries = 1024;
+            for (int n = 0; n < kTries; ++n) {
+                float pdf;
+                const float f = surface.evaluate(out, surface.choose(out, dice), pdf).x();
+                if (pdf > 0) sum += f / pdf;
             }
-    }
-    std::array<float, size_t(kSize) * size_t(kSize)> values_{};
-};
-
-/// Volumen con los valores listos para recorrerlo.
-struct Smoke {
-    Vec3 lo, hi, color;
-    float voxel;
-    int nx, ny, nz, bx, by, bz;
-    std::vector<float> thickness, heat;
-    std::vector<uint8_t> busy;  ///< Bloques de 8³ celdas con algo dentro o al lado.
-
-    explicit Smoke(const Volume& v)
-        : lo(v.origin), hi(v.origin + v.extent()), color(linear(v.color)), voxel(v.voxel), nx(v.size[0]), ny(v.size[1]), nz(v.size[2]),
-          bx(nx / 8 + 1), by(ny / 8 + 1), bz(nz / 8 + 1), thickness(v.density.size()), heat(v.heat.size()),
-          busy(size_t(bx) * size_t(by) * size_t(bz), 0) {
-        for (int k = 0; k < nz; ++k)
-            for (int j = 0; j < ny; ++j)
-                for (int i = 0; i < nx; ++i) {
-                    const size_t n = v.index(i, j, k);
-                    thickness[n] = v.densityAt(i, j, k) * v.opacity;
-                    heat[n] = v.heatAt(i, j, k);
-                    if (v.density[n] == 0 && v.heat[n] == 0) continue;
-                    for (int z = std::max(k / 8 - 1, 0); z <= std::min(k / 8 + 1, bz - 1); ++z)
-                        for (int y = std::max(j / 8 - 1, 0); y <= std::min(j / 8 + 1, by - 1); ++y)
-                            for (int x = std::max(i / 8 - 1, 0); x <= std::min(i / 8 + 1, bx - 1); ++x)
-                                busy[size_t(x + bx * (y + by * z))] = 1;
-                }
-    }
-
-    bool cross(const Ray& ray, float& first, float& last) const {
-        first = 0, last = ray.maxT;
-        for (int k = 0; k < 3; ++k) {
-            const float inv = 1 / ray.direction[k], a = (lo[k] - ray.origin[k]) * inv, b = (hi[k] - ray.origin[k]) * inv;
-            first = std::max(first, std::min(a, b));
-            last = std::min(last, std::max(a, b));
+            table[size_t(j * kGlossSize + i)] = std::clamp(sum / kTries, 0.05f, 1.f);
         }
-        return first < last;
-    }
+    return table;
+}
 
-    /// Avanza por el rayo sumando grosor y luz de las llamas. Devuelve la
-    /// distancia a la que el grosor supera `limit`, o un valor negativo.
-    float march(const Ray& ray, float limit, float jitter, float& depth, Vec3* light) const {
-        float t, last;
-        if (!cross(ray, t, last)) return -1;
-        const float step = voxel * 0.9f;
-        for (t += jitter * step; t < last; t += step) {
-            const Vec3 p = (ray.origin + ray.direction * t - lo) / voxel;
-            const int i = std::clamp(int(p.x()), 0, nx - 1), j = std::clamp(int(p.y()), 0, ny - 1), k = std::clamp(int(p.z()), 0, nz - 1);
-            if (!busy[size_t(i / 8 + bx * (j / 8 + by * (k / 8)))]) {
-                t += step * 3;
-                continue;
-            }
-            float h = 0;
-            const float d = sample(p - Vec3::Constant(0.5f), light ? &h : nullptr);
-            if (light && h > 0) {
-                // De rojo oscuro a amarillo claro, según lo caliente que esté.
-                *light += Vec3(1, 0.12f + 0.38f * h, 0.01f + 0.14f * h * h) * (h * h * kFireLight * step);
-            }
-            depth += d * step;
-            if (depth >= limit) return t;
-        }
-        return -1;
-    }
-
-private:
-    float sample(const Vec3& p, float* h) const {
-        const float x = std::clamp(p.x(), 0.f, float(nx - 1)), y = std::clamp(p.y(), 0.f, float(ny - 1)), z = std::clamp(p.z(), 0.f, float(nz - 1));
-        const int i = std::min(int(x), std::max(nx - 2, 0)), j = std::min(int(y), std::max(ny - 2, 0)), k = std::min(int(z), std::max(nz - 2, 0));
-        const float a = x - float(i), b = y - float(j), c = z - float(k);
-        const size_t n = size_t(i) + size_t(nx) * (size_t(j) + size_t(ny) * size_t(k));
-        const size_t dx = nx > 1, dy = ny > 1 ? size_t(nx) : 0, dz = nz > 1 ? size_t(nx) * size_t(ny) : 0;
-        const auto read = [&](const std::vector<float>& f) {
-            const auto line = [&](size_t m) { return f[m] + (f[m + dx] - f[m]) * a; };
-            const float low = line(n) + (line(n + dy) - line(n)) * b, high = line(n + dz) + (line(n + dz + dy) - line(n + dz)) * b;
-            return low + (high - low) * c;
-        };
-        if (h) *h = read(heat);
-        return read(thickness);
-    }
-};
+float glossAt(float cosine, float alpha) {
+    const GlossTable& table = glossTable();
+    const float x = std::clamp(cosine, 0.f, 1.f) * (kGlossSize - 1), y = std::clamp(alpha, 0.f, 1.f) * (kGlossSize - 1);
+    const int i = std::min(int(x), kGlossSize - 2), j = std::min(int(y), kGlossSize - 2);
+    const float a = x - float(i), b = y - float(j);
+    const auto read = [&](int u, int v) { return table[size_t(v * kGlossSize + u)]; };
+    return (read(i, j) * (1 - a) + read(i + 1, j) * a) * (1 - b) + (read(i, j + 1) * (1 - a) + read(i + 1, j + 1) * a) * b;
+}
 
 struct Hit {
     float t = std::numeric_limits<float>::max();
@@ -239,80 +136,35 @@ struct Hit {
     float lightPdf = 0;  ///< Por unidad de área, si es una luz que se busca a propósito.
 };
 
-struct Features {
-    Vec3 albedo = Vec3::Ones(), normal = Vec3::Zero();
-    float depth = 0;
-    float alpha = 0;  ///< 1 si se ha encontrado algo, 0 si solo se ve el cielo.
-};
-
 }  // namespace
 
-struct PathTracer::Impl {
-    int width, height;
-    bool transparent = false;
-    float brightness = 1;           ///< De luz de la escena a luz de la imagen.
-    std::vector<float> alpha, usual;  ///< `usual`: distancia más vista en cada píxel.
-    std::vector<int32_t> votes;
-    int samples = 0;
-    SceneSettings scene;
-    // Cámara
-    Vec3 eye, right, up, forward;
-    float scaleY, focus;
-    // Objetos
-    std::vector<Vec3> positions, corners;
-    std::vector<Triangle> tris;
-    std::vector<Material> materials;  ///< De cada cara, con el color ya lineal.
-    std::vector<int32_t> triMaterial;
+const GlossTable& glossTable() {
+    static const GlossTable table = makeGlossTable();
+    return table;
+}
+
+struct PathTracer::Impl : TracerScene {
     Bvh mesh;
-    std::vector<std::shared_ptr<const Texture>> images;  ///< Por número; solo las que se usan.
-    Geometry skin;                                       ///< Para saber dónde cae cada imagen.
-    std::unique_ptr<TextureMap> map;
-    struct Ball {
-        Vec3 center;
-        float radius;
-        Material material;
-    };
-    std::vector<Ball> balls;
-    BoxTree ballTree;
-    std::vector<Smoke> smokes;
-    // Luces
-    Vec3 sunDirection, sunLight, zenith, horizon;
-    float sunCosine;
-    std::vector<int32_t> lamps;
-    std::vector<float> lampSums, lampPdf;
-    Material groundMaterial;
-    float groundHeight = 0, epsilon = 1e-4f, reach = 1;
+    std::unique_ptr<GpuTracer> gpu;  ///< Nulo si se calcula en el procesador.
+    std::string deviceName, gpuProblem;
     // Resultado
+    int samples = 0;
     std::vector<Vec3> color, albedo, normal;
-    std::vector<float> squares, depth;
+    std::vector<float> squares, depth, alpha, usual;  ///< `usual`: distancia más vista en cada píxel.
+    std::vector<int32_t> votes;
 
-    Impl(const Geometry& g, const OrbitCamera& view, int w, int h) : width(w), height(h), scene(SceneSettings::of(g)) {
-        if (w < 1 || h < 1 || w > 16384 || h > 16384) throw std::invalid_argument("El tamaño de la imagen debe estar entre 1 y 16384 píxeles");
-        eye = view.position();
-        Vec3 target = view.target;
-        float fov = view.fov;
-        if (scene.hasCamera && (scene.camera - scene.target).norm() > 1e-4f) {
-            eye = scene.camera;
-            target = scene.target;
-            fov = scene.fov * kPiF / 180;
+    Impl(const Geometry& g, const OrbitCamera& view, int w, int h, bool clear, RenderDevice device) : TracerScene(g, view, w, h, clear) {
+        if (device != RenderDevice::Cpu) {
+            try {
+                gpu = std::make_unique<GpuTracer>(*this, device == RenderDevice::Gpu);
+                deviceName = gpu->deviceName();
+            } catch (const std::runtime_error& e) {
+                gpuProblem = e.what();
+            } catch (const std::bad_alloc&) {
+                gpuProblem = "No hay memoria para preparar la escena de la tarjeta gráfica";
+            }
         }
-        focus = (target - eye).norm();
-        forward = (target - eye) / focus;
-        right = forward.cross(Vec3::UnitY());
-        right = right.norm() > 1e-4f ? Vec3(right.normalized()) : Vec3(Vec3::UnitX());
-        up = right.cross(forward);
-        scaleY = std::tan(fov / 2);
-
-        const Bounds bounds = g.bounds();
-        reach = std::max(bounds.valid() ? bounds.diagonal() : 1.f, 1e-3f);
-        epsilon = 1e-5f * std::max(reach, bounds.valid() ? bounds.center().norm() : 0.f) + 1e-6f;
-        prepareObjects(g);
-        prepareLights();
-        if (scene.autoGround) scene.groundHeight = bounds.valid() ? bounds.min.y() : 0;
-        groundHeight = scene.groundHeight - epsilon * 2;  // para no coincidir con lo que apoya en él
-        groundMaterial.color = linear(scene.groundColor);
-        groundMaterial.roughness = 0.8f;
-
+        if (!gpu) prepareCpu();
         const size_t n = size_t(w) * size_t(h);
         color.assign(n, Vec3::Zero());
         albedo = normal = color;
@@ -320,72 +172,12 @@ struct PathTracer::Impl {
         depth = alpha = squares;
         usual.assign(n, std::numeric_limits<float>::infinity());
         votes.assign(n, 0);
-        brightness = std::exp2(scene.exposure) * 0.4f;
     }
 
-    void prepareObjects(const Geometry& g) {
-        const Materials looks(g);
-        const TriMesh m = triangulate(g);
-        positions = g.positions();
-        tris = m.tris;
-        triMaterial = m.sourcePrim;
-        corners = cornerNormals(g, m);
-        materials.resize(g.primCount());
-        for (size_t i = 0; i < materials.size(); ++i) {
-            materials[i] = looks.prim(i);
-            materials[i].color = linear(materials[i].color);
-            for (int32_t* id : {&materials[i].texture, &materials[i].roughTexture, &materials[i].bumpTexture, &materials[i].normalTexture}) {
-                if (*id <= 0) continue;
-                if (size_t(*id) >= images.size()) images.resize(size_t(*id) + 1);
-                auto& image = images[size_t(*id)];
-                if (!image) image = textures::get(*id);
-                if (!image) *id = 0;
-            }
-        }
-        if (!images.empty()) {
-            skin = g;
-            map = std::make_unique<TextureMap>(skin);
-        }
+    void prepareCpu() {
+        deviceName = "Procesador";
         mesh = Bvh(positions, tris);
-        std::vector<uint8_t> used(positions.size(), 0);
-        for (int32_t v : g.vertices()) used[size_t(v)] = 1;
-        const auto* sizes = g.points.find<float>(attr::size);
-        std::vector<Ball> loose;
-        std::vector<Bounds> boxes;
-        for (size_t i = 0; i < positions.size(); ++i) {
-            if (used[i]) continue;
-            const float r = sizes ? (*sizes)[i] / 2 : reach * 0.004f;
-            if (!(r > 0 && r < 1e6f)) continue;
-            Ball b{positions[i], r, looks.point(i)};
-            b.material.color = linear(b.material.color);
-            loose.push_back(b);
-            boxes.push_back({b.center - Vec3::Constant(r), b.center + Vec3::Constant(r)});
-        }
-        ballTree = BoxTree(boxes);
-        for (int32_t i : ballTree.order()) balls.push_back(loose[size_t(i)]);
-        for (const auto& v : g.volumes) smokes.emplace_back(*v);
-    }
-
-    void prepareLights() {
-        const float h = scene.sunHeight * kPiF / 180, t = scene.sunTurn * kPiF / 180;
-        sunDirection = Vec3(std::cos(h) * std::sin(t), std::sin(h), std::cos(h) * std::cos(t));
-        sunCosine = std::cos(scene.sunSize * kPiF / 360);
-        sunLight = linear(scene.sunColor) * scene.sun;
-        zenith = linear(scene.skyColor) * scene.sky;
-        horizon = mix(linear(scene.skyColor), Vec3::Ones(), 0.55f) * scene.sky;
-        double total = 0;
-        lampPdf.assign(tris.size(), 0);
-        for (size_t i = 0; i < tris.size(); ++i) {
-            const Material& m = materials[size_t(triMaterial[i])];
-            if (!(m.emission > 0)) continue;
-            const Vec3 &a = positions[size_t(tris[i][0])], &b = positions[size_t(tris[i][1])], &c = positions[size_t(tris[i][2])];
-            const float area = (b - a).cross(c - a).norm() / 2, weight = area * m.emission * luminance(m.color);
-            if (!(weight > 0)) continue;
-            lamps.push_back(int32_t(i));
-            lampSums.push_back(float(total += weight));
-            lampPdf[i] = weight / area;
-        }
-        for (float& p : lampPdf) p /= float(std::max(total, 1e-20));
+        for (Smoke& s : smokes) s.prepareCpu();
     }
 
     /// Lugar de la imagen que toca en un punto de un triángulo.
@@ -393,14 +185,20 @@ struct PathTracer::Impl {
         return map->at(size_t(triMaterial[i]), map->rest(tris[i][0]) * (1 - u - v) + map->rest(tris[i][1]) * u + map->rest(tris[i][2]) * v);
     }
 
-    /// Material de un triángulo con el color y la rugosidad de sus imágenes.
+    /// Material de un triángulo con el color y la rugosidad de sus imágenes, y la pintura encima.
     Material painted(size_t i, float u, float v) const {
         Material m = materials[size_t(triMaterial[i])];
-        if (!m.texture && !m.roughTexture) return m;
-        const Vec2 at = imageAt(i, u, v);
-        if (m.texture) m.color = m.color.cwiseProduct(linear(images[size_t(m.texture)]->sample(at)));
-        // El verde es la claridad en una imagen gris, y la rugosidad en las de GLTF.
-        if (m.roughTexture) m.roughness *= images[size_t(m.roughTexture)]->sample(at).y();
+        if (m.texture || m.roughTexture) {
+            const Vec2 at = imageAt(i, u, v);
+            if (m.texture) m.color = m.color.cwiseProduct(linear(images[size_t(m.texture)]->sample(at)));
+            // El verde es la claridad en una imagen gris, y la rugosidad en las de GLTF.
+            if (m.roughTexture) m.roughness *= images[size_t(m.roughTexture)]->sample(at).y();
+        }
+        if (!paint.empty()) {
+            const Vec4 p = paint[size_t(tris[i][0])] * (1 - u - v) + paint[size_t(tris[i][1])] * u + paint[size_t(tris[i][2])] * v;
+            const float amount = p.w();
+            if (amount > 1e-6f) m.color = mix(m.color, linear((p.head<3>() / amount).cwiseMin(1.f)), std::min(amount, 1.f));
+        }
         return m;
     }
 
@@ -426,11 +224,11 @@ struct PathTracer::Impl {
         // Direcciones de la superficie en las que crecen las dos coordenadas de la imagen.
         const float turned = d1.x() * d2.y() - d1.y() * d2.x() < 0 ? -1.f : 1.f;
         const Vec3& n = hit.normal;
-        Vec3 right = (e1 * d2.y() - e2 * d1.y()) * turned, up = (e2 * d1.x() - e1 * d2.x()) * turned;
-        right = (right - n * n.dot(right)).normalized();
-        up = (up - n * n.dot(up)).normalized();
+        Vec3 sideways = (e1 * d2.y() - e2 * d1.y()) * turned, upward = (e2 * d1.x() - e1 * d2.x()) * turned;
+        sideways = (sideways - n * n.dot(sideways)).normalized();
+        upward = (upward - n * n.dot(upward)).normalized();
         const Vec3 c = images[size_t(m.normalTexture)]->sample(imageAt(i, hit.u, hit.v)) * (255 / 127.5f) - Vec3::Constant(128 / 127.5f);
-        const Vec3 bent = (right * c.x() * m.normalAmount + up * c.y() * m.normalAmount + n * std::max(c.z(), 0.01f)).normalized();
+        const Vec3 bent = (sideways * c.x() * m.normalAmount + upward * c.y() * m.normalAmount + n * std::max(c.z(), 0.01f)).normalized();
         return bent.allFinite() && bent.dot(hit.face) > 0.05f ? bent : hit.normal;
     }
 
@@ -535,7 +333,9 @@ struct PathTracer::Impl {
         Vec3 light = Vec3::Zero();
         float pdf;
         if (scene.sun > 0) {
-            const Vec3 d = Frame(sunDirection).toWorld(inCone(dice(), dice(), sunCosine));
+            // Uno tras otro: el orden en que se calculan los argumentos cambia con el compilador.
+            const float b = dice(), a = dice();
+            const Vec3 d = Frame(sunDirection).toWorld(inCone(a, b, sunCosine));
             const Vec3 f = reflects(d, pdf);
             if (luminance(f) > 0) light += f.cwiseProduct(sunLight).cwiseProduct(passes({p, d}, dice)) * kPiF;
         }
@@ -562,7 +362,7 @@ struct PathTracer::Impl {
         return light;
     }
 
-    Vec3 trace(Ray ray, Dice& dice, Features& seen) const {
+    Vec3 trace(Ray ray, Dice& dice, PixelSample& seen) const {
         Vec3 light = Vec3::Zero(), carried = Vec3::Ones();
         bool clear = true;    ///< Desde la cámara solo se ha pasado por vidrio.
         bool counted = false; ///< Las lámparas ya se han sumado aparte, con probabilidad `pdf`.
@@ -576,7 +376,7 @@ struct PathTracer::Impl {
         for (int bounce = 0; bounce < kBounces; ++bounce) {
             Hit hit = closest(ray);
             Material skinned;
-            if (hit.triangle >= 0 && (hit.material->texture || hit.material->roughTexture || hit.material->bumpTexture || hit.material->normalTexture)) {
+            if (hit.triangle >= 0 && (hit.material->usesImages() || !paint.empty())) {
                 skinned = painted(size_t(hit.triangle), hit.u, hit.v);
                 if (skinned.bumpTexture) hit.normal = embossed(hit);
                 if (skinned.normalTexture) hit.normal = detailed(hit);
@@ -594,7 +394,8 @@ struct PathTracer::Impl {
             for (const Smoke& s : smokes) {
                 Vec3 flames = Vec3::Zero();
                 float thickness = 0;
-                const float t = s.march(segment, -std::log(1 - dice()), dice(), thickness, &flames);
+                const float jitter = dice(), limit = -std::log(1 - dice());
+                const float t = s.march(segment, limit, jitter, thickness, &flames);
                 add(flames, bounce);
                 // Las llamas tapan tanto como brillan.
                 if (bounce == 0) seen.alpha = std::max(seen.alpha, std::min(flames.maxCoeff() * brightness, 1.f));
@@ -669,7 +470,7 @@ struct PathTracer::Impl {
                     const Frame frame(n);
                     const Vec3 out = frame.toLocal(-ray.direction);
                     Surface surface(m, m.color, out.z());
-                    surface.boost += surface.f0 * (1 / GlossTable::at(out.z(), surface.alpha) - 1);
+                    surface.boost += surface.f0 * (1 / glossAt(out.z(), surface.alpha) - 1);
                     const auto reflects = [&](const Vec3& d, float& density) {
                         density = 0;
                         return d.dot(face) > 0 ? surface.evaluate(out, frame.toLocal(d), density) : Vec3(Vec3::Zero());
@@ -696,21 +497,58 @@ struct PathTracer::Impl {
 
     bool addSample(std::stop_token stop) {
         const size_t n = color.size();
-        std::vector<Vec3> pass(n);
-        std::vector<Features> seen(n);
+        std::vector<PixelSample> pass(n);
+        const SampleKey key{uint64_t(samples)};
+        if (gpu) {
+            try {
+                if (!gpu->sample(key, pass, stop)) return false;
+            } catch (const std::runtime_error& e) {
+                // Lo ya acumulado vale: se sigue en el procesador desde aquí.
+                gpuProblem = e.what();
+                gpu.reset();
+                prepareCpu();
+            }
+        }
+        if (!gpu) tracePass(key, pass, stop);
+        if (stop.stop_requested()) return false;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, n, 4096), [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t i = range.begin(); i < range.end(); ++i) {
+                const PixelSample& s = pass[i];
+                const Vec3 c = s.light.allFinite() ? s.light : Vec3(Vec3::Zero());
+                color[i] += c;
+                const float l = luminance(c);
+                squares[i] += l * l;
+                albedo[i] += s.albedo;
+                if (s.normal.allFinite()) normal[i] += s.normal;
+                depth[i] += s.depth;
+                alpha[i] += s.alpha;
+                // Por votación, sin guardar todas: gana la distancia que ve la mayoría de las muestras.
+                const float d = s.depth > 0 ? s.depth : std::numeric_limits<float>::infinity();
+                const bool same = d == usual[i] || std::abs(d - usual[i]) < 0.03f * d;
+                if (same) ++votes[i];
+                else if (votes[i] > 0) --votes[i];
+                else {
+                    usual[i] = d;
+                    votes[i] = 1;
+                }
+            }
+        });
+        ++samples;
+        return true;
+    }
+
+    void tracePass(const SampleKey& key, std::vector<PixelSample>& pass, const std::stop_token& stop) const {
         const auto sample = uint64_t(samples);
         tbb::parallel_for(0, height, [&](int y) {
             if (stop.stop_requested()) return;
             for (int x = 0; x < width; ++x) {
                 const size_t i = size_t(y) * size_t(width) + size_t(x);
-                Dice dice(i, sample);
-                // Las muestras de un píxel se reparten por igual (sucesión R2): bordes más suaves con menos.
-                Dice fixed(i, ~0ull);
-                const auto spread = [&](double ratio) {
-                    const double v = double(fixed()) + ratio * double(sample + 1);
-                    return float(v - std::floor(v));
+                Dice dice(i, sample), fixed(i, ~0ull);
+                const auto spread = [&](float advance) {
+                    const float v = fixed() + advance;
+                    return v - std::floor(v);
                 };
-                const float px = float(x) + spread(0.7548776662466927), py = float(y) + spread(0.5698402909980532);
+                const float px = float(x) + spread(key.x), py = float(y) + spread(key.y);
                 const float sx = (2 * px - float(width)) / float(height), sy = 1 - 2 * py / float(height);
                 Vec3 d = forward + (right * sx + up * sy) * scaleY, origin = eye;
                 if (scene.aperture > 0) {
@@ -719,37 +557,64 @@ struct PathTracer::Impl {
                     d = d * focus - lens;
                     origin += lens;
                 }
-                const Vec3 c = trace({origin, d.normalized()}, dice, seen[i]);
-                pass[i] = c.allFinite() ? c : Vec3(Vec3::Zero());
+                pass[i].light = trace({origin, d.normalized()}, dice, pass[i]);
             }
         });
-        if (stop.stop_requested()) return false;
-        for (size_t i = 0; i < n; ++i) {
-            color[i] += pass[i];
-            const float l = luminance(pass[i]);
-            squares[i] += l * l;
-            albedo[i] += seen[i].albedo;
-            normal[i] += seen[i].normal;
-            depth[i] += seen[i].depth;
-            alpha[i] += seen[i].alpha;
-            // Por votación, sin guardar todas: gana la distancia que ve la mayoría de las muestras.
-            const float d = seen[i].depth > 0 ? seen[i].depth : std::numeric_limits<float>::infinity();
-            const bool same = d == usual[i] || std::abs(d - usual[i]) < 0.03f * d;
-            if (same) ++votes[i];
-            else if (votes[i] > 0) --votes[i];
-            else {
-                usual[i] = d;
-                votes[i] = 1;
-            }
-        }
-        ++samples;
-        return true;
     }
 
     /// Suaviza el grano sin cruzar bordes, guiándose por el color, la forma y el
     /// ruido que se ha medido en cada píxel. Con fondo transparente, el color no
     /// va multiplicado por la opacidad.
+    /// Con la red neuronal; si falta su archivo, a la manera sencilla.
     std::vector<Vec3> cleaned(std::stop_token stop) const {
+        const auto count = float(samples);
+        RenderLayers layers{width, height, color, albedo, normal};
+        for (size_t i = 0; i < color.size(); ++i) {
+            // Con fondo transparente solo cuentan las muestras que han dado con algo.
+            const float seen = transparent ? std::max(alpha[i], 1e-3f) : count;
+            layers.color[i] /= seen;
+            layers.albedo[i] = (layers.albedo[i] - Vec3::Constant(count - (transparent ? alpha[i] : count))) / seen;
+            layers.normal[i] /= seen;
+        }
+        if (transparent) spread(layers);
+        try {
+            return cleanRender(layers, stop);
+        } catch (const std::runtime_error&) {
+            return stop.stop_requested() ? color : cleanedSimply(std::move(stop));
+        }
+    }
+
+    /// Continúa el objeto un poco por fuera, para que la limpieza no mezcle sus bordes con el vacío.
+    void spread(RenderLayers& layers) const {
+        std::vector<char> full(color.size());
+        for (size_t i = 0; i < full.size(); ++i) {
+            full[i] = alpha[i] > 0;
+            if (!full[i]) layers.color[i] = layers.albedo[i] = layers.normal[i] = Vec3::Zero();
+        }
+        for (int step = 0; step < 16; ++step) {
+            const std::vector<char> before = full;
+            tbb::parallel_for(0, height, [&](int y) {
+                for (int x = 0; x < width; ++x) {
+                    const size_t i = size_t(y) * size_t(width) + size_t(x);
+                    if (before[i]) continue;
+                    Vec3 sums[3] = {Vec3::Zero(), Vec3::Zero(), Vec3::Zero()};
+                    int found = 0;
+                    for (int v = std::max(y - 1, 0); v <= std::min(y + 1, height - 1); ++v)
+                        for (int u = std::max(x - 1, 0); u <= std::min(x + 1, width - 1); ++u) {
+                            const size_t j = size_t(v) * size_t(width) + size_t(u);
+                            if (!before[j]) continue;
+                            sums[0] += layers.color[j], sums[1] += layers.albedo[j], sums[2] += layers.normal[j];
+                            ++found;
+                        }
+                    if (!found) continue;
+                    layers.color[i] = sums[0] / float(found), layers.albedo[i] = sums[1] / float(found), layers.normal[i] = sums[2] / float(found);
+                    full[i] = 1;
+                }
+            });
+        }
+    }
+
+    std::vector<Vec3> cleanedSimply(std::stop_token stop) const {
         const auto count = float(samples);
         const size_t n = color.size();
         std::vector<Vec3> now(n), next(n), base(n), direction(n);
@@ -823,14 +688,15 @@ struct PathTracer::Impl {
     }
 };
 
-PathTracer::PathTracer(std::shared_ptr<const Geometry> geometry, const OrbitCamera& view, int width, int height, bool transparent)
-    : impl_(std::make_unique<Impl>(*geometry, view, width, height)) {
-    impl_->transparent = transparent;
-}
+PathTracer::PathTracer(std::shared_ptr<const Geometry> geometry, const OrbitCamera& view, int width, int height, bool transparent, RenderDevice device)
+    : impl_(std::make_unique<Impl>(*geometry, view, width, height, transparent, device)) {}
 PathTracer::~PathTracer() = default;
 
 bool PathTracer::addSample(std::stop_token stop) { return impl_->addSample(std::move(stop)); }
 int PathTracer::samples() const { return impl_->samples; }
+bool PathTracer::onGpu() const { return bool(impl_->gpu); }
+const std::string& PathTracer::deviceName() const { return impl_->deviceName; }
+const std::string& PathTracer::gpuProblem() const { return impl_->gpuProblem; }
 
 namespace {
 
@@ -848,7 +714,7 @@ Picture PathTracer::picture(bool denoise, std::stop_token stop) const {
     const Impl& s = *impl_;
     Picture out(s.width, s.height);
     out.depth = s.usual;
-    out.normal.resize(out.color.size());
+    out.normal.assign(out.color.size(), Vec3::Zero());
     if (s.samples == 0) {
         std::fill(out.color.begin(), out.color.end(), Vec4::Ones());
         return out;

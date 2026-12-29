@@ -64,6 +64,7 @@ MainWindow::MainWindow() {
     nodeView_ = new NodeView(editor_, *scene_);
     properties_ = new PropertiesPanel(editor_);
     viewport_ = new Viewport;
+    viewport_->setPaint(&paint_);
     pictureView_ = new PictureView;
     views_ = new QStackedWidget;
     views_->addWidget(viewport_);
@@ -122,10 +123,12 @@ MainWindow::MainWindow() {
     });
     connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
     connect(scene_, &NodeScene::currentChanged, this, [this](int node) {
+        paint_.setNode(node);
         properties_->setNode(node);
         showReport();
         showKeys();
         showHandles();
+        requestCook();  // la máscara solo se enseña mientras se pinta
     });
     connect(pictureView_, &PictureView::handleMoved, this, &MainWindow::moveHandle);
     connect(pictureView_, &PictureView::handleReleased, this, [this] { editor_.endStep(); });
@@ -267,7 +270,8 @@ void MainWindow::buildMenus() {
     add(help, tr("&Controles"), QKeySequence(Qt::Key_F1), [this] {
         QMessageBox::information(this, tr("Controles"), tr(
             "<b>Vista 3D</b><br>Girar: arrastrar · Desplazar: botón central o Mayús + arrastrar<br>"
-            "Acercar: rueda · Encuadrar: F<br><br><b>Imagen</b><br>Mover: arrastrar · Acercar: rueda · Verla entera: Ctrl + F<br>"
+            "Acercar: rueda · Encuadrar: F<br>"
+            "Con un nodo «Pintar» seleccionado: arrastrar pinta, con Ctrl borra, y [ y ] cambian el tamaño. Desde el fondo o con Alt se gira la vista<br><br><b>Imagen</b><br>Mover: arrastrar · Acercar: rueda · Verla entera: Ctrl + F<br>"
             "Puntos de «Recorte a mano» y «Seguir un punto»: arrastrarlos<br>Añadir o quitar un punto del recorte: doble clic<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
             "Conectar: arrastrar de un círculo a otro<br>Desconectar: soltar el cable en el vacío<br>"
             "Mostrar en la vista 3D: el ojo del nodo, doble clic o V<br>"
@@ -276,7 +280,7 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::requestCook(bool force) {
-    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, timeline_->frame(), force);
+    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, timeline_->frame(), force, paint_.hiddenAttribute());
 }
 
 void MainWindow::showKeys() {
@@ -360,6 +364,7 @@ void MainWindow::onCooked(const CookOutput& output) {
         else pictureView_->clear();
     }
     geometry_ = output.mesh ? output.result.geometry : nullptr;
+    paint_.setGeometry(geometry_);
     timeline_->setSimulated(output.result.simulatedTo);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
     if (frameNext_ && !cooking_.busy() && output.mesh && output.mesh->bounds.valid()) {

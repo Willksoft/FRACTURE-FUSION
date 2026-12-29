@@ -134,7 +134,7 @@ namespace {
 /// Recorre los valores con su nombre, para guardarlos y leerlos con el mismo código.
 template <class Settings, class Fn>
 void eachValue(Settings& s, const Fn& fn) {
-    fn("scene_camera", s.camera), fn("scene_target", s.target), fn("scene_fov", s.fov), fn("scene_aperture", s.aperture);
+    fn("scene_camera", s.camera), fn("scene_target", s.target), fn("scene_fov", s.fov), fn("scene_roll", s.roll), fn("scene_aperture", s.aperture);
     fn("scene_sun", s.sun), fn("scene_sun_height", s.sunHeight), fn("scene_sun_turn", s.sunTurn), fn("scene_sun_size", s.sunSize);
     fn("scene_sun_color", s.sunColor), fn("scene_sky", s.sky), fn("scene_sky_color", s.skyColor);
     fn("scene_ground_height", s.groundHeight), fn("scene_ground_color", s.groundColor), fn("scene_exposure", s.exposure);

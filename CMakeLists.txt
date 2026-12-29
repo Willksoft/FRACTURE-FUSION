@@ -105,11 +105,11 @@ endif()
 if(WIN32)
   install(TARGETS ${FF_PROGRAMS} RUNTIME DESTINATION .)
   install(FILES $<TARGET_RUNTIME_DLLS:ffusion-cli> DESTINATION .)
-  install(DIRECTORY examples extensions python DESTINATION . PATTERN __pycache__ EXCLUDE)
+  install(DIRECTORY examples extensions python ia DESTINATION . PATTERN __pycache__ EXCLUDE)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
   include(InstallRequiredSystemLibraries)
 else()
   install(TARGETS ${FF_PROGRAMS} RUNTIME)
-  install(DIRECTORY examples extensions python DESTINATION ${CMAKE_INSTALL_DATADIR}/fracture-fusion
+  install(DIRECTORY examples extensions python ia DESTINATION ${CMAKE_INSTALL_DATADIR}/fracture-fusion
     PATTERN __pycache__ EXCLUDE)
 endif()

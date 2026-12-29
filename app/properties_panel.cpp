@@ -292,7 +292,7 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
     connect(browse, &QPushButton::clicked, this, [this, p, edit] {
         const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text(), p->image)
                                                             : QFileDialog::getOpenFileName(this, text(p->label), edit->text(),
-                                                                                           p->image ? imageFilter() : importFilter());
+                                                                                           p->image ? imageFilter() : p->volume ? volumeFilter() : importFilter());
         if (file.isEmpty()) return;
         change(*p, file.toStdString());
         editor_.endStep();
@@ -382,6 +382,18 @@ void PropertiesPanel::rebuild() {
         addLabel(tr("Nombre"), {});
         layout->addWidget(name);
         for (const ParamSpec& spec : type.params) {
+            if (spec.inView) {
+                auto* clear = new QPushButton(tr("Quitar toda la pintura"));
+                clear->setObjectName(text(spec.name) + ".clear");
+                connect(clear, &QPushButton::clicked, this, [this, p = &spec] {
+                    change(*p, p->defaultValue);
+                    editor_.endStep();
+                });
+                refreshers_.push_back([clear, p = &spec](const Node& n) { clear->setEnabled(n.params.at(p->name) != p->defaultValue); });
+                layout->addSpacing(8);
+                layout->addWidget(clear);
+                continue;
+            }
             if (spec.type != ParamType::Bool) addLabel(text(spec.label), spec.help, &spec);
             else layout->addSpacing(5);
             QWidget* control = makeControl(spec);

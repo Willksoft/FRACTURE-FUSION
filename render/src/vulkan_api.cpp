@@ -18,7 +18,7 @@ void checkVulkan(VkResult result, const char* what) {
     if (result == VK_SUCCESS) return;
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY)
         throw VulkanError(std::string("No hay memoria de vídeo suficiente para ") + what);
-    if (result == VK_ERROR_DEVICE_LOST) throw VulkanError("La tarjeta gráfica ha dejado de responder");
+    if (result == VK_ERROR_DEVICE_LOST) throw VulkanLost("La tarjeta gráfica ha dejado de responder");
     throw VulkanError(std::string("Vulkan ha fallado al ") + what + " (código " + std::to_string(int(result)) + ")");
 }
 

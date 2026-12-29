@@ -60,7 +60,7 @@ private:
 
     std::function<RenderSource()> source_;
     QSpinBox *width_, *height_, *samples_;
-    QCheckBox* denoise_;
+    QCheckBox *denoise_, *gpu_;
     QPushButton *start_, *save_, *animation_;
     QProgressBar* progress_;
     QLabel *picture_, *status_;

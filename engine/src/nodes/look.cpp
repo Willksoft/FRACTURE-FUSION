@@ -60,12 +60,13 @@ void registerLook(Registry& registry) {
     const SceneSettings d;
     registry.add({.id = "scene", .label = "Escena", .category = category::look,
                   .description = "Sol, cielo, suelo y cámara para el render final. Va al final, después de unir los objetos.",
-                  .inputs = {{"Geometría"}},
+                  .inputs = {{"Geometría"}, {"Cámara", true}},
                   .params = {ParamSpec::boolean("use_camera", "Usar esta cámara", false)
-                                 .tip("Si no, el render se hace desde donde estés mirando."),
+                                 .tip("Si no, el render se hace desde donde estés mirando. No hace falta si conectas una cámara, como la de «Seguir cámara»."),
                              ParamSpec::vector("camera", "Posición de la cámara", d.camera, -20, 20),
                              ParamSpec::vector("target", "Mira hacia", d.target, -10, 10),
                              ParamSpec::real("fov", "Campo de visión (grados)", d.fov, 10, 90).limits(1, 170),
+                             ParamSpec::real("roll", "Inclinación (grados)", 0, -45, 45).limits(-360, 360),
                              ParamSpec::real("aperture", "Desenfoque", d.aperture, 0, 0.3).limits(0, 100)
                                  .tip("Desenfoca lo que está más cerca o más lejos del punto al que mira."),
                              ParamSpec::real("sun", "Sol", d.sun, 0, 10).limits(0, 1e5),
@@ -87,6 +88,13 @@ void registerLook(Registry& registry) {
                       s.camera = c.getVec3("camera");
                       s.target = c.getVec3("target");
                       s.fov = real("fov");
+                      s.roll = real("roll");
+                      if (c.hasInput(1)) {
+                          const SceneSettings other = SceneSettings::of(c.input(1));
+                          if (!other.hasCamera) throw CookError("Lo que está conectado en «Cámara» no trae ninguna");
+                          s.hasCamera = true;
+                          s.camera = other.camera, s.target = other.target, s.fov = other.fov, s.roll = other.roll;
+                      }
                       s.aperture = real("aperture");
                       s.sun = real("sun");
                       s.sunHeight = real("sun_height");

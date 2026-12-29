@@ -38,10 +38,15 @@ RenderWindow::RenderWindow(std::function<RenderSource()> source, QWidget* parent
     setWindowTitle(tr("Render final"));
     width_ = number(16, 8192, 960, "width");
     height_ = number(16, 8192, 540, "height");
-    samples_ = number(1, 100000, 64, "samples");
-    samples_->setToolTip(tr("Cuantas más, menos grano y más tiempo"));
-    denoise_ = new QCheckBox(tr("Limpiar el grano"));
+    samples_ = number(1, 100000, 32, "samples");
+    samples_->setToolTip(tr("Cuantas más, menos grano y más tiempo.\nEn un equipo modesto, 8 con «Limpiar con IA» ya dan una buena imagen."));
+    denoise_ = new QCheckBox(tr("Limpiar con IA"));
     denoise_->setChecked(true);
+    denoise_->setToolTip(tr("Quita el grano al terminar. Se calcula en este equipo, sin internet."));
+    gpu_ = new QCheckBox(tr("Usar la tarjeta gráfica"));
+    gpu_->setObjectName("gpu");
+    gpu_->setChecked(true);
+    gpu_->setToolTip(tr("Si no hay ninguna, o la escena no cabe en ella, se usa el procesador"));
     start_ = new QPushButton;
     start_->setObjectName("start");
     save_ = new QPushButton(tr("Guardar imagen…"));
@@ -60,6 +65,8 @@ RenderWindow::RenderWindow(std::function<RenderSource()> source, QWidget* parent
     bar->addWidget(samples_);
     bar->addSpacing(12);
     bar->addWidget(denoise_);
+    bar->addSpacing(12);
+    bar->addWidget(gpu_);
     bar->addStretch();
     bar->addWidget(start_);
     bar->addWidget(save_);
@@ -86,7 +93,7 @@ RenderWindow::~RenderWindow() { closing_.request_stop(); }  // después se detie
 void RenderWindow::refresh() {
     start_->setText(running_ ? tr("Parar") : tr("Renderizar"));
     for (QWidget* w : {static_cast<QWidget*>(width_), static_cast<QWidget*>(height_), static_cast<QWidget*>(samples_),
-                       static_cast<QWidget*>(denoise_), static_cast<QWidget*>(animation_)})
+                       static_cast<QWidget*>(denoise_), static_cast<QWidget*>(gpu_), static_cast<QWidget*>(animation_)})
         w->setEnabled(!running_);
     save_->setEnabled(!image_.isNull());
 }
@@ -136,13 +143,14 @@ void RenderWindow::start() {
     }
     const int w = width_->value(), h = height_->value(), samples = samples_->value();
     const bool denoise = denoise_->isChecked();
+    const RenderDevice device = gpu_->isChecked() ? RenderDevice::Auto : RenderDevice::Cpu;
     progress_->setRange(0, samples);
     progress_->setValue(0);
     status_->setText(tr("Preparando…"));
-    launch([this, s, w, h, samples, denoise](std::stop_token stop, std::stop_token closing) {
+    launch([this, s, w, h, samples, denoise, device](std::stop_token stop, std::stop_token closing) {
         QElapsedTimer total, sinceShown;
         total.start();
-        PathTracer tracer(s.geometry, s.camera, w, h);
+        PathTracer tracer(s.geometry, s.camera, w, h, false, device);
         while (tracer.samples() < samples && tracer.addSample(stop)) {
             const int done = tracer.samples();
             post([this, done, samples] {
@@ -158,9 +166,10 @@ void RenderWindow::start() {
         std::shared_ptr<const Image> last;
         if (done > 0) last = std::make_shared<Image>(tracer.image(denoise, closing));
         if (closing.stop_requested()) last.reset();
-        post([this, last, done, samples, seconds = double(total.elapsed()) / 1000] {
+        post([this, last, done, samples, seconds = double(total.elapsed()) / 1000, where = QString::fromStdString(tracer.deviceName()), problem = QString::fromStdString(tracer.gpuProblem())] {
             if (last) showImage(*last);
-            finish(done < samples ? tr("Parado en la muestra %1").arg(done) : tr("Terminado en %L1 s").arg(seconds, 0, 'f', 1), false);
+            finish(done < samples ? tr("Parado en la muestra %1").arg(done) : tr("Terminado en %L1 s · %2").arg(seconds, 0, 'f', 1).arg(where), false);
+            status_->setToolTip(problem);
         });
     });
 }
@@ -171,10 +180,11 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
     if (s.node == kNoNode) return finish(tr("No se está mostrando ningún nodo."), true);
     const int w = width_->value(), h = height_->value(), samples = samples_->value();
     const bool denoise = denoise_->isChecked();
+    const RenderDevice device = gpu_->isChecked() ? RenderDevice::Auto : RenderDevice::Cpu;
     progress_->setRange(0, (last - first + 1) * samples);
     progress_->setValue(0);
     status_->setText(tr("Preparando…"));
-    launch([this, s, file, first, last, w, h, samples, denoise](std::stop_token stop, std::stop_token) {
+    launch([this, s, file, first, last, w, h, samples, denoise, device](std::stop_token stop, std::stop_token) {
         Cooker cooker;
         SequenceWriter writer(file, first, last, s.graph.timeline().fps);
         for (int frame = first; frame <= last; ++frame) {
@@ -192,7 +202,7 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
                     status_->setText(tr("Fotograma %1 de %2").arg(frame).arg(last));
                 });
             } else if (!result.cancelled) {
-                PathTracer tracer(result.geometry, s.camera, w, h);
+                PathTracer tracer(result.geometry, s.camera, w, h, false, device);
                 while (tracer.samples() < samples && tracer.addSample(stop)) {
                     const int done = (frame - first) * samples + tracer.samples();
                     post([this, done, frame, last] {
@@ -244,7 +254,7 @@ void RenderWindow::askAnimation() {
     auto* form = new QFormLayout(&dialog);
     form->addRow(tr("Desde el fotograma"), first);
     form->addRow(tr("Hasta el fotograma"), last);
-    form->addRow(new QLabel(tr("Se guarda un vídeo AVI, o una imagen PNG numerada por fotograma.")));
+    form->addRow(new QLabel(tr("Se guarda un vídeo AVI o MP4, o una imagen PNG numerada por fotograma.")));
     auto* buttons = new QDialogButtonBox;
     buttons->addButton(tr("Elegir archivo…"), QDialogButtonBox::AcceptRole);
     buttons->addButton(tr("Cancelar"), QDialogButtonBox::RejectRole);
@@ -254,7 +264,7 @@ void RenderWindow::askAnimation() {
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
     QString chosen;
-    QString file = QFileDialog::getSaveFileName(this, tr("Guardar animación"), {}, tr("Vídeo AVI (*.avi);;Imágenes PNG numeradas (*.png)"), &chosen);
+    QString file = QFileDialog::getSaveFileName(this, tr("Guardar animación"), {}, tr("Vídeo AVI (*.avi);;Vídeo MP4, necesita ffmpeg (*.mp4);;Imágenes PNG numeradas (*.png)"), &chosen);
     file = withSuffix(this, file, suffixOf(chosen));
     if (!file.isEmpty()) startAnimation(fromUtf8(file.toStdString()), first->value(), last->value());
 }

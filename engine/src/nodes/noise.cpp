@@ -18,6 +18,7 @@ Geometry displace(CookContext& c) {
         throw CookError("Los puntos sueltos no tienen normal. Usa la dirección «Cualquiera»");
 
     const auto normals = alongNormal ? pointNormals(g) : std::vector<Vec3>{};
+    const std::vector<float> mask = maskOf(c, g);
     auto& points = g.editPositions();
     parallelFor(points.size(), 2048, [&](size_t i) {
         if (i % 2048 == 0) c.checkCancelled();
@@ -27,7 +28,7 @@ Geometry displace(CookContext& c) {
             push = normals[i].cast<double>() * fractalNoise(at, octaves, seed);
         else
             for (int k = 0; k < 3; ++k) push[k] = fractalNoise(at, octaves, seed * 3 + uint64_t(k) + 1);
-        points[i] = (p + amplitude * push).cast<float>();
+        points[i] = (p + (mask.empty() ? amplitude : amplitude * double(mask[i])) * push).cast<float>();
     });
     return g;
 }
@@ -43,7 +44,7 @@ void registerNoise(Registry& registry) {
                              ParamSpec::integer("seed", "Semilla", 1, 0, 100).limits(0, 1e9),
                              ParamSpec::choice("direction", "Dirección",
                                                {{"normal", "Hacia fuera"}, {"any", "Cualquiera"}}),
-                             ParamSpec::vector("offset", "Desplazar ruido", Vec3(0, 0, 0), -10, 10)},
+                             ParamSpec::vector("offset", "Desplazar ruido", Vec3(0, 0, 0), -10, 10), maskedParam()},
                   .cook = displace, .externalKey = {}});
 }
 

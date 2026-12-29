@@ -16,25 +16,30 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 
 ## Qué hace
 
-- **Modelar:** formas básicas, extruir, doblar, subdividir, remallar, reducir, repetir, reflejar, ruido y combinar formas (unir, restar, intersecar).
+- **Modelar:** formas básicas, extruir, doblar, subdividir, remallar, reducir, repetir, reflejar, ruido, combinar formas (unir, restar, intersecar) y pintar con pincel color, relieve o máscaras.
 - **Terrenos y plantas:** terreno con erosión, curvas, barrido, hierba, pelo y árboles.
 - **Destruir:** fractura Voronoi y separar piezas.
 - **Simular:** cuerpos rígidos, telas, cuerpos blandos, partículas, humo y fuego, y líquidos en los que flotan los objetos.
 - **Animar:** línea de tiempo y fotogramas clave en cualquier valor numérico.
-- **Personajes:** abre los de archivos GLTF y FBX con sus huesos, gestos y materiales, y mueve cualquier malla con huesos propios: girarlos o llevar la punta a un lugar.
+- **Personajes:** abre los de archivos GLTF y FBX con sus huesos, gestos y materiales, y mueve cualquier malla con huesos propios: girarlos o llevar la punta a un lugar. Los pesos se pueden pintar.
 - **Aspecto:** materiales (metal, vidrio, luz propia), texturas de color, rugosidad y relieve, mapas de normales, sol, cielo y cámara.
-- **Render final:** trazado de caminos con el procesador, imagen a imagen o animación.
-- **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, recorte a mano animado, seguimiento de puntos en vídeo, estabilizar, texto y secuencias.
+- **Render final:** trazado de caminos con la tarjeta gráfica o, si no la hay, con el procesador, imagen a imagen o animación.
+- **IA en el propio equipo, sin internet:** limpiar el grano de los renders, quitar el fondo, sacar la profundidad de una foto, convertirla en relieve 3D y ampliar imágenes.
+- **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, recorte a mano animado, seguimiento de puntos y de cámara 3D en vídeo, estabilizar, texto y secuencias.
 - **Programar:** nodo de expresiones, rápido y sin permisos; nodo con código Python, nodos propios en archivos `.py` y proyectos desde un programa.
-- **Archivos:** lee OBJ, STL, PLY, GLB, GLTF y FBX; guarda OBJ, STL, PLY, GLB y USD (`.usda`), y el humo y el fuego en VDB. La animación va entera en un archivo USD, o en uno por fotograma en los demás. Imágenes en PNG, JPG, HDR y EXR, este con distancia y normales, y vídeo AVI.
+- **Archivos:** lee OBJ, STL, PLY, GLB, GLTF, FBX, USD y Alembic, y volúmenes VDB; guarda OBJ, STL, PLY, GLB, USD (`.usda`) y Alembic, y el humo y el fuego en VDB. La animación va entera en un archivo USD o Alembic, o en uno por fotograma en los demás. Imágenes en PNG, JPG, HDR y EXR, este con distancia y normales. Vídeo AVI y, con [ffmpeg](https://ffmpeg.org) instalado, MP4, MOV, MKV y WEBM.
 
 Limitaciones actuales:
 
-- Las simulaciones, el render final y la composición usan el procesador, no la tarjeta gráfica.
-- El esqueleto de un archivo no se puede retocar, solo reproducir; los huesos propios reparten la piel por cercanía, sin pintar pesos.
-- No lee USD, Alembic ni VDB. El USD es de texto: una animación larga con mucho detalle ocupa cientos de MB.
+- Las simulaciones, la composición y la IA usan el procesador, no la tarjeta gráfica.
+- El render con tarjeta gráfica solo se ha probado con una simulada. Si falla o la escena no cabe en ella, sigue el procesador.
+- El esqueleto de un archivo no se puede retocar, solo reproducir.
+- El USD se guarda como texto: una animación larga con mucho detalle ocupa cientos de MB. En Alembic ocupa mucho menos.
+- De un VDB lee humo y fuego, no superficies.
 - El relieve por altura no se guarda en GLB ni en USD; los mapas de normales, sí.
-- El vídeo es AVI (Motion JPEG), sin sonido y de hasta 2 GB. Un MP4 hay que convertirlo antes: `ffmpeg -i toma.mp4 -c:v mjpeg -q:v 2 toma.avi`. El seguimiento es de uno o dos puntos, no de cámara 3D.
+- El vídeo se guarda sin sonido, y el AVI, hasta 2 GB.
+- La IA de profundidad sabe qué está delante de qué, pero no cuántos metros hay, y el relieve solo tiene lo que se ve en la foto.
+- Al seguir la cámara de un vídeo no se corrige la distorsión de la lente ni se admite zoom, y los objetos añadidos no dejan sombra sobre él.
 - En Python no se pueden escribir simulaciones que dependan del fotograma anterior.
 
 ## Uso
@@ -69,6 +74,33 @@ ffusion-cli render examples/composicion.ffp -o composicion.png
 «Material» lleva las imágenes y «Proyectar textura» decide cómo se colocan. Se proyectan antes de
 romper o animar el objeto: desde ahí acompañan a cada trozo.
 
+## En un equipo modesto
+
+En el render final (`F12`), deja marcado *Limpiar con IA* y baja las muestras a 8. Con las mismas
+muestras, el error frente a la imagen final baja entre un 15 y un 30 % respecto a la limpieza sencilla
+de antes, medido en dos ejemplos. Añade unos segundos por imagen.
+
+![4 muestras: sin limpiar y limpiada con IA](docs/images/ia-render.jpg)
+
+## IA
+
+Los modelos son de pesos abiertos, van con el programa (22 MB) y se calculan en el procesador. No se
+envía nada a ningún sitio. Sus autores y licencias están en [`ia/LICENCIAS.txt`](ia/LICENCIAS.txt).
+
+| Nodo | Para qué |
+|---|---|
+| Quitar fondo (IA) | Recorta el objeto o la persona principal, o entrega su máscara |
+| Profundidad (IA) | Da distancia a una foto, para ponerle niebla, cambiar el foco o componer dentro de ella |
+| Foto a relieve 3D | Convierte en malla con color una imagen con distancia, para mover un poco la cámara |
+| Ampliar (IA) | Agranda 2 o 4 veces con los bordes nítidos |
+
+![Una foto: con el fondo quitado, su profundidad, con niebla y en relieve](docs/images/ia-fotos.jpg)
+
+## Pintar
+
+Añade «Pintar» detrás del objeto y arrastra sobre él en la vista 3D. Se puede pintar color, relieve
+o una máscara, que otros nodos usan para actuar solo ahí.
+
 ## Componer imágenes
 
 «Renderizar escena» convierte la escena en una imagen, y los nodos de *Composición* la retocan. Los
@@ -76,14 +108,20 @@ que tienen una entrada «Máscara» solo actúan donde la máscara es clara. Con
 puede poner otro cielo detrás, y «Enfoque por distancia» cambia el foco sin repetir el render.
 Mientras se trabaja conviene un tamaño pequeño y pocas muestras; se suben para la imagen final.
 
-**Vídeo.** «Leer imagen» abre también un AVI, un fotograma cada vez. Para guardar el resultado como vídeo, usa
-*Archivo → Exportar la animación…* o el botón *Animación…* del render final, y elige AVI.
+**Vídeo.** «Leer imagen» abre también un vídeo, un fotograma cada vez. Para guardar el resultado como vídeo, usa
+*Archivo → Exportar la animación…* o el botón *Animación…* del render final, y elige AVI o MP4.
 
 **Recorte a mano.** Con el nodo seleccionado, sus puntos se arrastran sobre la imagen. Doble clic añade
 uno, o quita el que esté debajo. Para ver lo que queda fuera, muestra el nodo anterior con su ojo. Con *Cambia con el tiempo*, la forma se guarda en el fotograma actual.
 
 **Seguir un punto.** En el fotograma 1, arrastra el punto hasta algo con contraste y reproduce. Después,
 elige si se mueve otra imagen con él o si el vídeo se queda quieto. Con dos puntos sigue también el giro y el tamaño.
+
+**Seguir la cámara.** «Seguir cámara» averigua cómo se movía la cámara de un vídeo. Conéctalo a la segunda
+entrada de «Escena», junto con tus objetos; quita el suelo, usa *Fondo transparente* en «Renderizar escena» y
+ponlo encima del vídeo con «Componer». Los puntos que dibuja muestran dónde está cada cosa.
+
+![Una bola dorada añadida a un vídeo en el que la cámara gira](docs/images/camara.jpg)
 
 ## Personajes
 
@@ -175,6 +213,7 @@ con `FF_REQUIRE_VULKAN=1` fallan en lugar de omitirse. `FF_REQUIRE_PYTHON=1` hac
 | `cli/` | Línea de comandos. |
 | `tests/` | Pruebas. |
 | `extensions/`, `python/` | Ejemplo de nodo en Python y módulo `ffusion`. |
+| `ia/`, `tools/` | Modelos de IA y el programa que los convierte. |
 | `docs/superpowers/` | Diseño y plan. |
 
 ### Añadir un nodo

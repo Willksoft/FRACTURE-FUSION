@@ -12,6 +12,7 @@
 #include <tbb/global_control.h>
 
 #include <cmath>
+#include <limits>
 #include <thread>
 
 using namespace ff;
@@ -418,4 +419,36 @@ TEST_CASE("La distancia de un píxel del borde es la de lo que más ocupa") {
     CHECK(faint > 0);
     CHECK(strong > 100);
     CHECK(shot(59).depth[59 * 29 + 29] == Approx(4.5).margin(0.02));
+}
+
+TEST_CASE("render final: la pintura tapa el material y se mezcla con luz lineal", "[path]") {
+    // Un panel que solo da su propia luz enseña su color tal cual.
+    SceneSettings s = plainSky();
+    s.sky = 0;
+    s.camera = Vec3(0, 2, 0.001f);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 10;
+    const Vec3 base(0.2f, 0.6f, 0.9f), over(0.9f, 0.3f, 0.1f);
+    const auto panel = [&](const Vec3& color) { return shape("grid", {{"size_x", 2.0}, {"size_z", 2.0}}, {color, 1, 0, 1, 0}); };
+    const auto look = [&](const Geometry& g) {
+        const Image im = render(g, s, 4);
+        return Vec3(float(level(im, 8, 8, 24, 24, 0)), float(level(im, 8, 8, 24, 24, 1)), float(level(im, 8, 8, 24, 24, 2)));
+    };
+    const auto paint = [&](float amount, const Vec3& color) {
+        Geometry g = panel(base);
+        g.points.edit<Vec3>(attr::paint).assign(g.pointCount(), Vec3(color * amount));
+        g.points.edit<float>(attr::paintAmount).assign(g.pointCount(), amount);
+        return g;
+    };
+    const auto same = [](const Vec3& a, const Vec3& b) { return (a - b).cwiseAbs().maxCoeff() < 1.5f; };
+    CHECK(same(look(paint(1, over)), look(panel(over))));
+    for (const float amount : {0.25f, 0.5f})
+        CHECK(same(look(paint(amount, over)), look(panel(toDisplay(toLinear(base) * (1 - amount) + toLinear(over) * amount)))));
+    const Vec3 plain = look(panel(base));
+    CHECK(look(paint(0, over)) == plain);
+    CHECK(look(paint(std::nanf(""), over)) == plain);
+    Geometry half = paint(1, over);
+    half.points.remove(attr::paint);
+    CHECK(look(half) == plain);
+    CHECK(look(paint(1, Vec3(std::numeric_limits<float>::infinity(), 0, 0))).x() < 30);
 }

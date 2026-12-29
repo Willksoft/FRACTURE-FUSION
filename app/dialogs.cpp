@@ -18,20 +18,22 @@ QString withSuffix(QWidget* parent, const QString& file, const QString& suffix) 
 }
 
 QString importFilter() {
-    return QObject::tr("Mallas (*.obj *.stl *.ply *.glb *.gltf *.fbx);;Todos los archivos (*)");
+    return QObject::tr("Mallas (*.obj *.stl *.ply *.glb *.gltf *.fbx *.usd *.usda *.usdc *.usdz *.abc);;Todos los archivos (*)");
 }
+
+QString volumeFilter() { return QObject::tr("Humo VDB (*.vdb);;Todos los archivos (*)"); }
 
 QString exportFilter() {
     return QObject::tr("OBJ, para casi cualquier programa (*.obj);;GLB, con las texturas dentro (*.glb);;"
-                       "STL, para impresión 3D (*.stl);;PLY, con colores (*.ply);;USD, para programas de cine, con la animación en un solo archivo (*.usda);;VDB, para humo y fuego (*.vdb)");
+                       "STL, para impresión 3D (*.stl);;PLY, con colores (*.ply);;USD, para programas de cine, con la animación en un solo archivo (*.usda);;Alembic, animación ya calculada para otros programas (*.abc);;VDB, para humo y fuego (*.vdb)");
 }
 
 QString imageFilter() {
-    return QObject::tr("Imágenes (*.png *.jpg *.jpeg *.tga *.bmp *.hdr *.exr);;Vídeo AVI (*.avi);;Todos los archivos (*)");
+    return QObject::tr("Imágenes (*.png *.jpg *.jpeg *.tga *.bmp *.hdr *.exr);;Vídeos (*.avi *.mp4 *.mov *.m4v *.mkv *.webm);;Todos los archivos (*)");
 }
 
 QString imageExportFilter() {
-    return QObject::tr("PNG, con transparencia (*.png);;JPG, más pequeño (*.jpg);;HDR, con toda la luz (*.hdr);;EXR, con luz, distancia y normales (*.exr);;AVI, un vídeo con toda la animación (*.avi)");
+    return QObject::tr("PNG, con transparencia (*.png);;JPG, más pequeño (*.jpg);;HDR, con toda la luz (*.hdr);;EXR, con luz, distancia y normales (*.exr);;AVI, un vídeo con toda la animación (*.avi);;MP4, para compartir; necesita ffmpeg (*.mp4)");
 }
 
 QString suffixOf(const QString& filter) {

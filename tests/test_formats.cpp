@@ -65,8 +65,10 @@ TEST_CASE("formatos: la extensión no distingue mayúsculas y una desconocida se
     saveMesh(unitCube(), dir.path / "a.STL");
     CHECK(loadMesh(dir.path / "a.STL").pointCount() == 8);
     CHECK_THROWS_MATCHES(saveMesh(unitCube(), dir.path / "a.fbx"), CookError, MessageMatches(ContainsSubstring("fbx")));
+    dir.write("b.max", "x");
+    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.max"), CookError, MessageMatches(ContainsSubstring("OBJ")));
     dir.write("b.abc", "x");
-    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.abc"), CookError, MessageMatches(ContainsSubstring("OBJ")));
+    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.abc"), CookError, MessageMatches(ContainsSubstring("Importar Alembic")));
 }
 
 TEST_CASE("formatos: OBJ y GLB conservan materiales y texturas", "[formats]") {

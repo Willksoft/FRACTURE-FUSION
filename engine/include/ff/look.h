@@ -59,6 +59,7 @@ struct SceneSettings {
     bool hasCamera = false;
     Vec3 camera = Vec3(5, 3, 8), target = Vec3(0, 1, 0);
     float fov = 35;      ///< Campo de visión vertical, en grados.
+    float roll = 0;      ///< Inclinación hacia un lado, en grados. Positiva: la cámara gira hacia su derecha.
     float aperture = 0;  ///< Radio de la lente en metros; más, más desenfoque.
     float sun = 3, sunHeight = 40, sunTurn = -50, sunSize = 2;  ///< Ángulos en grados.
     Vec3 sunColor = Vec3(1, 0.94f, 0.85f);

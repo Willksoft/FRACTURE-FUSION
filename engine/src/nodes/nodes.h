@@ -37,6 +37,11 @@ void registerTerrain(Registry& registry);
 void registerSoft(Registry& registry);
 void registerCharacter(Registry& registry);
 void registerBones(Registry& registry);
+void registerVolumes(Registry& registry);
+void registerAlembic(Registry& registry);
+void registerAi(Registry& registry);
+void registerPaint(Registry& registry);
+void registerCameraTrack(Registry& registry);
 void registerExpression(Registry& registry);
 
 /// Fecha y tamaño de los archivos de esos parámetros: si cambian, hay que volver a leerlos.
@@ -44,10 +49,22 @@ uint64_t filesKey(const CookContext& context, std::initializer_list<std::string_
 /// Fecha y tamaño de un archivo, resumidos.
 uint64_t stampOf(const std::filesystem::path& path);
 
+/// Archivo de una secuencia: cambia por el fotograma el último número del nombre.
+std::filesystem::path sequenceFile(const std::filesystem::path& path, int frame);
+/// Resume las fechas de todos los archivos de la secuencia: al calcular la clave
+/// de un nodo no se sabe qué fotograma se pedirá.
+uint64_t sequenceStamp(const std::filesystem::path& path);
+
 /// Anota los archivos que se han leído para una malla: ella misma, sus materiales y sus imágenes.
 void rememberFiles(const std::filesystem::path& mesh, std::vector<std::filesystem::path> files);
 /// Cambia si cambia la malla del parámetro `path` o algo de lo que se leyó con ella.
 uint64_t meshKey(const CookContext& context);
+
+/// Interruptor «Solo donde está pintado» de los nodos que entienden la máscara.
+ParamSpec maskedParam();
+/// Máscara de cada punto, de 0 a 1, o vacía si el interruptor está apagado.
+/// Lanza CookError si se pide y la malla no la trae.
+std::vector<float> maskOf(const CookContext& context, const Geometry& geometry);
 
 /// Pieza de cada punto: las de la fractura o, si no las hay, las partes sueltas de la malla.
 std::vector<int32_t> pieceOfPoint(const Geometry& geometry, int32_t& count);

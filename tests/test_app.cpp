@@ -267,7 +267,7 @@ private Q_SLOTS:
             const Node before = *graph().find(id);
             scene().select({id});
             for (const ParamSpec& p : type->params)
-                QVERIFY2(window->properties().findChild<QWidget*>(QString::fromStdString(p.name)), p.name.c_str());
+                QVERIFY2(window->properties().findChild<QWidget*>(QString::fromStdString(p.inView ? p.name + ".clear" : p.name)), p.name.c_str());
             QVERIFY(*graph().find(id) == before);  // mirar un nodo no lo cambia
         }
     }
@@ -598,6 +598,63 @@ private Q_SLOTS:
         window->editor().edit("borrar", [&](Graph& g) { g.removeNode(color); });
         QVERIFY(settled());
         QTRY_VERIFY(!view.isVisible());
+    }
+    void elPincelPintaSobreLaMalla() {
+        NodeId paint = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId sheet = g.addNode("grid");
+            g.setParam(sheet, "columns", 40);
+            g.setParam(sheet, "rows", 40);
+            paint = g.addNode("paint");
+            g.connect(sheet, paint, 0);
+            g.setDisplayNode(paint);
+        });
+        QVERIFY(settled());
+        PaintTool& brush = window->paint();
+        const auto down = [](float x, float z) { return Ray{Vec3(x, 5, z), Vec3(0, -1, 0)}; };
+        const auto strokes = [&] { return parseStrokes(std::get<std::string>(graph().find(paint)->params.at("strokes"))); };
+        QVERIFY(!brush.press(down(0, 0), false));  // no está seleccionado
+        scene().select({paint});
+        QVERIFY(settled());
+        QVERIFY(!brush.press(down(9, 9), false));  // fuera de la malla se gira la vista
+        QVERIFY(std::abs(*brush.apparentSize(down(0, 0)) - 0.15f / 5) < 1e-4f);
+
+        // Un recorrido que se sale y vuelve son dos, y se deshacen juntos.
+        QVERIFY(brush.press(down(1.5f, 0), false));
+        brush.drag(down(1.9f, 0));
+        brush.drag(down(3, 0));
+        brush.drag(down(1.9f, 1));
+        brush.release();
+        QCOMPARE(strokes().size(), size_t(2));
+        QVERIFY(strokes()[0].dabs.size() > 3);
+        QVERIFY(settled());
+        QVERIFY(brush.press(down(0, 0), true));
+        brush.release();
+        QCOMPARE(strokes().size(), size_t(3));
+        QVERIFY(strokes()[2].erase);
+        window->editor().undo();
+        window->editor().undo();
+        QVERIFY(strokes().empty());
+        window->editor().redo();
+        QCOMPARE(strokes().size(), size_t(2));
+
+        // La máscara se enseña solo mientras se pinta.
+        window->editor().edit("máscara", [&](Graph& g) { g.setParam(paint, "kind", std::string("mask")); });
+        QVERIFY(settled());
+        QCOMPARE(brush.hiddenAttribute(), std::string("mask"));
+        const double before = std::get<double>(graph().find(paint)->params.at("radius"));
+        brush.scale(2);
+        QCOMPARE(std::get<double>(graph().find(paint)->params.at("radius")), before * 2);
+        control<QPushButton>("strokes.clear")->click();
+        QVERIFY(strokes().empty());
+        QVERIFY(!control<QPushButton>("strokes.clear")->isEnabled());
+        scene().select({});
+        QVERIFY(brush.hiddenAttribute().empty());
+
+        // El rayo del centro de la vista va hacia donde mira la cámara.
+        Viewport& view = window->viewport();
+        const Ray ray = view.rayAt(QPointF(view.width() / 2.0, view.height() / 2.0));
+        QVERIFY((ray.origin + ray.direction * view.camera().distance - view.camera().target).norm() < 1e-2f * view.camera().distance);
     }
     void losPuntosDelRecorteSeArrastranSobreLaImagen() {
         NodeId roto = 0;

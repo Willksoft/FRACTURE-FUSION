@@ -32,9 +32,10 @@ public:
     ~CookController() override;
 
     /// Pide calcular un nodo. Si llegan varias peticiones, solo cuenta la última.
+    /// `mask`: atributo que se enseña con colores en lugar del material.
     /// No hace nada si el cambio no afecta al resultado, salvo con `force`.
     void request(const Graph& graph, NodeId node, const std::filesystem::path& baseDir, ColorMode color,
-                 int frame = 1, bool force = false);
+                 int frame = 1, bool force = false, const std::string& mask = {});
     /// Calcula un nodo y lo guarda, como malla o como imagen. No se cancela con otras peticiones.
     /// Con varios fotogramas, guarda un archivo numerado por cada uno.
     void exportMesh(const Graph& graph, NodeId node, const std::filesystem::path& baseDir,
@@ -57,6 +58,7 @@ private:
         ColorMode color = ColorMode::Material;
         std::filesystem::path exportFile;  ///< Vacía si solo es para mostrar.
         int frame = 1, lastFrame = 1;
+        std::string mask;
     };
     void run(std::stop_token quit);
     void work(const Job& job, std::stop_token stop);
