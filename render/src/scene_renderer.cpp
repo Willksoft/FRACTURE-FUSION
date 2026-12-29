@@ -374,6 +374,12 @@ void SceneRenderer::setMesh(const RenderMesh& mesh) {
     s.setVolumes(mesh.volumes);
 }
 
+ViewArea viewArea(float width, float height, const ViewOptions& options) {
+    if (options.aspect <= 0) return {0, 0, width, height};
+    const float w = std::max(1.f, std::floor(std::min(width, height * options.aspect))), h = std::max(1.f, std::floor(w / options.aspect));
+    return {std::floor((width - w) / 2), std::floor((height - h) / 2), w, h};
+}
+
 void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCamera& camera, const ViewOptions& options) {
     Impl& s = *impl_;
     const auto& vk = s.device.api;
@@ -383,7 +389,8 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
     vk.vkCmdSetScissor(cmd, 0, 1, &scissor);
 
     const Mat4 view = camera.view();
-    const Mat4 viewProjection = camera.projection(float(extent.width) / float(extent.height)) * view;
+    const ViewArea area = viewArea(viewport.width, viewport.height, options);
+    const Mat4 viewProjection = camera.projection(area.width / area.height) * view;
     const Vec3 eye = camera.position();
     PushConstants push{};
     std::copy(viewProjection.data(), viewProjection.data() + 16, push.viewProjection);  // Eigen también guarda por columnas
@@ -392,7 +399,7 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
         push.cameraRight[k] = view(0, k);
         push.cameraUp[k] = view(1, k);
     }
-    push.cameraPosition[3] = std::abs(camera.projection(1)(1, 1)) * float(extent.height) / 2;
+    push.cameraPosition[3] = std::abs(camera.projection(1)(1, 1)) * area.height / 2;
     push.cameraRight[3] = s.pointSize;
     const auto draw = [&](VkPipeline pipeline, VkBuffer buffer, uint32_t count, uint32_t first, float pull) {
         push.cameraUp[3] = pull;
@@ -406,6 +413,10 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
     };
 
     draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
+    const VkViewport picture{area.x, area.y, area.width, area.height, 0, 1};
+    const VkRect2D cut{{int32_t(area.x), int32_t(area.y)}, {uint32_t(area.width), uint32_t(area.height)}};
+    vk.vkCmdSetViewport(cmd, 0, 1, &picture);
+    vk.vkCmdSetScissor(cmd, 0, 1, &cut);
     vk.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &s.imageSet, 0, nullptr);
     if (s.triangleVertices) draw(s.mesh, s.meshBuffer.buffer, s.triangleVertices, 0, 0);
     if (s.pointVertices)

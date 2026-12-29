@@ -2,6 +2,7 @@
 
 #include "dialogs.h"
 #include "ff/files.h"
+#include "ff/look.h"
 #include "ff/project_io.h"
 #include "ff/script.h"
 #include "picture_view.h"
@@ -27,6 +28,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -88,6 +90,8 @@ MainWindow::MainWindow() {
     main->addWidget(left);
     studio_ = new StudioPanel(editor_);
     side_ = new QTabWidget;
+    side_->setDocumentMode(true);
+    side_->tabBar()->setDrawBase(false);
     side_->addTab(lower, tr("Nodos"));
     side_->addTab(studio_, tr("Estudio"));
     main->addWidget(side_);
@@ -147,10 +151,12 @@ MainWindow::MainWindow() {
     connect(studio_, &StudioPanel::filmReady, this, [this](const Graph& film) {
         if (!confirmDiscard()) return;
         editor_.reset(film, {});
+        through_->setChecked(true);
     });
     connect(studio_, &StudioPanel::frameWanted, this, [this](int frame) {
         timeline_->setPlaying(false);
         timeline_->setFrame(frame);
+        through_->setChecked(true);
     });
     connect(studio_, &StudioPanel::sceneChanged, this, [this] { frameNext_ = true; });
     timeline_->waiting = [this] { return cooking_.busy(); };
@@ -268,9 +274,13 @@ void MainWindow::buildMenus() {
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
     add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] {
         if (views_->currentWidget() == pictureView_) pictureView_->fit();
-        else viewport_->frame();
+        else through_->setChecked(false), viewport_->frame();
     });
     add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
+    through_ = add(view, tr("Ver por la &cámara de la escena"), QKeySequence(Qt::Key_F6), [] {});
+    through_->setCheckable(true);
+    connect(through_, &QAction::toggled, viewport_, &Viewport::lookThrough);
+    connect(viewport_, &Viewport::leftCamera, through_, [this] { through_->setChecked(false); });
     view->addSeparator();
     const auto toggle = [&](const QString& label, const QKeySequence& key, bool on, auto fn) {
         add(view, label, key, fn)->setCheckable(true);
@@ -376,6 +386,7 @@ void MainWindow::onCooked(const CookOutput& output) {
         views_->setCurrentWidget(pictureView_);
     } else {
         viewport_->setMesh(output.mesh);
+        if (output.mesh) viewport_->setSceneCamera(OrbitCamera::of(SceneSettings::of(*output.result.geometry)));
         // Mientras se corrige un error se sigue en la misma vista.
         if (output.mesh || output.node == kNoNode) views_->setCurrentWidget(viewport_);
         else pictureView_->clear();

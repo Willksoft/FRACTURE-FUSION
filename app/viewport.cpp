@@ -56,7 +56,7 @@ protected:
         const QPointF d = e->position() - last_;
         last_ = e->position();
         const auto dx = float(d.x() / std::max(height(), 1)), dy = float(d.y() / std::max(height(), 1));
-        OrbitCamera& camera = owner_.camera_;
+        OrbitCamera& camera = owner_.freeCamera();
         const bool shift = e->modifiers() & Qt::ShiftModifier;
         if ((e->buttons() & Qt::MiddleButton) || ((e->buttons() & Qt::LeftButton) && shift)) camera.pan(-dx, dy);
         else if (e->buttons() & Qt::LeftButton) camera.orbit(-dx * 5, dy * 5);
@@ -65,11 +65,11 @@ protected:
         requestUpdate();
     }
     void wheelEvent(QWheelEvent* e) override {
-        owner_.camera_.dolly(float(std::pow(0.999, e->angleDelta().y())));
+        owner_.freeCamera().dolly(float(std::pow(0.999, e->angleDelta().y())));
         requestUpdate();
     }
     void keyPressEvent(QKeyEvent* e) override {
-        if (e->key() == Qt::Key_F) owner_.frame();
+        if (e->key() == Qt::Key_F) owner_.freeCamera(), owner_.frame();
         else if (owner_.paint_ && owner_.paint_->ready() && (e->text() == "[" || e->text() == "]")) {
             owner_.paint_->scale(e->text() == "[" ? 1 / 1.2 : 1.2);
             showBrush(mapFromGlobal(QCursor::pos()));
@@ -82,7 +82,7 @@ private:
     void showBrush(const QPointF& at) {
         const auto size = owner_.paint_ ? owner_.paint_->apparentSize(owner_.rayAt(at)) : std::nullopt;
         // Windows no admite punteros muy grandes.
-        const int side = size ? std::clamp(int(std::lround(*size / std::tan(owner_.camera_.fov / 2) * float(height()))), 6, 250) : 0;
+        const int side = size ? std::clamp(int(std::lround(*size / std::tan(owner_.camera().fov / 2) * float(height()))), 6, 250) : 0;
         if (side == brush_) return;
         brush_ = side;
         if (!side) return unsetCursor();
@@ -191,7 +191,7 @@ QVulkanWindowRenderer* VulkanView::createRenderer() {
     });
     renderer->mesh = [this] { return owner_.mesh_.get(); };
     renderer->draw = [this](VkCommandBuffer cmd, VkExtent2D extent, SceneRenderer& scene) {
-        scene.record(cmd, extent, owner_.camera_, owner_.options_);
+        scene.record(cmd, extent, owner_.camera(), owner_.options());
     };
     return renderer;
 }
@@ -248,13 +248,14 @@ void Viewport::fail(const QString& reason) {
 
 Ray Viewport::rayAt(const QPointF& at) const {
     const QSizeF size = view_ ? QSizeF(view_->size()) : QSizeF(this->size());
-    const double tall = std::max(size.height(), 1.0);
-    const auto x = float((2 * at.x() - size.width()) / tall), y = float(1 - 2 * at.y() / tall);
-    const Mat4 m = camera_.view();
+    const double tall = std::max(double(viewArea(float(size.width()), float(size.height()), options()).height), 1.0);
+    const auto x = float((2 * at.x() - size.width()) / tall), y = float((size.height() - 2 * at.y()) / tall);
+    const OrbitCamera& eye = camera();
+    const Mat4 m = eye.view();
     const Vec3 right = m.block<1, 3>(0, 0).transpose(), up = m.block<1, 3>(1, 0).transpose(), back = m.block<1, 3>(2, 0).transpose();
     Ray ray;
-    ray.origin = camera_.position();
-    ray.direction = ((right * x + up * y) * std::tan(camera_.fov / 2) - back).normalized();
+    ray.origin = eye.position();
+    ray.direction = ((right * x + up * y) * std::tan(eye.fov / 2) - back).normalized();
     return ray;
 }
 
@@ -270,6 +271,32 @@ void Viewport::setMesh(std::shared_ptr<const RenderMesh> mesh) {
 void Viewport::setOptions(const ViewOptions& options) {
     options_ = options;
     if (view_) view_->requestUpdate();
+}
+
+void Viewport::setSceneCamera(const std::optional<OrbitCamera>& camera) {
+    sceneCamera_ = camera;
+    if (view_) view_->requestUpdate();
+}
+
+void Viewport::lookThrough(bool on) {
+    through_ = on;
+    if (view_) view_->requestUpdate();
+}
+
+OrbitCamera& Viewport::freeCamera() {
+    if (throughScene()) {
+        camera_ = *sceneCamera_;
+        camera_.roll = 0;
+        through_ = false;
+        Q_EMIT leftCamera();
+    }
+    return camera_;
+}
+
+ViewOptions Viewport::options() const {
+    ViewOptions o = options_;
+    if (throughScene()) o.aspect = kFilmAspect, o.grid = false;
+    return o;
 }
 
 void Viewport::frame() {

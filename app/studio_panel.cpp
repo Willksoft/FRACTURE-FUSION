@@ -22,6 +22,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -66,6 +67,8 @@ QScrollArea* scrolled(QWidget* page) {
 
 StudioPanel::StudioPanel(Editor& editor, QWidget* parent) : QWidget(parent), editor_(editor) {
     pages_ = new QTabWidget;
+    pages_->setDocumentMode(true);  // la barra ocupa todo el ancho
+    pages_->tabBar()->setDrawBase(false);
     pages_->setDocumentMode(true);
     pages_->addTab(scriptPage(), tr("Guion"));
     pages_->addTab(createPage(), tr("Crear"));
@@ -352,7 +355,7 @@ void StudioPanel::makeFilm() {
                 shots_->clear();
                 const int fps = film->graph.timeline().fps;
                 for (const auto& s : film->shots) {
-                    auto* item = new QListWidgetItem(tr("%1 s — %2").arg(s.from, 0, 'f', 1).arg(text(s.name)), shots_);
+                    auto* item = new QListWidgetItem(tr("%L1 s — %2").arg(s.from, 0, 'f', 1).arg(text(s.name)), shots_);
                     // Un poco después del corte, cuando ya no hay fundido.
                     item->setData(Qt::UserRole, 1 + int(std::lround((s.from + std::min(0.4 * s.seconds, 1.0)) * fps)));
                 }
@@ -453,7 +456,7 @@ void StudioPanel::listen() {
             player_.load(std::move(*sound));
             player_.seek(0);
             player_.play();
-            if (player_.problem().empty()) say(tr("Dura %1 segundos.").arg(seconds, 0, 'f', 1));
+            if (player_.problem().empty()) say(tr("Dura %L1 segundos.").arg(seconds, 0, 'f', 1));
             else say(text(player_.problem()), true);
         };
     });

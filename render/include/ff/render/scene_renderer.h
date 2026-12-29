@@ -21,7 +21,14 @@ struct VulkanDevice {
 struct ViewOptions {
     bool wireframe = false;
     bool grid = true;
+    float aspect = 0;  ///< Ancho entre alto de la imagen, centrada en la ventana. 0: la ventana entera.
 };
+
+/// Parte de la ventana que ocupa la imagen, en píxeles.
+struct ViewArea {
+    float x, y, width, height;
+};
+ViewArea viewArea(float width, float height, const ViewOptions& options);
 
 /// Dibuja la escena dentro de un paso de renderizado ajeno, sea el de una
 /// ventana o el de una imagen.

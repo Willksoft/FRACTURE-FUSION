@@ -2,7 +2,11 @@
 
 #include "ff/math.h"
 
+#include <optional>
+
 namespace ff {
+
+struct SceneSettings;
 
 /// Cámara que gira alrededor de un punto. El eje Y es la vertical.
 class OrbitCamera {
@@ -12,6 +16,10 @@ public:
     float yaw = 0.7f;     ///< Radianes alrededor de la vertical.
     float pitch = 0.45f;  ///< Radianes sobre el horizonte.
     float fov = 0.6f;     ///< Campo de visión vertical, en radianes.
+    float roll = 0;       ///< Inclinación hacia la derecha, en radianes.
+
+    /// La misma vista que la cámara de una escena. Vacío si la escena no tiene.
+    static std::optional<OrbitCamera> of(const SceneSettings& scene);
 
     void orbit(float dYaw, float dPitch);
     /// Desplaza la vista. Las cantidades son fracciones de la altura de la ventana.

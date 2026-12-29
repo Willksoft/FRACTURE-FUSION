@@ -64,6 +64,28 @@ TEST_CASE("render: la cámara mira al objetivo y coloca bien los ejes", "[render
     CHECK_THAT((c.position() - c.target).norm(), WithinAbs(c.distance, 1e-4));
 }
 
+TEST_CASE("render: la vista puede mirar por la cámara de la escena", "[render]") {
+    SceneSettings scene;
+    CHECK(!OrbitCamera::of(scene));
+    scene.hasCamera = true;
+    scene.camera = Vec3(2, 1.5f, -4), scene.target = Vec3(-1, 0.5f, 1), scene.fov = 30;
+    const auto c = OrbitCamera::of(scene);
+    REQUIRE(c);
+    CHECK((c->position() - scene.camera).norm() < 1e-4);
+    CHECK(project(*c, 1.5f, scene.target).norm() < 1e-4);
+    CHECK_THAT(c->fov, WithinAbs(kPi / 6, 1e-5));
+    // Al inclinarse a la derecha, lo que estaba arriba se va a la izquierda.
+    scene.roll = 20;
+    CHECK(project(*OrbitCamera::of(scene), 1.5f, scene.target + Vec3(0, 1, 0)).x() < -0.05);
+    scene.target = scene.camera;
+    CHECK(!OrbitCamera::of(scene));
+
+    const ViewArea wide = viewArea(800, 800, {.aspect = 2}), tall = viewArea(800, 200, {.aspect = 2}), all = viewArea(800, 200, {});
+    CHECK((wide.x == 0 && wide.y == 200 && wide.width == 800 && wide.height == 400));
+    CHECK((tall.x == 200 && tall.y == 0 && tall.width == 400 && tall.height == 200));
+    CHECK((all.width == 800 && all.height == 200));
+}
+
 TEST_CASE("render: la cámara no se da la vuelta al pasar por la vertical", "[render]") {
     OrbitCamera c;
     c.orbit(0, 100);

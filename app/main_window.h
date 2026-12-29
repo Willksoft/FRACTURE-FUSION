@@ -93,6 +93,7 @@ private:
     QStackedWidget* views_;
     StudioPanel* studio_;
     QTabWidget* side_;
+    QAction* through_ = nullptr;
     TimelineBar* timeline_;
     RenderWindow* render_;
     std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.

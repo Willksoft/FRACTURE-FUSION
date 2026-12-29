@@ -753,6 +753,11 @@ private Q_SLOTS:
         shots->setCurrentRow(1);
         QVERIFY(window->timeline().frame() > 1);
         QVERIFY(settled());
+        // Se ve por la cámara de la película hasta que se encuadra a mano.
+        QVERIFY(window->viewport().throughScene());
+        for (QAction* a : window->findChildren<QAction*>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F)) a->trigger();
+        QVERIFY(!window->viewport().throughScene());
     }
     void seCreaConUnaFrase() {
         clear();
