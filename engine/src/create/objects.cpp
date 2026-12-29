@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace ff::create {
 namespace {
@@ -105,6 +106,15 @@ std::vector<std::string> objects() {
     for (const Recipe& r : kRecipes) out.emplace_back(r.name);
     for (const Furniture& f : kFurniture) out.push_back(words::split(f.names)[0]);
     std::sort(out.begin(), out.end());
+    // Por dentro van sin tildes, para reconocerlos escritos de cualquier forma.
+    constexpr std::pair<const char*, const char*> kSpelled[] = {{"avion", "avión"}, {"estanteria", "estantería"}, {"jarron", "jarrón"}, {"lampara", "lámpara"},
+                                                               {"lampara de mesa", "lámpara de mesa"}, {"sillon", "sillón"}, {"sofa", "sofá"}, {"telefono", "teléfono"}};
+    for (std::string& name : out)
+        for (const auto& [plain, spelled] : kSpelled)
+            if (name == plain) {
+                name = spelled;
+                break;
+            }
     return out;
 }
 

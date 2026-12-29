@@ -494,6 +494,9 @@ bool MainWindow::openFile(const std::filesystem::path& path, bool trusted) {
     project.graph.allowScripts(trusted);
     editor_.reset(std::move(project.graph), std::filesystem::absolute(path));
     scene_->select({editor_.graph().displayNode()});
+    // Una película se ve por sus cámaras.
+    const auto& nodes = editor_.graph().nodes();
+    through_->setChecked(std::any_of(nodes.begin(), nodes.end(), [](const auto& n) { return n.second.type == "film"; }));
     nodeView_->frameAll();
     if (!project.warnings.empty()) {
         QStringList lines;

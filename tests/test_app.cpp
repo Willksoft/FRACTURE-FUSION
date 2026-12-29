@@ -759,6 +759,13 @@ private Q_SLOTS:
         for (QAction* a : window->findChildren<QAction*>())
             if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F)) a->trigger();
         QVERIFY(!window->viewport().throughScene());
+        // Al abrirla guardada, también se ve por su cámara.
+        QTemporaryDir dir;
+        const std::filesystem::path file = fromUtf8(dir.filePath("película.ffp").toStdString());
+        QVERIFY(window->saveFile(file));
+        QVERIFY(window->openFile(file));
+        QVERIFY(settled());
+        QVERIFY(window->viewport().throughScene());
     }
     void laPeliculaSeGuarda() {
         clear();
