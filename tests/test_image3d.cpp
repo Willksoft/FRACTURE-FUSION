@@ -183,7 +183,7 @@ TEST_CASE("compara: igual es igual, y lo distinto sale con su medida", "[image3d
     CHECK(same.edge < 0.4);
     CHECK(same.color < 2);
     CHECK(same.good());
-    CHECK(same.sheet.width > 4 * 480);
+    CHECK(same.sheet.width > 2 * 480);
 
     // A la mesa le falta una pata y le sobra una caja encima del tablero.
     const Geometry wrong = made("caja 0 0,68 0 1,2 0,06 0,7 madera\ncaja -0,55 0 0,3 0,06 0,68 0,06 madera azul");

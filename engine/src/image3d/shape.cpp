@@ -173,6 +173,15 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
                 for (int q = 0; q < length; ++q) {
                     const auto [x, y] = point(i0 + q, run[size_t(q)]);
                     open[k][d.index(x, y)] = 1;
+                    // En una cuesta, el canto de cada escalón de la rejilla tampoco es contorno.
+                    for (const int side : {1, -1}) {
+                        if (q + side < 0 || q + side >= length) continue;
+                        const size_t toward = vertical ? (side > 0 ? 0 : 1) : (side > 0 ? 2 : 3);
+                        for (int j = run[size_t(q)]; (j - run[size_t(q + side)]) * way > 0; j -= way) {
+                            const auto [sx2, sy2] = point(i0 + q, j);
+                            open[toward][d.index(sx2, sy2)] = 1;
+                        }
+                    }
                 }
             }
     }
@@ -181,6 +190,7 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
 
 /// Media anchura al cuadrado de cada sitio (`u`) y la que tiene su parte en el centro (`middle`).
 struct Puffed {
+    Plane flat;  ///< 1 junto a un final recto, 0 lejos; vacío si no hay ninguno.
     Outline outline;
     Plane u, middle;
 };
@@ -188,7 +198,7 @@ struct Puffed {
 Puffed puffed(const Outline& o, const std::stop_token& stop) {
     const int w = o.d.width, h = o.d.height;
     const auto open = flatEnds(o.d);
-    Puffed out{o, Plane(w, h), Plane(w, h)};
+    Puffed out{{}, o, Plane(w, h), Plane(w, h)};
     std::vector<int32_t> cells;
     for (int y = 1; y + 1 < h; ++y)
         for (int x = 1; x + 1 < w; ++x)
@@ -282,7 +292,17 @@ Puffed puffed(const Outline& o, const std::stop_token& stop) {
         if (inside[i] || which[i] < 0) continue;
         const auto n = size_t(which[i]);
         out.middle.v[i] = out.middle.v[n];
-        out.u.v[i] = 2 * std::sqrt(out.middle.v[n]) * std::min(o.d.v[i], 0.f);
+        // En un final recto sigue igual: ahí corta la silueta, y bajar dejaría un diente en cada escalón de una cuesta.
+        const bool flat = std::any_of(open.begin(), open.end(), [&](const auto& list) { return list[n] != 0; });
+        out.u.v[i] = flat ? out.u.v[n] : 2 * std::sqrt(out.middle.v[n]) * std::min(o.d.v[i], 0.f);
+    }
+    std::vector<uint8_t> ends(o.d.v.size(), 0);
+    for (const auto& list : open)
+        for (size_t i = 0; i < ends.size(); ++i) ends[i] |= list[i];
+    if (std::any_of(ends.begin(), ends.end(), [](uint8_t e) { return e != 0; })) {
+        nearestMarked(ends, w, h, ignored);
+        out.flat = Plane(w, h);
+        for (size_t i = 0; i < ends.size(); ++i) out.flat.v[i] = std::clamp(2 - std::sqrt(ignored[i]) / 5, 0.f, 1.f);
     }
     return out;
 }
@@ -463,7 +483,7 @@ Plane reliefOf(const Cutout& front, const Puffed& shape, const std::stop_token& 
     const float wideBlur = 0.12f * float(std::max(o.d.width, o.d.height));
     soften(slow, wideBlur), soften(norm, wideBlur);
     for (size_t i = 0; i < rest.v.size(); ++i) rest.v[i] = weight.v[i] > 0 ? std::clamp(rest.v[i] - slow.v[i] / std::max(norm.v[i], 1e-3f), -1.f, 1.f) : 0;
-    soften(rest, 1.2f);
+    soften(rest, 2.5f);
     return rest;
 }
 
@@ -704,7 +724,7 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
 
     Puffed puff;
     if (turned) {
-        puff = {front, Plane(front.d.width, front.d.height), Plane(front.d.width, front.d.height)};
+        puff = {{}, front, Plane(front.d.width, front.d.height), Plane(front.d.width, front.d.height)};
         for (int y = 0; y < front.d.height; ++y) {
             // Las filas de fuera repiten la primera de dentro: el corte lo pone la silueta.
             int row = y;
@@ -812,6 +832,10 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
                 row.depth[q] = {r0.depth[q].from + (r1.depth[q].from - r0.depth[q].from) * mix, r0.depth[q].to + (r1.depth[q].to - r0.depth[q].to) * mix};
             row.peak = r0.peak + (r1.peak - r0.peak) * mix;
         }
+        // Centro de la fila en la vista que hincha.
+        float alongMiddle = 0;
+        if (swap)
+            if (const auto list = spans(lead, std::clamp(int(std::lround(inRow)), 0, lead.d.height - 1)); !list.empty()) alongMiddle = (list.front().from + list.back().to) / 2;
         const auto owner = owners ? owners->row(int(std::lround((front.top - y) / front.step))) : std::vector<uint8_t>();
         const auto whose = [&](float a, float b) -> uint8_t {
             if (owner.empty()) return Owners::Shared;
@@ -823,11 +847,12 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
             const float edge = lead.d.sample(px, py), u = puff.u.sample(px, py), m = std::max(puff.middle.sample(px, py), 1e-4f * h * h);
             const float root = std::sqrt(m), off = std::sqrt(std::max(1 - u / m, 0.f));  // de 0, en el eje, a 1, en el borde
             const float ahead = relief.v.empty() ? 0 : relief.sample(px, py);
+            const float blunt = puff.flat.v.empty() ? 0 : puff.flat.sample(px, py);
             for (int k = 0; k < n[2]; ++k) {
                 const float b = origin.z() + float(k) * h;
                 float best = -far_;
                 const auto part = [&](float middle, float reach_) {
-                    const float offset = b - middle, half = std::max(offset > 0 ? reach_ * (1 + 0.3f * ahead) : reach_, 0.2f * h), z = std::abs(offset) / half;
+                    const float offset = b - middle, half = std::max(offset > 0 ? reach_ * (1 + 0.16f * ahead) : reach_, 0.2f * h), z = std::abs(offset) / half;
                     // Lo mucho más largo que grueso es una tabla o un listón: solo se redondean los cantos.
                     const float aspect = std::clamp((std::max(half / root, root / half) - 1.8f) / 2.5f, 0.f, 1.f), p = guide ? power * (1 + 2 * aspect) : power;
                     const float across = u > m ? 1 - u / m : p == 2 ? off * off : std::pow(off, p);
@@ -845,13 +870,25 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
                 } else if (guide) {
                     // Lo delgado de una fila (el asa) tiene menos fondo que lo grueso (el cuerpo). Pero si todo es
                     // mucho más hondo que grueso es una tabla, y una tabla llega al fondo en todo su largo.
+                    float widest = 0;
+                    for (const Span& q : row.depth) widest = std::max(widest, q.half());
                     for (const Span& q : row.depth) {
                         const float whole = std::max(q.half(), 0.25f * h), peak = std::max(row.peak, 1e-3f * h);
                         const float own = std::clamp((3.5f - whole / peak) / 2, 0.f, 1.f), share = std::min(root / peak, 1.2f);
+                        // Lo menudo junto a algo mucho mayor (la punta del ala de un gorro) es menudo también en la
+                        // otra dirección: no una varilla que atraviesa el objeto.
+                        if (swap && q.half() < 0.5f * widest) {
+                            const float r = std::max(1.2f * q.half(), h);
+                            best = std::max(best, std::clamp(r - std::hypot(a - alongMiddle, b - q.middle()), -far_, far_));
+                            continue;
+                        }
                         part(q.middle(), whole * (own >= 1 ? share : std::pow(share, own)));
                     }
                 } else part(0, evenly * root);
-                float d = std::min({best, std::clamp(edge, -far_, far_), y});
+                float d = std::min(best, std::clamp(edge, -far_, far_));
+                // La arista de un corte inclinado sale con dientes si es viva: se redondea un poco.
+                if (const float round = 1.5f * h * blunt; round > 0 && best < round && edge < round) d = std::max(d - 0.6f * round, round - std::hypot(round - best, round - edge));
+                d = std::min(d, y);
                 if (guide) d = std::min(d, guide->at(b, y));
                 if (top) d = std::min(d, top->at(swap ? b : a, swap ? -a : -b));
                 if (whom == Owners::Empty) d = std::min(d, -0.5f * h);
