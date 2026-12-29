@@ -686,6 +686,16 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
     }
     rig.settleAll();
     std::vector<Vec3> out = rig.mesh();
+    // La piel de la barbilla tapa siempre el interior de la boca.
+    {
+        const Vec3 front = rig.turn(skull).col(2);
+        for (const Body::Covered& c : body_->covered) {
+            const Vec3 over = out[size_t(c.skin[0])] * c.blend[0] + out[size_t(c.skin[1])] * c.blend[1] + out[size_t(c.skin[2])] * c.blend[2];
+            Vec3& p = out[size_t(c.point)];
+            const float missing = c.behind - front.dot(over - p);
+            if (missing > 0) p -= front * missing;
+        }
+    }
     // Los muslos y las rodillas empujan la falda desde dentro.
     if (body_->skirtTo > body_->skirtFrom) {
         parallelFor(size_t(body_->skirtTo - body_->skirtFrom), 512, [&](size_t i) {

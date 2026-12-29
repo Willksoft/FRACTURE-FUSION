@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "ff/bvh.h"
 #include "ff/look.h"
 #include "ff/speech.h"
 #include "people/acting.h"
@@ -105,6 +106,36 @@ float lipGap(const Body& body, const Points& now) {
         if ((rest[i] - low).norm() < (rest[b] - low).norm()) b = i;
     }
     return (now[a] - now[b]).norm();
+}
+
+std::vector<std::array<int, 3>> trianglesOf(const Geometry& g) {
+    const auto& starts = g.primStarts();
+    const auto& corners = g.vertices();
+    std::vector<std::array<int, 3>> out;
+    for (size_t f = 0; f + 1 < starts.size(); ++f)
+        for (int32_t c = starts[f] + 1; c + 1 < starts[f + 1]; ++c) out.push_back({corners[size_t(starts[f])], corners[size_t(c)], corners[size_t(c) + 1]});
+    return out;
+}
+
+/// Mira la barbilla de frente y cuenta dónde se ve algo que en reposo está dentro de la cabeza.
+int insideOut(const Body& body, const std::vector<std::array<int, 3>>& triangles, const Bvh& still, const Points& now) {
+    const auto& rest = body.rest.positions();
+    const Vec3 low = body.heads[size_t(Library::shared().bone("oris01"))];
+    size_t lip = 0;
+    for (size_t i = 0; i < rest.size(); ++i)
+        if ((rest[i] - low).norm() < (rest[lip] - low).norm()) lip = i;
+    const Bvh tree(now, triangles);
+    int out = 0;
+    for (int y = 0; y <= 12; ++y)
+        for (int x = -12; x <= 12; ++x) {
+            const RayHit hit = tree.closest({now[lip] + Vec3(float(x) * 0.001f, float(-y) * 0.001f, 0.2f), -Vec3::UnitZ()});
+            if (!hit) continue;
+            const auto& t = triangles[size_t(hit.triangle)];
+            const Vec3 middle = (rest[size_t(t[0])] + rest[size_t(t[1])] + rest[size_t(t[2])]) / 3;
+            const RayHit front = still.closest({middle + Vec3(0, 0, 0.2f), -Vec3::UnitZ()});
+            out += front && front.t < 0.1985f;
+        }
+    return out;
 }
 
 }  // namespace
@@ -264,6 +295,24 @@ TEST_CASE("La boca se cierra con la «p» y se abre con la «a», también sonri
             INFO(female << " «" << mood << "» abierta " << a << ", cerrada " << b << ", en reposo " << still);
             CHECK(a > b + 0.006f);
             CHECK(b < still + 0.0025f);
+        }
+}
+
+TEST_CASE("El interior de la boca no atraviesa la barbilla con ninguna emoción") {
+    for (bool female : {true, false})
+        for (double age : {10.0, 32.0, 60.0}) {
+            const auto body = bodyOf(someone(female, age));
+            const auto triangles = trianglesOf(body->rest);
+            const Bvh still(body->rest.positions(), triangles);
+            for (const char* mood : {"0 alegre", "0 alegre 0.8", "0 triste", "0 enfadado", "0 asustado", "0 sorprendido", "0 serio", "0 asco"}) {
+                const Performance p(body, readActing(mood), Vec3::Zero(), 0, 1);
+                for (int shape : {-1, int(Mouth::Wide), int(Mouth::Closed), int(Mouth::TeethLip)}) {
+                    Mouth mouth;
+                    if (shape >= 0) mouth.talking = true, mouth.amount[size_t(shape)] = 1;
+                    INFO((female ? "mujer de " : "hombre de ") << age << " «" << mood << "», boca " << shape);
+                    CHECK(insideOut(*body, triangles, still, p.at(1, mouth)) == 0);
+                }
+            }
         }
 }
 

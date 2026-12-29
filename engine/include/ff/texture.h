@@ -4,6 +4,7 @@
 #include "ff/image.h"
 
 #include <memory>
+#include <mutex>
 #include <span>
 
 namespace ff {
@@ -12,18 +13,34 @@ namespace ff {
 /// de abajo a la izquierda, y se repite en todas direcciones.
 class Texture {
 public:
-    explicit Texture(Image image) : image_(std::move(image)) {}
-    int width() const { return image_.width; }
-    int height() const { return image_.height; }
-    const Image& image() const { return image_; }
+    explicit Texture(Image image);
+    /// Fotografía con luz por encima del blanco, de un HDR o un EXR.
+    explicit Texture(const Picture& picture);
+    int width() const { return width_; }
+    int height() const { return height_; }
+    /// En las que tienen más luz que el blanco, lo que se vería en pantalla; se calcula la primera vez.
+    const Image& image() const;
 
     /// Color entre los cuatro píxeles más cercanos, como se ve en pantalla.
     Vec3 sample(const Vec2& uv) const;
+    /// Opacidad, de 0 a 1. Las hojas y el pelo se recortan con ella.
+    float alpha(const Vec2& uv) const;
+    bool hasAlpha() const { return hasAlpha_; }
+
+    /// Cierto si guarda luz por encima del blanco.
+    bool hasLight() const { return !light_.empty(); }
+    /// Cantidad de luz de un píxel, con la primera fila arriba. En las imágenes corrientes, 1 es el blanco.
+    Vec3 light(int x, int y) const;
+    size_t byteSize() const;
     /// Claridad del color, para la rugosidad y el relieve.
     float level(const Vec2& uv) const;
 
 private:
-    Image image_;
+    int width_, height_;
+    bool hasAlpha_ = false;
+    mutable Image image_;
+    mutable std::once_flag shown_;
+    std::vector<uint32_t> light_;  ///< Como en los archivos HDR: tres valores de 8 bits y el exponente común.
 };
 
 /// Imágenes que usan los materiales. La geometría solo lleva su número, así que
@@ -36,6 +53,8 @@ int32_t add(const std::filesystem::path& path);
 /// Imagen que venía dentro de otro archivo, sin descodificar.
 int32_t add(std::string bytes, const std::string& name);
 
+/// La misma imagen sin recortes, para los materiales que mandan no usarlos.
+int32_t addOpaque(int32_t id);
 /// Mapa de normales de estilo DirectX, con el verde dado la vuelta.
 int32_t addFlipped(const std::filesystem::path& path);
 /// Cierto si la imagen es azulada como un mapa de normales, y no gris como una de relieve.

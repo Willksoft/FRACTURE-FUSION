@@ -1,5 +1,6 @@
 #include "people/body.h"
 
+#include "ff/bvh.h"
 #include "ff/look.h"
 #include "ff/texture.h"
 #include "parallel.h"
@@ -142,6 +143,33 @@ std::vector<Vec3> sculpted(const Library& library, const Looks& l) {
 }
 
 /// Lleva una pieza al cuerpo: cada punto sigue a tres del cuerpo, a una distancia proporcional a su talla.
+/// Interior de la boca que queda detrás del labio de abajo y de la barbilla. La piel se
+/// mueve más que él: al sonreír retrocede y, si no se cuida, lo deja asomar.
+std::vector<Body::Covered> coveredBy(const Body& body) {
+    const Library& library = Library::shared();
+    const Vec3 low = body.heads[size_t(library.bone("oris01"))], up = body.heads[size_t(library.bone("oris05"))];
+    const auto& points = body.rest.positions();
+    const auto& starts = body.rest.primStarts();
+    const auto& corners = body.rest.vertices();
+    const float side = 0.025f, top = mix(low.y(), up.y(), 0.6f), bottom = low.y() - 0.02f, back = low.z() - 0.03f;
+    const auto around = [&](const Vec3& p, float more) { return std::abs(p.x() - low.x()) < side + more && p.y() < top + more && p.y() > bottom - more && p.z() > back - more; };
+    std::vector<std::array<int, 3>> skin;
+    for (size_t f = 0; f + 1 < starts.size(); ++f) {
+        if (!around(points[size_t(corners[size_t(starts[f])])], 0.01f)) continue;
+        for (int32_t c = starts[f] + 1; c + 1 < starts[f + 1]; ++c) skin.push_back({corners[size_t(starts[f])], corners[size_t(c)], corners[size_t(c) + 1]});
+    }
+    const Bvh tree(points, skin);
+    std::vector<Body::Covered> out;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const Vec3& p = points[i];
+        if (!around(p, 0)) continue;
+        const RayHit hit = tree.closest({p + Vec3(0, 0, 0.1f), -Vec3::UnitZ()});
+        if (!hit || 0.1f - hit.t < 0.0004f) continue;
+        out.push_back({int32_t(i), skin[size_t(hit.triangle)], Vec3(1 - hit.u - hit.v, hit.u, hit.v), std::min(0.1f - hit.t, 0.0025f)});
+    }
+    return out;
+}
+
 std::vector<Vec3> fitted(const Part& part, const std::vector<Vec3>& body) {
     Vec3 scale = Vec3::Ones();
     for (int i = 0; i < 3; ++i) {
@@ -527,6 +555,7 @@ std::shared_ptr<const Body> build(const Looks& l) {
     if (l.hair != "none" && std::any_of(styles.begin(), styles.end(), [&](const auto& s) { return s.first == l.hair; })) {
         hair.color = hairColor;
         hair.roughness = 0.38f;
+        hair.hair = 1;
         hair.texture = image("pelo_" + l.hair + ".png");
         put(*library.part("hair_" + l.hair), {all.material(hair), 0, 0});
     }
@@ -605,6 +634,7 @@ std::shared_ptr<const Body> build(const Looks& l) {
     body->rest = Geometry::fromPolygons(std::move(all.points), std::move(starts), std::move(all.corners));
     setMaterials(body->rest, all.materials, all.look);
     setCornerUvs(body->rest, all.uvs);
+    body->covered = coveredBy(*body);
     return body;
 }
 

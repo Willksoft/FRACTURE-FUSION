@@ -11,6 +11,8 @@
 
 #include <tbb/global_control.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <thread>
@@ -451,4 +453,160 @@ TEST_CASE("render final: la pintura tapa el material y se mezcla con luz lineal"
     half.points.remove(attr::paint);
     CHECK(look(half) == plain);
     CHECK(look(paint(1, Vec3(std::numeric_limits<float>::infinity(), 0, 0))).x() < 30);
+}
+
+namespace {
+
+/// Fotografía de 360° gris con un sol pequeño y muy fuerte, a 45° de altura y hacia -Z.
+int32_t sunnyPhoto(const TempDir& dir, float sun, const Vec3& sky = Vec3(1, 1, 1)) {
+    Picture p(128, 64);
+    for (Vec4& c : p.color) c = Vec4(sky.x(), sky.y(), sky.z(), 1);
+    if (sun > 0)
+        for (int y = 15; y < 17; ++y)
+            for (int x = 63; x < 65; ++x) p.at(x, y) = Vec4(sun, sun, sun, 1);
+    const auto path = dir.path / ("cielo" + std::to_string(int(sun)) + ".hdr");
+    savePicture(p, path);
+    return textures::add(path);
+}
+
+}  // namespace
+
+TEST_CASE("render final: una fotografía pareja ilumina como un cielo liso", "[path]") {
+    const TempDir dir;
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 5, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    const Geometry g = shape("grid", {{"size_x", 60.0}, {"size_z", 60.0}}, {Vec3(0.8f, 0.8f, 0.8f), 1, 0, 0, 0});
+    const Image plain = render(g, s, 32);
+    s.environment = sunnyPhoto(dir, 0, Vec3(3, 3, 3));  // la luz se ajusta: da igual lo clara que sea la foto
+    CHECK(level(render(g, s, 32), 0, 0, 32, 32) == Approx(level(plain, 0, 0, 32, 32)).epsilon(0.03));
+    s.sky = 0.25f;
+    CHECK(level(render(g, s, 32), 0, 0, 32, 32) < level(plain, 0, 0, 32, 32) * 0.7);
+}
+
+TEST_CASE("render final: el sol de una fotografía da sombra, gira y no deja puntos sueltos", "[path]") {
+    const TempDir dir;
+    SceneSettings s;
+    s.hasCamera = true;
+    s.camera = Vec3(0, 14, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    s.sun = 0;
+    s.autoGround = false;
+    s.environment = sunnyPhoto(dir, 20000);
+    const Geometry g = shape("box", {{"center", Vec3(0, 1, 0)}, {"size", Vec3(1, 2, 1)}}, {});
+    const auto quarters = [&](const Image& im) {
+        // Arriba en la imagen es -Z. La sombra va al lado contrario del sol.
+        return std::array<double, 4>{level(im, 28, 12, 36, 20), level(im, 44, 28, 52, 36), level(im, 28, 44, 36, 52), level(im, 12, 28, 20, 36)};
+    };
+    const Image im = render(g, s, 32, 64, 64);
+    const auto a = quarters(im);
+    CHECK(a[2] < a[0] * 0.7);
+    CHECK(a[2] < std::min(a[1], a[3]) * 0.7);
+    // Al sol, el suelo es liso: ningún píxel se sale.
+    for (int y = 4; y < 16; ++y)
+        for (int x = 4; x < 16; ++x) CHECK(std::abs(im.pixel(x, y)[1] - level(im, 4, 4, 16, 16)) < 25);
+    s.environmentTurn = 90;
+    const auto b = quarters(render(g, s, 32, 64, 64));
+    const auto dark = std::min_element(b.begin(), b.end()) - b.begin();
+    CHECK((dark == 1 || dark == 3));
+}
+
+TEST_CASE("render final: la fotografía se ve de fondo y en los espejos", "[path]") {
+    const TempDir dir;
+    Picture p(64, 32);  // roja hacia -Z, azul hacia +Z
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) p.at(x, y) = x >= 16 && x < 48 ? Vec4(1, 0.05f, 0.05f, 1) : Vec4(0.05f, 0.05f, 1, 1);
+    savePicture(p, dir.path / "dos.hdr");
+    SceneSettings s = plainSky();
+    s.environment = textures::add(dir.path / "dos.hdr");
+    s.sky = 0.3f;
+    s.camera = Vec3(0, 0, 5);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 30;
+    const Image im = render(shape("box", {{"size", Vec3(1, 1, 1)}}, {Vec3(1, 1, 1), 0.02f, 1, 0, 0}), s, 8);
+    CHECK(im.pixel(1, 16)[0] > 2 * im.pixel(1, 16)[2]);   // el fondo, de frente
+    CHECK(im.pixel(16, 16)[2] > 2 * im.pixel(16, 16)[0]);  // el espejo enseña lo de detrás de la cámara
+}
+
+TEST_CASE("render final: la piel deja pasar algo de luz roja a la sombra", "[path]") {
+    SceneSettings s = plainSky();
+    s.sky = 0;
+    s.sun = 4;
+    s.sunHeight = 0;
+    s.sunTurn = 90;  // de lado
+    s.camera = Vec3(0, 0, 1);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 16;
+    Material m;
+    m.color = Vec3(0.8f, 0.6f, 0.5f);
+    const std::vector<std::pair<std::string, ParamValue>> ball{{"radius", 0.1}};
+    const Image dry = render(shape("sphere", ball, m), s, 48, 48, 48);
+    m.skin = 1;
+    const Image skin = render(shape("sphere", ball, m), s, 48, 48, 48);
+    // Junto al borde de la sombra, del lado oscuro.
+    double red = 0, blue = 0, before = 0;
+    for (int y = 20; y < 28; ++y)
+        for (int x = 0; x < 48; ++x)
+            if (dry.pixel(x, y)[0] < 6) red += skin.pixel(x, y)[0], blue += skin.pixel(x, y)[2], before += dry.pixel(x, y)[0];
+    CHECK(red > before + 25);
+    CHECK(red > 1.5 * blue);
+    // La luz se reparte, no se crea.
+    CHECK(level(skin, 0, 0, 48, 48) < level(dry, 0, 0, 48, 48) * 1.15);
+}
+
+TEST_CASE("render final: el pelo brilla a lo ancho y no crea luz", "[path]") {
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 5, 0.01f);
+    s.target = Vec3(0, 0, 0);
+    Material m{Vec3(1, 1, 1), 0.3f, 0, 0, 0};
+    const std::vector<std::pair<std::string, ParamValue>> floor{{"size_x", 60.0}, {"size_z", 60.0}};
+    const double plain = level(render(shape("grid", floor, m), s, 64), 0, 0, 32, 32);
+    m.hair = 1;
+    CHECK(level(render(shape("grid", floor, m), s, 64), 0, 0, 32, 32) < plain * 1.08);
+}
+
+TEST_CASE("render final: lo transparente de una imagen se recorta", "[path]") {
+    const TempDir dir;
+    Image leaf{64, 1, {}};
+    for (int i = 0; i < 64; ++i)
+        for (int v : {240, 20, 20, i < 32 ? 255 : 0}) leaf.rgba.push_back(uint8_t(v));
+    savePng(leaf, dir.path / "hoja.png");
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.roughness = 1;
+    m.texture = textures::add(dir.path / "hoja.png");
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("y")}, {"fit", true}}, {b.add("grid")}));
+    setMaterial(g, m, "all");
+    SceneSettings s = plainSky();
+    s.camera = Vec3(0, 2, 0.001f);
+    s.target = Vec3(0, 0, 0);
+    s.fov = 20;
+    const Image im = render(g, s, 8);
+    CHECK(level(im, 4, 4, 12, 28, 0) > 3 * level(im, 4, 4, 12, 28, 2));
+    CHECK(level(im, 20, 4, 28, 28, 0) < 1.3 * level(im, 20, 4, 28, 28, 2));  // se ve el cielo de debajo
+    // También deja pasar la luz: la sombra tiene la forma de la hoja.
+    s.ground = true;
+    s.autoGround = false;
+    s.groundHeight = -0.5f;
+    s.sky = 0.05f;
+    s.sun = 4;
+    s.sunHeight = 90;
+    s.camera = Vec3(0, -0.2f, 0.3f);
+    s.target = Vec3(0, -0.5f, 0);
+    s.fov = 60;
+    const Image under = render(g, s, 16);
+    CHECK(level(under, 24, 12, 30, 20) > 3 * level(under, 2, 12, 8, 20));
+}
+
+TEST_CASE("render final: el fundido lleva a negro", "[path]") {
+    SceneSettings s = plainSky();
+    const Geometry g = shape("box", {}, {});
+    s.fade = 0;
+    CHECK(level(render(g, s, 2), 0, 0, 32, 32) == 0);
+    s.fade = 0.5f;
+    const double half = level(render(g, s, 2), 0, 0, 32, 32);
+    s.fade = 1;
+    CHECK(half < level(render(g, s, 2), 0, 0, 32, 32) * 0.85);
+    CHECK(half > 10);
 }

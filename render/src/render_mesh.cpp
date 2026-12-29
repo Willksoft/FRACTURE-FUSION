@@ -1,5 +1,7 @@
 #include "ff/render/render_mesh.h"
 
+#include "panorama.h"
+
 #include "ff/image.h"
 #include "ff/look.h"
 #include "ff/mesh_ops.h"
@@ -75,6 +77,7 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
     RenderMesh out;
     out.volumes = g.volumes;
     out.bounds = g.bounds();
+    out.panorama = panoramaOf(SceneSettings::of(g));
     const auto& points = g.positions();
     const auto* pieces = g.prims.find<int32_t>(attr::piece);
     const auto* insides = g.prims.find<int32_t>(attr::inside);

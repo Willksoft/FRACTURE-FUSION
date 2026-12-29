@@ -48,6 +48,14 @@ struct Body {
     Weights weights;                 ///< Por punto de `rest`.
     Measures measures;
     int32_t skirtFrom = 0, skirtTo = 0;  ///< Puntos de tela suelta, que las piernas empujan.
+    /// Punto del interior de la boca y la piel que lo tapa: al moverse la cara no debe atravesarla.
+    struct Covered {
+        int32_t point;
+        std::array<int32_t, 3> skin;
+        Vec3 blend;
+        float behind;  ///< Lo que tiene que quedar detrás, en metros.
+    };
+    std::vector<Covered> covered;
     bool female = true;
     double age = 30;
 };

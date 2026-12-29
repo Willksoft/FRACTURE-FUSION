@@ -13,7 +13,7 @@ foreach(shader background.vert background.frag mesh.vert mesh.frag line.vert lin
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
     COMMAND ${FF_GLSLANG} -V --quiet --target-env vulkan1.0 --vn ${symbol} -o ${header}
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}
-    DEPENDS shaders/${shader} shaders/scene.glsl shaders/volume.glsl VERBATIM)
+    DEPENDS shaders/${shader} shaders/scene.glsl shaders/volume.glsl shaders/panorama.glsl VERBATIM)
   list(APPEND FF_SHADER_HEADERS ${header})
 endforeach()
 

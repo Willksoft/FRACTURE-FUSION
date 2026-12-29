@@ -171,7 +171,7 @@ void TracerScene::prepareObjects(const Geometry& g) {
         if (used[i]) continue;
         const float r = sizes ? (*sizes)[i] / 2 : reach * 0.004f;
         if (!(r > 0 && r < 1e6f)) continue;
-        Ball b{positions[i], r, looks.point(i)};
+        Ball b{positions[i], r, looks.point(i), int32_t(i)};
         b.material.color = linear(b.material.color);
         loose.push_back(b);
         boxes.push_back({b.center - Vec3::Constant(r), b.center + Vec3::Constant(r)});
@@ -200,6 +200,7 @@ void TracerScene::prepareLights() {
     sunDirection = Vec3(std::cos(h) * std::sin(t), std::sin(h), std::cos(h) * std::cos(t));
     sunCosine = std::cos(scene.sunSize * kPiF / 360);
     sunLight = linear(scene.sunColor) * scene.sun;
+    if (scene.environment) environment = textures::get(scene.environment);
     zenith = linear(scene.skyColor) * scene.sky;
     horizon = mix(linear(scene.skyColor), Vec3::Ones(), 0.55f) * scene.sky;
     double total = 0;

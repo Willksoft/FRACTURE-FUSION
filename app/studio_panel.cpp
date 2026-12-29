@@ -2,6 +2,7 @@
 
 #include "dialogs.h"
 #include "ff/files.h"
+#include "ff/render/film_job.h"
 #include "ff/voice.h"
 
 #include <QCheckBox>
@@ -129,6 +130,23 @@ QWidget* StudioPanel::scriptPage() {
     connect(shots_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
         if (item) Q_EMIT frameWanted(item->data(Qt::UserRole).toInt());
     });
+    quality_ = new QComboBox;
+    quality_->setObjectName("filmQuality");
+    quality_->addItem(tr("Borrador"), int(FilmQuality::Draft));
+    quality_->addItem(tr("Normal"), int(FilmQuality::Normal));
+    quality_->addItem(tr("Cine (más lento)"), int(FilmQuality::Cinema));
+    quality_->setCurrentIndex(1);
+    frameSize_ = new QComboBox;
+    frameSize_->setObjectName("filmSize");
+    for (const QSize& s : {QSize(640, 360), QSize(1280, 720), QSize(1920, 1080), QSize(1920, 804)}) frameSize_->addItem(tr("%1 × %2").arg(s.width()).arg(s.height()), s);
+    frameSize_->setCurrentIndex(1);
+    captions_ = new QCheckBox(tr("Subtítulos"));
+    captions_->setObjectName("filmCaptions");
+    captions_->setToolTip(tr("Guarda también lo que se dice en un archivo .srt"));
+    auto* keep = new QPushButton(tr("Guardar la película…"));
+    keep->setObjectName("saveFilm");
+    keep->setToolTip(tr("Hace el vídeo con luz realista y su sonido. Se puede parar y seguir otro día"));
+    connect(keep, &QPushButton::clicked, this, [this] { askFilm(); });
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(hint(tr("Un guion normal: escena, acciones y diálogo. Sale la película entera, con decorados, personas, voces, cámaras y cortes. Después se puede tocar todo.")));
@@ -136,7 +154,9 @@ QWidget* StudioPanel::scriptPage() {
     layout->addLayout(row(write, film));
     layout->addWidget(new QLabel(tr("Planos")));
     layout->addWidget(shots_);
-    actions_.insert(actions_.end(), {film, write});
+    layout->addLayout(row(quality_, frameSize_, captions_));
+    layout->addWidget(keep);
+    actions_.insert(actions_.end(), {film, write, keep});
     return page;
 }
 
@@ -421,6 +441,36 @@ void StudioPanel::makeFilm() {
             if (!voiceInstalled()) done += "\n" + tr("Para que hablen, descarga las voces en «IA y voces».");
             say(done);
         };
+    });
+}
+
+void StudioPanel::askFilm() {
+    if (editor_.graph().displayNode() == kNoNode) return say(tr("Todavía no hay película: escribe el guion y pulsa «Hacer la película»."), true);
+    QString file = QFileDialog::getSaveFileName(this, tr("Guardar la película"), {}, tr("Vídeo MP4 (*.mp4);;Vídeo AVI (*.avi)"));
+    if (file.isEmpty()) return;
+    if (QFileInfo(file).suffix().isEmpty()) file += ".mp4";
+    saveFilm(file);
+}
+
+void StudioPanel::saveFilm(const QString& file) {
+    FilmJobOptions options;
+    const QSize size = frameSize_->currentData().toSize();
+    options.image.width = size.width(), options.image.height = size.height();
+    options.image.quality = FilmQuality(quality_->currentData().toInt());
+    options.output = fromUtf8(utf8(file));
+    options.subtitles = captions_->isChecked();
+    run(tr("Haciendo la película…"), [this, file, options, graph = editor_.graph(), folder = editor_.folder()](std::stop_token stop) -> std::function<void()> {
+        FilmJob job(graph, graph.displayNode(), folder, options);
+        job.run([this](const FilmJob::Progress& p) {
+            progress(double(p.done) / std::max(1, p.total));
+            QString now = p.joining ? tr("Guardando el vídeo…") : tr("Fotograma %1 de %2").arg(p.done).arg(p.total);
+            if (!p.joining && p.secondsLeft > 0) {
+                const int minutes = int(std::ceil(p.secondsLeft / 60));
+                now += minutes < 60 ? tr(", quedan unos %1 min").arg(minutes) : tr(", quedan unas %L1 h").arg(minutes / 60.0, 0, 'f', 1);
+            }
+            post([this, now] { say(now); });
+        }, stop);
+        return [this, file] { say(tr("Película guardada en %1").arg(file)); };
     });
 }
 

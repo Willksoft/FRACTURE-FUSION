@@ -760,6 +760,25 @@ private Q_SLOTS:
             if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F)) a->trigger();
         QVERIFY(!window->viewport().throughScene());
     }
+    void laPeliculaSeGuarda() {
+        clear();
+        window->editor().edit("caja", [](Graph& g) {
+            g.addNode("box");
+            Timeline t;
+            t.last = 2;
+            g.setTimeline(t);
+        });
+        QVERIFY(settled());
+        QTemporaryDir dir;
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.findChild<QComboBox*>("filmQuality")->setCurrentIndex(0);
+        studio.findChild<QComboBox*>("filmSize")->setCurrentIndex(0);
+        const QString file = dir.filePath("película.avi");
+        studio.saveFilm(file);
+        QVERIFY(ended.wait(60000));
+        QVERIFY2(QFileInfo(file).size() > 1000, qPrintable(studio.message()));
+    }
     void seCreaConUnaFrase() {
         clear();
         StudioPanel& studio = window->studio();

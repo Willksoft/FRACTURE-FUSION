@@ -1,5 +1,7 @@
 #include "ai/net.h"
 
+#include "ai/multiply.h"
+
 #include "ff/files.h"
 #include "parallel.h"
 #include "program_folder.h"
@@ -80,7 +82,10 @@ Tensor convolve(const Tensor& in, int channels, int size, int gap, int stride, c
                         at += size_t(count);
                     }
                 }
-        result.noalias() = filter * patch;
+        if (fastMultiply()) {
+            result.resize(channels, n);
+            multiply(weights.data(), patch.data(), result.data(), channels, perPoint, int(n));
+        } else result.noalias() = filter * patch;
         for (int c = 0; c < channels; ++c) {
             float* to = out.plane(c) + first;
             const float* from = result.row(c).data();

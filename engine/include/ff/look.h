@@ -20,6 +20,8 @@ struct Material {
 
     float skin = 0;           ///< Luz que entra y sale enrojecida, como en la piel. De 0 a 1.
 
+    float hair = 0;           ///< Brillo alargado de las hebras, que van de abajo arriba en la imagen. De 0 a 1.
+
     bool usesImages() const { return texture || roughTexture || bumpTexture || normalTexture; }
 };
 
@@ -40,7 +42,7 @@ private:
         bool read(size_t row, Material& out) const;
         const std::vector<int32_t>* own;
         const std::vector<Vec3>* color;
-        const std::vector<float>*roughness, *metal, *emission, *glass, *skin, *bump, *normalAmount;
+        const std::vector<float>*roughness, *metal, *emission, *glass, *skin, *hair, *bump, *normalAmount;
         const std::vector<int32_t>*texture, *roughTexture, *bumpTexture, *normalTexture;
     };
     Columns prims_, points_;

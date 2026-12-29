@@ -12,6 +12,7 @@
 #include <functional>
 #include <thread>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -45,6 +46,8 @@ public:
     void modelPhotos(const create::Photos& photos);
     /// Pregunta por las fotos de un objeto, su alto y si está vacío por dentro.
     void askPhotos();
+    /// Hace la película del proyecto abierto y la guarda. Si se para, la siguiente vez sigue por donde iba.
+    void saveFilm(const QString& file);
     /// Con el fondo vacío, la toma va delante de la escena en 3D.
     void composeTake(const QString& take, const QString& background);
 
@@ -64,6 +67,7 @@ private:
     QWidget* setupPage();
 
     void makeFilm();
+    void askFilm();
     void writeWithAi();
     void createThings();
     void changeWithAi();
@@ -95,6 +99,8 @@ private:
     QPlainTextEdit *script_, *request_;
     QListWidget* shots_;
     QLineEdit *soundText_, *url_, *model_, *key_, *effect_;
+    QCheckBox* captions_;
+    QComboBox *quality_, *frameSize_;
     QComboBox *kind_, *material_, *service_;
     QSlider *intensity_, *size_, *distance_, *room_;
     QSpinBox *seconds_, *seed_, *variations_;

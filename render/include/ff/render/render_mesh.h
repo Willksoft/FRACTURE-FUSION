@@ -21,6 +21,8 @@ struct RenderMesh {
     std::vector<RenderVertex> triangles, lines, points;
     std::vector<std::shared_ptr<const Volume>> volumes;
     std::vector<std::shared_ptr<const Texture>> textures;
+    /// Vacío, o la fotografía de 360° que rodea la escena y la luz que da.
+    std::vector<std::shared_ptr<const Texture>> panorama;
     Bounds bounds;
 };
 

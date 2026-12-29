@@ -27,11 +27,11 @@ float inverse(float x) {
 
 float sane(float v, float high) { return v > 0 ? std::min(v, high) : 0.f; }  // también quita los valores imposibles
 
-/// Fuera de la imagen se ve su reflejo: si se repitiera el último renglón, la red tomaría esas rayas por detalle.
-int mirrored(int v, int size) {
-    if (size == 1) return 0;
-    v %= 2 * size - 2;
-    return v < size ? v : 2 * size - 2 - v;
+/// Sitio dentro de la imagen que se ve en un espejo puesto en su borde.
+int mirrored(int at, int size) {
+    if (at < 0) at = -1 - at;
+    if (at >= size) at = 2 * size - 1 - at;
+    return std::clamp(at, 0, size - 1);
 }
 
 /// Brillo medio de la escena, por cuadros, para llevarla a uno conocido.
@@ -65,13 +65,16 @@ std::vector<Vec3> cleanRender(const RenderLayers& in, std::stop_token stop) {
     const float scale = exposure(in), top = forward(kBrightest);
     std::vector<Vec3> out(n);
     // Las imágenes grandes van por trozos que se solapan, para no gastar demasiada memoria.
-    constexpr int kTile = 768, kMargin = 96, kAlign = 16;
+    constexpr int kWidest = 1400, kTallest = 800, kMargin = 96, kRim = 8, kAlign = 16;
+    const auto share = [](int size, int most) { return (size + (size + most - 1) / most - 1) / ((size + most - 1) / most); };
+    const int across = share(in.width, kWidest), down = share(in.height, kTallest);
     const auto up = [](int v) { return (v + kAlign - 1) / kAlign * kAlign; };
-    for (int ty = 0; ty < in.height; ty += kTile)
-        for (int tx = 0; tx < in.width; tx += kTile) {
-            const int w = std::min(kTile, in.width - tx), h = std::min(kTile, in.height - ty);
-            const int x0 = std::max(0, tx - kMargin), y0 = std::max(0, ty - kMargin);
-            const int x1 = std::min(in.width, tx + w + kMargin), y1 = std::min(in.height, ty + h + kMargin);
+    for (int ty = 0; ty < in.height; ty += down)
+        for (int tx = 0; tx < in.width; tx += across) {
+            const int w = std::min(across, in.width - tx), h = std::min(down, in.height - ty);
+            // La red ve negro lo que hay fuera, y ensuciaría los bordes: la imagen se continúa un poco, como en un espejo.
+            const int x0 = std::max(-kRim, tx - kMargin), y0 = std::max(-kRim, ty - kMargin);
+            const int x1 = std::min(in.width + kRim, tx + w + kMargin), y1 = std::min(in.height + kRim, ty + h + kMargin);
             ai::Tensor tile(9, up(y1 - y0), up(x1 - x0));
             parallelFor(size_t(tile.height), 8, [&](size_t row) {
                 const int y = mirrored(y0 + int(row), in.height);
