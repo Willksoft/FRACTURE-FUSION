@@ -461,6 +461,169 @@ Plane reliefOf(const Cutout& front, const Puffed& shape, const std::stop_token& 
     return rest;
 }
 
+/// Dos siluetas no dicen de quién es cada fondo: entre los brazos de un sillón saldría una mesa.
+/// Se reparte por la altura a la que nace cada cosa, porque lo que nace a la vez suele ser lo mismo:
+///  - lo que de lado sale suelto, o como una barra con aire encima y debajo, es de lo que asoma por los
+///    costados a esa altura (los brazos y sus montantes, un farol en la mano), no de lo que ya venía de
+///    más arriba (el respaldo);
+///  - cuatro patas de frente y dos de lado son cuatro patas, no ocho: las de fuera van delante.
+class Owners {
+public:
+    Owners(const Outline& front, const Outline& side) : tall_(std::min(front.d.height, side.d.height)), window_(tall_ / 14) {
+        front_ = seen(front.d), side_ = seen(side.d);
+        for (int y = 1; y < tall_; ++y) {
+            descend(front_, y), descend(side_, y);
+            const auto a = piecesOf(front_, y, 0.5), b = piecesOf(side_, y, 0.5);
+            // Un cuerpo que nace entero en las dos vistas (el asiento) empieza de cero: lo de debajo cuelga de él.
+            if (a.size() == 1 && b.size() == 1 && a[0].born > y - tall_ / 3 && std::abs(a[0].born - b[0].born) <= window_ / 2)
+                for (Seen* v : {&front_, &side_})
+                    for (int x = 0; x < v->width; ++x)
+                        if (int& born = v->born[v->index(x, y)]; born >= 0) born = a[0].born;
+        }
+    }
+
+    enum : uint8_t { Shared, Empty, Whole };
+    /// Qué pasa a esa altura en cada punto (x del frente, z del lado): se reparte como siempre, no hay
+    /// nada, o es de esa pieza y llega a todo el fondo de su tramo. Vacío si no hay nada que decidir.
+    std::vector<uint8_t> row(int y) const {
+        std::vector<uint8_t> out;
+        // En el canto de arriba y en el suelo vale lo mismo que en la primera fila de dentro.
+        const auto empty = [&](int q) { return piecesOf(front_, q, 0).empty() || piecesOf(side_, q, 0).empty(); };
+        y = std::clamp(y, 0, tall_ - 1);
+        for (int k = 0; k < 6 && empty(y); ++k) y = std::clamp(y + (y < tall_ / 2 ? 1 : -1), 0, tall_ - 1);
+        const int w = front_.width, deep = side_.width;
+        const auto set = [&](int x, int z, uint8_t what) {
+            if (out.empty()) out.assign(size_t(w) * size_t(deep), Shared);
+            uint8_t& o = out[size_t(x) * size_t(deep) + size_t(z)];
+            if (o != Empty) o = what;
+        };
+        const auto pieces = piecesOf(front_, y, 0.25), depths = piecesOf(side_, y, 0.25);
+        if (pieces.size() == 4 && depths.size() == 2)
+            for (size_t p = 0; p < 4; ++p)
+                for (size_t d = 0; d < 2; ++d) {
+                    const bool outer = p == 0 || p == 3, ahead = d == 1;  // Z crece hacia delante
+                    for (int x = pieces[p].from; x <= pieces[p].to; ++x)
+                        for (int z = depths[d].from; z <= depths[d].to; ++z) set(x, z, outer == ahead ? Whole : Empty);
+                }
+        for (const Piece& d : depths) {
+            std::vector<int> bar;
+            for (int z = d.from; z <= d.to; ++z)
+                if (isBar(z, y)) bar.push_back(side_.start[side_.index(z, y)]);
+            int born = d.born;
+            if (!bar.empty()) std::nth_element(bar.begin(), bar.begin() + int64_t(bar.size() / 2), bar.end()), born = bar[bar.size() / 2];
+            else if (depths.size() < 2) continue;
+            // Si nada venía de más arriba no hay reparto que hacer.
+            const auto older = [&](const Seen& v, int q) { return v.born[v.index(q, y)] >= 0 && v.born[v.index(q, y)] < born - window_; };
+            bool any = false;
+            for (int z = 0; z < deep && !any; ++z) any = older(side_, z);
+            if (!any) continue;
+            for (const int way : {1, -1}) {
+                std::vector<int> mine, not_;
+                for (int x = way > 0 ? 0 : w - 1; x >= 0 && x < w; x += way) {
+                    const int b = front_.born[front_.index(x, y)];
+                    if (b < 0) continue;
+                    if (older(front_, x)) not_.push_back(x);
+                    else if (!not_.empty()) break;
+                    else if (b <= born + window_) mine.push_back(x);
+                }
+                if (not_.empty() || float(mine.size()) < 0.05f * float(front_.extent)) continue;
+                for (int z = d.from; z <= d.to; ++z) {
+                    for (const int x : mine) set(x, z, Whole);
+                    if (!older(side_, z))
+                        for (const int x : not_) set(x, z, Empty);
+                }
+                // Y al revés: el montante no se repite al fondo, junto al respaldo.
+                for (const Piece& e : depths)
+                    if (e.born < born - window_)
+                        for (int z = e.from; z <= e.to; ++z)
+                            for (const int x : mine) set(x, z, Empty);
+            }
+        }
+        if (out.empty()) return out;
+        // Lo que roza el borde por fuera es de quien está en el borde: si no, quedaría una lámina finísima.
+        const auto nearest = [y](const Seen& v) {
+            std::vector<int> to(size_t(v.width));
+            for (int q = 0; q < v.width; ++q) {
+                to[size_t(q)] = q;
+                for (const int d : {0, -1, 1, -2, 2})
+                    if (q + d >= 0 && q + d < v.width && v.born[v.index(q + d, y)] >= 0) {
+                        to[size_t(q)] = q + d;
+                        break;
+                    }
+            }
+            return to;
+        };
+        const auto xs = nearest(front_), zs = nearest(side_);
+        const std::vector<uint8_t> was = out;
+        for (size_t x = 0; x < xs.size(); ++x)
+            for (size_t z = 0; z < zs.size(); ++z) out[x * zs.size() + z] = was[size_t(xs[x]) * zs.size() + size_t(zs[z])];
+        return out;
+    }
+
+private:
+    struct Piece {
+        int from = 0, to = 0, born = 0;
+    };
+    /// Una silueta por columnas: dónde empieza y acaba el trozo de cada punto, y a qué altura nació; -1 fuera.
+    struct Seen {
+        int width = 0, extent = 0;
+        std::vector<int> start, end, born;
+        size_t index(int x, int y) const { return size_t(y) * size_t(width) + size_t(x); }
+    };
+
+    Seen seen(const Plane& d) const {
+        Seen s;
+        s.width = d.width;
+        s.start.assign(size_t(d.width) * size_t(tall_), -1), s.end = s.start;
+        int low = d.width, high = 0;
+        for (int x = 0; x < d.width; ++x)
+            for (int y = 0; y < tall_; ++y) {
+                if (d.at(x, y) <= 0) continue;
+                int to = y;
+                while (to + 1 < tall_ && d.at(x, to + 1) > 0) ++to;
+                for (int q = y; q <= to; ++q) s.start[s.index(x, q)] = y, s.end[s.index(x, q)] = to;
+                y = to, low = std::min(low, x), high = std::max(high, x);
+            }
+        s.extent = std::max(high - low, 1), s.born = s.start;
+        return s;
+    }
+    static void descend(Seen& s, int y) {
+        for (int x = 0; x < s.width; ++x)
+            if (const size_t i = s.index(x, y); s.born[i] >= 0 && s.born[i - size_t(s.width)] >= 0) s.born[i] = s.born[i - size_t(s.width)];
+    }
+    /// Los trozos de una fila, con la altura a la que nació esa parte de cada uno.
+    static std::vector<Piece> piecesOf(const Seen& s, int y, double part) {
+        std::vector<Piece> out;
+        std::vector<int> born;
+        for (int x = 0; x < s.width; ++x) {
+            if (s.born[s.index(x, y)] < 0) continue;
+            Piece p{x, x, 0};
+            while (p.to + 1 < s.width && s.born[s.index(p.to + 1, y)] >= 0) ++p.to;
+            born.assign(s.born.begin() + int64_t(s.index(p.from, y)), s.born.begin() + int64_t(s.index(p.to, y)) + 1);
+            const auto at = born.begin() + int64_t(part * double(born.size() - 1));
+            std::nth_element(born.begin(), at, born.end());
+            p.born = *at;
+            x = p.to;
+            out.push_back(p);
+        }
+        return out;
+    }
+    /// ¿Hay ahí, de lado, una barra: más larga que alta, a nivel y con aire debajo?
+    bool isBar(int z, int y) const {
+        const size_t i = side_.index(z, y);
+        const int from = side_.start[i], high = side_.end[i] - from;
+        if (from < 0 || side_.end[i] > tall_ - 5 - tall_ / 40 || high > tall_ / 3) return false;
+        int length = 1;
+        for (const int way : {1, -1})
+            for (int q = z + way; q >= 0 && q < side_.width; q += way, ++length)
+                if (const int other = side_.start[side_.index(q, y)]; other < 0 || std::abs(other - from) > window_ / 3) break;
+        return length > std::max(high, side_.extent / 10);
+    }
+
+    int tall_ = 0, window_ = 0;
+    Seen front_, side_;
+};
+
 }  // namespace
 
 Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token stop, const std::function<void(std::string)>& warn, ShapeInfo* info) {
@@ -626,6 +789,8 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
     const auto index = [&](int i, int j, int k) { return size_t(i) + size_t(n[0]) * (size_t(j) + size_t(n[1]) * size_t(k)); };
     const float power = 2 / std::max(s.roundness, 0.12f);
     const float far_ = 3 * h;
+    std::optional<Owners> owners;
+    if (side && !turned) owners.emplace(front, *side);
     parallelFor(size_t(n[1]), 1, [&](size_t j) {
         if (stop.stop_requested()) return;
         const float y = origin.y() + float(j) * h;
@@ -641,34 +806,49 @@ Geometry shapeFrom(const Views& views, const ShapeOptions& s, std::stop_token st
                 row.depth[q] = {r0.depth[q].from + (r1.depth[q].from - r0.depth[q].from) * mix, r0.depth[q].to + (r1.depth[q].to - r0.depth[q].to) * mix};
             row.peak = r0.peak + (r1.peak - r0.peak) * mix;
         }
+        const auto owner = owners ? owners->row(int(std::lround((front.top - y) / front.step))) : std::vector<uint8_t>();
+        const auto whose = [&](float a, float b) -> uint8_t {
+            if (owner.empty()) return Owners::Shared;
+            const int x = int(std::lround(((swap ? b : a) - front.left) / front.step)), z = int(std::lround(((swap ? a : b) - side->left) / side->step));
+            return x < 0 || z < 0 || x >= front.d.width || z >= side->d.width ? uint8_t(Owners::Shared) : owner[size_t(x) * size_t(side->d.width) + size_t(z)];
+        };
         for (int i = 0; i < n[0]; ++i) {
             const float a = origin.x() + float(i) * h, px = (a - lead.left) / lead.step, py = (lead.top - y) / lead.step;
             const float edge = lead.d.sample(px, py), u = puff.u.sample(px, py), m = std::max(puff.middle.sample(px, py), 1e-4f * h * h);
-            const float across = power == 2 ? 1 - u / m : std::pow(std::max(1 - u / m, 0.f), power / 2);
+            const float root = std::sqrt(m), off = std::sqrt(std::max(1 - u / m, 0.f));  // de 0, en el eje, a 1, en el borde
             const float ahead = relief.v.empty() ? 0 : relief.sample(px, py);
             for (int k = 0; k < n[2]; ++k) {
                 const float b = origin.z() + float(k) * h;
                 float best = -far_;
-                const auto part = [&](float middle, float reach) {
-                    const float offset = b - middle, half = std::max(offset > 0 ? reach * (1 + 0.3f * ahead) : reach, 0.2f * h), z = std::abs(offset) / half;
-                    const float g = 1 - across - (power == 2 ? z * z : std::pow(z, power));
+                const auto part = [&](float middle, float reach_) {
+                    const float offset = b - middle, half = std::max(offset > 0 ? reach_ * (1 + 0.3f * ahead) : reach_, 0.2f * h), z = std::abs(offset) / half;
+                    // Lo mucho más largo que grueso es una tabla o un listón: solo se redondean los cantos.
+                    const float aspect = std::clamp((std::max(half / root, root / half) - 1.8f) / 2.5f, 0.f, 1.f), p = guide ? power * (1 + 2 * aspect) : power;
+                    const float across = u > m ? 1 - u / m : p == 2 ? off * off : std::pow(off, p);
+                    const float g = 1 - across - (p == 2 ? z * z : std::pow(z, p));
                     // Para pasar a metros se divide por lo deprisa que cambia.
-                    const float root = std::sqrt(m), dz = power * std::pow(std::max(z, 1e-3f), power - 1) / half;
-                    const float da = power * std::pow(std::max(std::sqrt(std::max(1 - u / m, 0.f)), 1e-3f), power - 1) / root;
+                    const float dz = p * std::pow(std::max(z, 1e-3f), p - 1) / half, da = p * std::pow(std::max(off, 1e-3f), p - 1) / root;
                     best = std::max(best, std::clamp(g / std::max(std::hypot(dz, da), 0.3f / std::max(root, half)), -far_, far_));
                 };
-                if (guide) {
+                const uint8_t whom = whose(a, b);
+                if (whom == Owners::Whole) {
+                    // Una pieza con dueño ocupa todo el cruce de sus dos siluetas, con los cantos redondeados.
+                    const float r = std::max(2 * h, 0.02f * tall) * std::max(s.roundness, 0.3f), p = edge, q = guide->at(b, y);
+                    best = p < r && q < r ? r - std::hypot(r - p, r - q) : std::min(p, q);
+                    best = std::clamp(best, -far_, far_);
+                } else if (guide) {
                     // Lo delgado de una fila (el asa) tiene menos fondo que lo grueso (el cuerpo). Pero si todo es
                     // mucho más hondo que grueso es una tabla, y una tabla llega al fondo en todo su largo.
                     for (const Span& q : row.depth) {
                         const float whole = std::max(q.half(), 0.25f * h), peak = std::max(row.peak, 1e-3f * h);
-                        const float own = std::clamp((3.5f - whole / peak) / 2, 0.f, 1.f), share = std::min(std::sqrt(m) / peak, 1.2f);
+                        const float own = std::clamp((3.5f - whole / peak) / 2, 0.f, 1.f), share = std::min(root / peak, 1.2f);
                         part(q.middle(), whole * (own >= 1 ? share : std::pow(share, own)));
                     }
-                } else part(0, evenly * std::sqrt(m));
+                } else part(0, evenly * root);
                 float d = std::min({best, std::clamp(edge, -far_, far_), y});
                 if (guide) d = std::min(d, guide->at(b, y));
                 if (top) d = std::min(d, top->at(swap ? b : a, swap ? -a : -b));
+                if (whom == Owners::Empty) d = std::min(d, -0.5f * h);
                 field[index(i, int(j), k)] = d;
             }
         }

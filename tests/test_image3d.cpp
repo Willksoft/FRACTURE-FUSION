@@ -96,6 +96,25 @@ TEST_CASE("de imagen a 3D: una mesa conserva las cuatro patas", "[image3d]") {
     CHECK(std::none_of(g.positions().begin(), g.positions().end(), [](const Vec3& p) { return p.y() < 0.5f && std::abs(p.x()) < 0.4f; }));
 }
 
+TEST_CASE("de imagen a 3D: un sillón con brazos no lleva una mesa entre ellos y tiene cuatro patas, no ocho", "[image3d]") {
+    const Geometry chair = made("caja 0 0,4 0 0,7 0,1 0,6 madera\ncaja 0 0,5 -0,26 0,5 0,6 0,08 madera\n"
+                                "caja 0,31 0,68 0,02 0,08 0,05 0,48 madera espejo\ncaja 0,31 0,5 0,2 0,06 0,18 0,06 madera espejo\n"
+                                "caja 0,31 0 0,25 0,06 0,4 0,06 madera espejo\ncaja 0,2 0 -0,25 0,06 0,4 0,06 madera espejo");
+    const Geometry g = shapeFrom(views(chair, true, false, false), {.height = chair.bounds().size().y(), .roundness = 0.2f, .detail = 140}, {}, quietly);
+    CHECK(isClosed(g));
+    CHECK(signedVolume(g) == Approx(signedVolume(chair)).epsilon(0.1));
+    CHECK(iou(chair, g, View::Front) > 0.95);
+    CHECK(iou(chair, g, View::Right) > 0.95);
+    CHECK(iou(chair, g, View::Top) > 0.95);
+    const auto anyIn = [&](const Vec3& from, const Vec3& to) {
+        return std::any_of(g.positions().begin(), g.positions().end(), [&](const Vec3& p) { return (p.array() > from.array()).all() && (p.array() < to.array()).all(); });
+    };
+    CHECK_FALSE(anyIn({-0.22f, 0.53f, -0.18f}, {0.22f, 1, 0.3f}));   // aire entre los brazos
+    CHECK(anyIn({0.26f, 0.66f, -0.2f}, {0.36f, 0.75f, 0.3f}));       // y los brazos, en su sitio
+    CHECK_FALSE(anyIn({0.27f, -1, -0.3f}, {0.36f, 0.3f, -0.2f}));    // la pata de fuera no se repite detrás
+    CHECK_FALSE(anyIn({0.16f, -1, 0.2f}, {0.24f, 0.3f, 0.3f}));      // ni la de dentro, delante
+}
+
 TEST_CASE("de imagen a 3D: con una sola foto sale entero, cerrado y simétrico", "[image3d]") {
     const Geometry vase = made("torno 0 0 0 0,05 0 0,09 0,1 0,04 0,2 0,05 0,25 ceramica azul");
     ShapeInfo info;
