@@ -107,7 +107,7 @@ void registerObj(Registry& registry) {
                                  .tip("Muchos STL y PLY tienen el eje Z hacia arriba: si el objeto sale tumbado, elige Z.")},
                   .cook = importMesh, .externalKey = meshKey});
     registry.add({.id = "export_obj", .label = "Exportar malla", .category = category::files,
-                  .description = "Guarda la geometría en OBJ, STL, PLY, GLB o USDA, según la extensión del archivo.",
+                  .description = "Guarda la geometría en OBJ, STL, PLY, GLB o USDA, y el humo en VDB, según la extensión del archivo.",
                   .inputs = {{"Geometría"}},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileSave)},
                   .cook = [](CookContext& c) { return c.input(0); }, .externalKey = {}, .exportsFile = true});

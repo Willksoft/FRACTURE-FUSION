@@ -57,10 +57,25 @@ Parts readFbx(std::string_view bytes, const std::filesystem::path& path, const I
 Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options);
 
 void writeObj(const Geometry& geometry, const std::filesystem::path& path);
-void writeUsd(const Geometry& geometry, const std::filesystem::path& path);
+/// Humo y fuego. `empty`: si no hay nada de nada, da un archivo sin humo en vez de fallar.
+std::string writeVdb(const Geometry& geometry, bool empty = false);
 std::string writeStl(const Geometry& geometry);
 std::string writePly(const Geometry& geometry);
 std::string writeGlb(const Geometry& geometry);
+
+/// USD en texto, con uno o varios fotogramas, que van en orden. Lo que no cambia
+/// se escribe una sola vez. Sin finish() no queda ningún archivo.
+class UsdWriter {
+public:
+    UsdWriter(std::filesystem::path path, int first, int last, int fps);
+    ~UsdWriter();
+    void add(const Geometry& geometry, int frame);
+    void finish();
+
+private:
+    struct Parts;
+    std::unique_ptr<Parts> parts_;
+};
 
 /// Nombres de las imágenes para un archivo que las lleva aparte. Las que venían
 /// dentro de otro se guardan al lado, sin pisar ninguna distinta.

@@ -7,6 +7,7 @@
 #include "ff/render/path_tracer.h"
 #include "ff/render/render_nodes.h"
 #include "ff/script.h"
+#include "ff/sequence.h"
 
 #include <charconv>
 #include <iostream>
@@ -26,14 +27,14 @@ constexpr const char* kUsage =
     "Uso:\n"
     "  ffusion-cli nodes                              Lista los nodos y sus parámetros\n"
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
-    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl o ply) o la imagen (png, jpg o hdr)\n"
+    "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl, ply o usda), el humo (vdb) o la imagen (png, jpg, hdr, exr o avi)\n"
     "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
     "  --set NODO.PARÁMETRO=VALOR Cambia un valor sin tocar el proyecto (X,Y,Z en vectores)\n"
     "  --frame N                  Fotograma de la animación (1 si no se indica)\n"
-    "  --frames A-B               Varios fotogramas, en archivos numerados\n"
+    "  --frames A-B               Varios fotogramas: en archivos numerados o, en usda y avi, todos en uno\n"
     "  --size ANCHOxALTO          Tamaño de la imagen (1280x720 si no se indica)\n"
     "  --final                    Render final, con luces y materiales (no usa la tarjeta gráfica)\n"
     "  --samples N                Calidad del render final (64 si no se indica)\n"
@@ -192,6 +193,8 @@ int run(const std::vector<std::string>& args) {
         if (start.geometry)
             camera.frame(buildRenderMesh(*start.geometry, look).bounds, float(a.width) / float(std::max(a.height, 1)));
     }
+    std::optional<SequenceWriter> writer;
+    if (a.command != "info") writer.emplace(fromUtf8(a.output), a.firstFrame, a.lastFrame, project.graph.timeline().fps);
     for (int frame = a.firstFrame; frame <= a.lastFrame; ++frame) {
         const CookResult result = cooker.cook(project.graph, target, folder, {}, frame);
         std::ostream& log = a.command == "info" ? std::cout : std::cerr;
@@ -210,17 +213,16 @@ int run(const std::vector<std::string>& args) {
         }
         if (!result.geometry) throw std::runtime_error("No se ha podido calcular el resultado");
         if (a.command == "info") continue;
-        auto file = fromUtf8(a.output);
-        if (a.lastFrame > a.firstFrame) file = numberedFile(file, frame);
-        if (a.command == "export") saveResult(*result.geometry, file);
-        else if (result.geometry->picture) savePicture(*result.geometry->picture, file);
+        if (a.command == "export" || result.geometry->picture) writer->add(*result.geometry, frame);
         else if (a.final) {
             PathTracer tracer(result.geometry, camera, a.width, a.height);
             while (tracer.samples() < a.samples) tracer.addSample();
-            savePng(tracer.image(a.denoise), file);
-        } else savePng(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), file);
-        std::cout << "Guardado: " << toUtf8(file) << "\n";
+            writer->add(tracer.image(a.denoise), frame);
+        } else writer->add(renderer->render(buildRenderMesh(*result.geometry, look), camera, a.width, a.height, {.wireframe = a.wire}), frame);
+        if (!writer->oneFile()) std::cout << "Guardado: " << toUtf8(writer->file(frame)) << "\n";
     }
+    if (writer) writer->finish();
+    if (writer && writer->oneFile()) std::cout << "Guardado: " << a.output << "\n";
     return 0;
 }
 

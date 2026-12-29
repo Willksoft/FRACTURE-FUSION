@@ -25,6 +25,8 @@ Image loadImage(const std::filesystem::path& path);
 Image decodeImage(std::string_view bytes, const std::string& name);
 
 std::string encodePng(const Image& image);
+/// Sin transparencia. `quality` va de 1 a 100.
+std::string encodeJpg(const Image& image, int quality);
 /// Lanza std::runtime_error si no se puede escribir.
 void savePng(const Image& image, const std::filesystem::path& path);
 

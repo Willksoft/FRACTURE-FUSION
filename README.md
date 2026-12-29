@@ -26,15 +26,15 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 - **Render final:** trazado de caminos con el procesador, imagen a imagen o animación.
 - **Componer imágenes:** renders con opacidad y distancia, mezclas, máscaras, corrección de color, desenfoque, resplandor, enfoque y niebla por distancia, quitar fondos de color, recorte a mano animado, seguimiento de puntos en vídeo, estabilizar, texto y secuencias.
 - **Programar:** nodo de expresiones, rápido y sin permisos; nodo con código Python, nodos propios en archivos `.py` y proyectos desde un programa.
-- **Archivos:** lee OBJ, STL, PLY, GLB, GLTF y FBX; guarda OBJ, STL, PLY, GLB y USD (`.usda`), también como secuencia. Imágenes en PNG, JPG, HDR y EXR, este con distancia y normales.
+- **Archivos:** lee OBJ, STL, PLY, GLB, GLTF y FBX; guarda OBJ, STL, PLY, GLB y USD (`.usda`), y el humo y el fuego en VDB. La animación va entera en un archivo USD, o en uno por fotograma en los demás. Imágenes en PNG, JPG, HDR y EXR, este con distancia y normales, y vídeo AVI.
 
 Limitaciones actuales:
 
 - Las simulaciones, el render final y la composición usan el procesador, no la tarjeta gráfica.
 - El esqueleto de un archivo no se puede retocar, solo reproducir; los huesos propios reparten la piel por cercanía, sin pintar pesos.
-- No lee USD, Alembic ni VDB, y no guarda animación en un solo archivo: se exporta un archivo por fotograma.
+- No lee USD, Alembic ni VDB. El USD es de texto: una animación larga con mucho detalle ocupa cientos de MB.
 - El relieve por altura no se guarda en GLB ni en USD; los mapas de normales, sí.
-- El vídeo se lee como secuencia de imágenes, no como MP4. El seguimiento es de uno o dos puntos, no de cámara 3D.
+- El vídeo es AVI (Motion JPEG), sin sonido y de hasta 2 GB. Un MP4 hay que convertirlo antes: `ffmpeg -i toma.mp4 -c:v mjpeg -q:v 2 toma.avi`. El seguimiento es de uno o dos puntos, no de cámara 3D.
 - En Python no se pueden escribir simulaciones que dependan del fotograma anterior.
 
 ## Uso
@@ -75,6 +75,9 @@ romper o animar el objeto: desde ahí acompañan a cada trozo.
 que tienen una entrada «Máscara» solo actúan donde la máscara es clara. Con *Fondo transparente* se
 puede poner otro cielo detrás, y «Enfoque por distancia» cambia el foco sin repetir el render.
 Mientras se trabaja conviene un tamaño pequeño y pocas muestras; se suben para la imagen final.
+
+**Vídeo.** «Leer imagen» abre también un AVI, un fotograma cada vez. Para guardar el resultado como vídeo, usa
+*Archivo → Exportar la animación…* o el botón *Animación…* del render final, y elige AVI.
 
 **Recorte a mano.** Con el nodo seleccionado, sus puntos se arrastran sobre la imagen. Doble clic añade
 uno, o quita el que esté debajo. Para ver lo que queda fuera, muestra el nodo anterior con su ojo. Con *Cambia con el tiempo*, la forma se guarda en el fotograma actual.

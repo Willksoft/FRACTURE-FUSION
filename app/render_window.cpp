@@ -3,6 +3,7 @@
 #include "dialogs.h"
 #include "ff/cooker.h"
 #include "ff/files.h"
+#include "ff/sequence.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -175,6 +176,7 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
     status_->setText(tr("Preparando…"));
     launch([this, s, file, first, last, w, h, samples, denoise](std::stop_token stop, std::stop_token) {
         Cooker cooker;
+        SequenceWriter writer(file, first, last, s.graph.timeline().fps);
         for (int frame = first; frame <= last; ++frame) {
             const CookResult result = cooker.cook(s.graph, s.node, s.folder, stop, frame);
             if (!result.cancelled && !result.geometry) {
@@ -183,7 +185,7 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
                 throw std::runtime_error("No se puede renderizar porque hay nodos con errores");
             }
             if (!result.cancelled && result.geometry->picture) {
-                savePicture(*result.geometry->picture, numberedFile(file, frame));
+                writer.add(*result.geometry, frame);
                 post([this, im = result.geometry->picture->image(), done = (frame - first + 1) * samples, frame, last] {
                     showImage(im);
                     progress_->setValue(done);
@@ -201,16 +203,19 @@ void RenderWindow::startAnimation(const std::filesystem::path& file, int first, 
                 if (!stop.stop_requested()) {
                     const Image im = tracer.image(denoise, stop);
                     if (!stop.stop_requested()) {
-                        savePng(im, numberedFile(file, frame));
+                        writer.add(im, frame);
                         post([this, im] { showImage(im); });
                     }
                 }
             }
             if (stop.stop_requested()) {
-                post([this, saved = frame - first] { finish(tr("Parado. Imágenes guardadas: %1").arg(saved), false); });
+                // Un vídeo a medias también sirve: se guarda hasta aquí.
+                if (frame > first) writer.finish();
+                post([this, saved = frame - first] { finish(tr("Parado. Fotogramas guardados: %1").arg(saved), false); });
                 return;
             }
         }
+        writer.finish();
         post([this, folder = QString::fromStdString(toUtf8(file.parent_path()))] {
             finish(tr("Animación guardada en %1").arg(folder), false);
         });
@@ -239,7 +244,7 @@ void RenderWindow::askAnimation() {
     auto* form = new QFormLayout(&dialog);
     form->addRow(tr("Desde el fotograma"), first);
     form->addRow(tr("Hasta el fotograma"), last);
-    form->addRow(new QLabel(tr("Se guarda una imagen PNG numerada por fotograma.")));
+    form->addRow(new QLabel(tr("Se guarda un vídeo AVI, o una imagen PNG numerada por fotograma.")));
     auto* buttons = new QDialogButtonBox;
     buttons->addButton(tr("Elegir archivo…"), QDialogButtonBox::AcceptRole);
     buttons->addButton(tr("Cancelar"), QDialogButtonBox::RejectRole);
@@ -248,8 +253,9 @@ void RenderWindow::askAnimation() {
     connect(first, &QSpinBox::valueChanged, last, &QSpinBox::setMinimum);
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
-    QString file = QFileDialog::getSaveFileName(this, tr("Guardar animación"), {}, tr("Imágenes PNG (*.png)"));
-    file = withSuffix(this, file, "png");
+    QString chosen;
+    QString file = QFileDialog::getSaveFileName(this, tr("Guardar animación"), {}, tr("Vídeo AVI (*.avi);;Imágenes PNG numeradas (*.png)"), &chosen);
+    file = withSuffix(this, file, suffixOf(chosen));
     if (!file.isEmpty()) startAnimation(fromUtf8(file.toStdString()), first->value(), last->value());
 }
 

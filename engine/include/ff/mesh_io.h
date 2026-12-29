@@ -16,13 +16,13 @@ struct ImportOptions {
 
 /// Extensiones que se pueden leer y escribir, sin punto.
 inline constexpr std::string_view kImportFormats[] = {"obj", "stl", "ply", "glb", "gltf", "fbx"};
-inline constexpr std::string_view kExportFormats[] = {"obj", "stl", "ply", "glb", "usda"};
+inline constexpr std::string_view kExportFormats[] = {"obj", "stl", "ply", "glb", "usda", "vdb"};
 
 /// Lee una malla en el formato que diga la extensión. Lanza CookError.
 Geometry loadMesh(const std::filesystem::path& path, const ImportOptions& options = {});
 
 /// Escribe la geometría en el formato que diga la extensión. OBJ, GLB y USDA llevan
-/// materiales y texturas; PLY, colores; STL, solo la forma. Lanza CookError.
+/// materiales y texturas; PLY, colores; STL, solo la forma; VDB, solo humo y fuego. Lanza CookError.
 void saveMesh(const Geometry& geometry, const std::filesystem::path& path);
 
 }  // namespace ff

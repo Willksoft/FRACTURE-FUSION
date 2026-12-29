@@ -2,8 +2,10 @@
 
 #include "compositing.h"
 #include "ff/files.h"
+#include "ff/sequence.h"
 #include "hash.h"
 #include "nodes/nodes.h"
+#include "video.h"
 
 #include <tbb/parallel_for.h>
 
@@ -301,13 +303,19 @@ void registerImages(Registry& registry) {
         registry.add(std::move(type));
     };
     add({.id = "image_load", .label = "Leer imagen", .category = {},
-         .description = "Lee una imagen o una secuencia numerada, para componerla con los renders.", .inputs = {},
+         .description = "Lee una imagen, una secuencia numerada o un vídeo AVI, para componerlos con los renders.", .inputs = {},
          .params = {ParamSpec::imageFile("path", "Archivo"),
                     ParamSpec::boolean("sequence", "Es una secuencia", false).tip("Lee en cada fotograma la imagen con su número: «toma_0001.png», «toma_0002.png»…"),
-                    ParamSpec::integer("shift", "Empieza en el número", 1, 0, 200).limits(0, 1000000).tip("Número de la imagen del primer fotograma.")},
+                    ParamSpec::integer("shift", "Empieza en el número", 1, 0, 200).limits(0, 1000000).tip("Número de la imagen, o del fotograma del vídeo, que va en el primer fotograma.")},
          .cook = [](CookContext& c) {
              auto path = c.getPath("path");
              if (path.empty()) throw CookError("Elige un archivo");
+             if (extensionOf(path) == "avi") {
+                 const int wanted = c.frame() - 1 + c.getInt("shift");
+                 const VideoFrame f = readVideoFrame(path, wanted - 1);
+                 if (wanted > f.count) c.warn("El vídeo tiene " + std::to_string(f.count) + " fotogramas: a partir de ahí se repite el último");
+                 return deliver(c, Picture(f.image));
+             }
              if (c.getBool("sequence")) path = sequenceFile(path, c.frame() - 1 + c.getInt("shift"));
              return deliver(c, loadPicture(path));
          },
@@ -318,7 +326,7 @@ void registerImages(Registry& registry) {
              h.add(folder);
              return h.value();
          },
-         .usesTime = [](const ParamMap& p) { return std::get<bool>(p.at("sequence")); }});
+         .usesTime = [](const ParamMap& p) { return std::get<bool>(p.at("sequence")) || extensionOf(fromUtf8(std::get<std::string>(p.at("path")))) == "avi"; }});
     add({.id = "image_color", .label = "Fondo de color", .category = {}, .description = "Una imagen de un color, o un degradado de arriba abajo.",
          .inputs = {},
          .params = {widthParam(), heightParam(), colorParam("color", "Color", Vec3(0.18f, 0.35f, 0.62f)), ParamSpec::boolean("gradient", "Degradado", false),

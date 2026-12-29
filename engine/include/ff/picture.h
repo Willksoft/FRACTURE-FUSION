@@ -7,8 +7,6 @@
 
 namespace ff {
 
-class Geometry;
-
 /// Imagen que viaja entre nodos, con la primera fila arriba.
 ///
 /// El color es cantidad de luz (1 es blanco) ya multiplicada por la opacidad,
@@ -33,6 +31,8 @@ struct Picture {
 
     /// Para verla o guardarla, con 8 bits por canal.
     Image image() const;
+    /// Lo mismo sobre negro, para los formatos sin transparencia.
+    Image opaque() const;
 };
 
 /// Lee cualquier formato de loadImage(). En HDR y EXR conserva la luz por encima del blanco,
@@ -40,8 +40,5 @@ struct Picture {
 Picture loadPicture(const std::filesystem::path& path);
 /// PNG, JPG (sin transparencia) HDR o EXR, según la extensión. Lanza std::runtime_error.
 void savePicture(const Picture& picture, const std::filesystem::path& path);
-
-/// Guarda lo que entrega un nodo: su imagen, si la tiene, o su malla.
-void saveResult(const Geometry& result, const std::filesystem::path& path);
 
 }  // namespace ff

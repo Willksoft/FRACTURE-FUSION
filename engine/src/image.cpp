@@ -40,6 +40,15 @@ std::string encodePng(const Image& image) {
     return encoded;
 }
 
+std::string encodeJpg(const Image& image, int quality) {
+    std::string encoded;
+    const int ok = stbi_write_jpg_to_func(
+        [](void* target, void* data, int size) { static_cast<std::string*>(target)->append(static_cast<char*>(data), size_t(size)); },
+        &encoded, image.width, image.height, 4, image.rgba.data(), quality);
+    if (!ok) throw std::runtime_error("No se ha podido codificar la imagen");
+    return encoded;
+}
+
 void savePng(const Image& image, const std::filesystem::path& path) { writeFileSafely(path, encodePng(image)); }
 
 }  // namespace ff

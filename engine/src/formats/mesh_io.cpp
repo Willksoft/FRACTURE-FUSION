@@ -1,6 +1,7 @@
 #include "formats/formats.h"
 
 #include "ff/files.h"
+#include "ff/sequence.h"
 #include "ff/mesh_ops.h"
 #include "ff/texture.h"
 
@@ -194,18 +195,6 @@ double Words::number() {
 
 }  // namespace formats
 
-namespace {
-
-std::string extensionOf(const std::filesystem::path& path) {
-    std::string e = toUtf8(path.extension());
-    if (!e.empty()) e.erase(0, 1);
-    for (char& c : e)
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-    return e;
-}
-
-}  // namespace
-
 Geometry loadMesh(const std::filesystem::path& path, const ImportOptions& options) {
     const std::string kind = extensionOf(path);
     try {
@@ -230,11 +219,16 @@ void saveMesh(const Geometry& g, const std::filesystem::path& path) {
         if (kind == "stl") return writeFileSafely(path, formats::writeStl(g));
         if (kind == "ply") return writeFileSafely(path, formats::writePly(g));
         if (kind == "glb") return writeFileSafely(path, formats::writeGlb(g));
-        if (kind == "usda") return formats::writeUsd(g, path);
+        if (kind == "vdb") return writeFileSafely(path, formats::writeVdb(g));
+        if (kind == "usda") {
+            formats::UsdWriter writer(path, 1, 1, 24);
+            writer.add(g, 1);
+            return writer.finish();
+        }
     } catch (const std::runtime_error& e) {
         throw CookError(e.what());
     }
-    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY, GLB y USDA");
+    throw CookError("No se puede guardar en «." + kind + "». Sirven OBJ, STL, PLY, GLB y USDA, y VDB para el humo");
 }
 
 }  // namespace ff

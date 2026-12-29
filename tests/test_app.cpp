@@ -148,6 +148,9 @@ private Q_SLOTS:
         render.startAnimation(fromUtf8(dir.filePath("a.png").toStdString()), 1, 3);
         QVERIFY(ended.wait(20000));
         QCOMPARE(QDir(dir.path()).entryList({"*.png"}, QDir::Files).size(), 3);
+        render.startAnimation(fromUtf8(dir.filePath("a.avi").toStdString()), 1, 3);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"*.avi*"}, QDir::Files), QStringList{"a.avi"});
 
         // Cerrar el programa a medias no lo bloquea.
         set("samples", 100000);

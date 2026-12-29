@@ -2,6 +2,7 @@
 
 #include "ff/files.h"
 #include "ff/mesh_io.h"
+#include "ff/sequence.h"
 
 #include <QTimer>
 
@@ -105,12 +106,14 @@ void CookController::work(const Job& job, std::stop_token stop) {
     out.node = job.node;
     QString error;
     try {
+        std::optional<SequenceWriter> writer;
+        if (!job.exportFile.empty()) writer.emplace(job.exportFile, job.frame, job.lastFrame, job.graph.timeline().fps);
         for (int frame = job.frame; job.node != kNoNode && frame <= job.lastFrame; ++frame) {
             out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop, frame);
             if (out.result.cancelled || !out.result.geometry) break;
-            if (!job.exportFile.empty())
-                saveResult(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
+            if (writer) writer->add(*out.result.geometry, frame);
         }
+        if (writer && out.result.geometry && !out.result.cancelled) writer->finish();
         if (job.exportFile.empty()) {
             if (out.result.geometry)  // una imagen da una malla vacía
                 out.mesh = std::make_shared<RenderMesh>(buildRenderMesh(*out.result.geometry, {.color = job.color}));

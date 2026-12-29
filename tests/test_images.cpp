@@ -3,6 +3,7 @@
 #include "ff/files.h"
 #include "ff/mesh_io.h"
 #include "ff/picture.h"
+#include "ff/sequence.h"
 
 #include <chrono>
 #include <thread>

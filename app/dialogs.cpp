@@ -23,15 +23,15 @@ QString importFilter() {
 
 QString exportFilter() {
     return QObject::tr("OBJ, para casi cualquier programa (*.obj);;GLB, con las texturas dentro (*.glb);;"
-                       "STL, para impresión 3D (*.stl);;PLY, con colores (*.ply);;USD, para programas de cine (*.usda)");
+                       "STL, para impresión 3D (*.stl);;PLY, con colores (*.ply);;USD, para programas de cine, con la animación en un solo archivo (*.usda);;VDB, para humo y fuego (*.vdb)");
 }
 
 QString imageFilter() {
-    return QObject::tr("Imágenes (*.png *.jpg *.jpeg *.tga *.bmp *.hdr *.exr);;Todos los archivos (*)");
+    return QObject::tr("Imágenes (*.png *.jpg *.jpeg *.tga *.bmp *.hdr *.exr);;Vídeo AVI (*.avi);;Todos los archivos (*)");
 }
 
 QString imageExportFilter() {
-    return QObject::tr("PNG, con transparencia (*.png);;JPG, más pequeño (*.jpg);;HDR, con toda la luz (*.hdr);;EXR, con luz, distancia y normales (*.exr)");
+    return QObject::tr("PNG, con transparencia (*.png);;JPG, más pequeño (*.jpg);;HDR, con toda la luz (*.hdr);;EXR, con luz, distancia y normales (*.exr);;AVI, un vídeo con toda la animación (*.avi)");
 }
 
 QString suffixOf(const QString& filter) {

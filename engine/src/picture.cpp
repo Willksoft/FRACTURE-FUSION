@@ -57,6 +57,12 @@ Image Picture::image() const {
     return out;
 }
 
+Image Picture::opaque() const {
+    Picture solid(width, height);
+    for (size_t i = 0; i < color.size(); ++i) solid.color[i] << color[i].head<3>(), 1.f;
+    return solid.image();
+}
+
 Picture loadPicture(const std::filesystem::path& path) {
     const std::string bytes = readFile(path);
     if (bytes.starts_with("\x76\x2f\x31\x01")) return decodeExr(bytes, toUtf8(path));
@@ -82,10 +88,7 @@ void savePicture(const Picture& p, const std::filesystem::path& path) {
     if (p.color.empty()) throw std::runtime_error("La imagen está vacía");
     if (kind == ".png") encoded = encodePng(p.image());
     else if (kind == ".jpg" || kind == ".jpeg") {
-        Picture opaque = p;
-        for (Vec4& c : opaque.color) c.w() = 1;
-        const Image im = opaque.image();
-        if (!stbi_write_jpg_to_func(append, &encoded, im.width, im.height, 4, im.rgba.data(), 92)) encoded.clear();
+        encoded = encodeJpg(p.opaque(), 92);
     } else if (kind == ".hdr") {
         std::vector<float> rgb;
         rgb.reserve(p.color.size() * 3);
@@ -96,11 +99,6 @@ void savePicture(const Picture& p, const std::filesystem::path& path) {
     else throw std::runtime_error("Las imágenes se guardan en PNG, JPG, HDR o EXR: elige una de esas extensiones");
     if (encoded.empty()) throw std::runtime_error("No se ha podido codificar la imagen");
     writeFileSafely(path, encoded);
-}
-
-void saveResult(const Geometry& result, const std::filesystem::path& path) {
-    if (result.picture) savePicture(*result.picture, path);
-    else saveMesh(result, path);
 }
 
 }  // namespace ff
