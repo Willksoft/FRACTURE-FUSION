@@ -27,6 +27,13 @@ float inverse(float x) {
 
 float sane(float v, float high) { return v > 0 ? std::min(v, high) : 0.f; }  // también quita los valores imposibles
 
+/// Fuera de la imagen se ve su reflejo: si se repitiera el último renglón, la red tomaría esas rayas por detalle.
+int mirrored(int v, int size) {
+    if (size == 1) return 0;
+    v %= 2 * size - 2;
+    return v < size ? v : 2 * size - 2 - v;
+}
+
 /// Brillo medio de la escena, por cuadros, para llevarla a uno conocido.
 float exposure(const RenderLayers& in) {
     constexpr int kBin = 16;
@@ -67,9 +74,9 @@ std::vector<Vec3> cleanRender(const RenderLayers& in, std::stop_token stop) {
             const int x1 = std::min(in.width, tx + w + kMargin), y1 = std::min(in.height, ty + h + kMargin);
             ai::Tensor tile(9, up(y1 - y0), up(x1 - x0));
             parallelFor(size_t(tile.height), 8, [&](size_t row) {
-                const int y = std::min(y0 + int(row), in.height - 1);
+                const int y = mirrored(y0 + int(row), in.height);
                 for (int x = 0; x < tile.width; ++x) {
-                    const size_t from = size_t(y) * size_t(in.width) + size_t(std::min(x0 + x, in.width - 1)), to = row * size_t(tile.width) + size_t(x);
+                    const size_t from = size_t(y) * size_t(in.width) + size_t(mirrored(x0 + x, in.width)), to = row * size_t(tile.width) + size_t(x);
                     for (int k = 0; k < 3; ++k) {
                         tile.plane(k)[to] = forward(sane(in.color[from][k] * scale, kBrightest)) / top;
                         tile.plane(3 + k)[to] = sane(in.albedo[from][k], 1);

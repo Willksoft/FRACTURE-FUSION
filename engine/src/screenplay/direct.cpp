@@ -188,10 +188,16 @@ private:
     }
 
     Vec3 freeStand(int who) {
-        for (const Spot& s : place_.stands) {
-            const bool taken = std::any_of(actors_.begin(), actors_.end(), [&](const Actor& a) { return a.here && &a != &actors_[size_t(who)] && !a.seated && (a.at - s.at).norm() < 0.6f; });
-            if (!taken) return s.at;
-        }
+        // Mejor donde no le tape la cara a nadie: la cámara mira desde el frente.
+        for (const bool covers : {false, true})
+            for (const Spot& s : place_.stands) {
+                const bool bad = std::any_of(actors_.begin(), actors_.end(), [&](const Actor& a) {
+                    if (!a.here || &a == &actors_[size_t(who)]) return false;
+                    const Vec3 head = a.seated ? Vec3(a.at - facing(a.turn) * 0.42f) : a.at;
+                    return (!a.seated && (a.at - s.at).norm() < 0.6f) || (!covers && s.at.z() > head.z() + 0.2f && std::abs(s.at.x() - head.x()) < 0.7f);
+                });
+                if (!bad) return s.at;
+            }
         return place_.stands.back().at + Vec3(0.5f * float(who), 0, 0.6f);
     }
     const Spot* freeSeat(int who) {
@@ -551,12 +557,13 @@ private:
         const double when = (b.from + b.to) / 2;
         const auto personName = [&](int who) { return actors_[size_t(who)].person->name; };
         std::vector<Vec3> heads;
+        std::vector<size_t> who;
         for (size_t i = 0; i < actors_.size(); ++i) {
             const Actor& a = actors_[i];
             if (a.track.empty()) continue;
             if (const auto gone = left_.find(int(i)); gone != left_.end() && gone->second < b.from) continue;
             if (const auto came = entered_.find(int(i)); came != entered_.end() && came->second > when) continue;
-            heads.push_back(a.head(when));
+            heads.push_back(a.head(when)), who.push_back(i);
         }
         Frame frame = b.frame;
         if (frame == Frame::Group && heads.size() < 2) frame = b.subject >= 0 ? Frame::Medium : Frame::General;
@@ -578,13 +585,14 @@ private:
             s.fov = 32;
             const float wide = std::max(hi.x() - lo.x() + 1.1f, 1.5f * (hi.y() - lo.y()) + 1.7f);
             const float distance = wide / (2 * std::tan(float(kPi) / 180 * s.fov / 2) * 16 / 9) + (hi.z() - lo.z()) / 2;
-            // Desde donde nadie tape a nadie, lo más de frente posible.
+            // Desde donde nadie tape a nadie, lo más de frente posible. Cuenta sobre todo cómo acaba el plano.
             float best = -1;
             for (const float x : {0.22f, -0.22f, 0.5f, -0.5f, 0.85f, -0.85f}) {
                 const Vec3 camera = inside(s.target + Vec3(x, 0.13f, 1).normalized() * distance);
                 float gap = 0.45f;
                 for (size_t i = 0; i < people; ++i)
-                    for (size_t j = i + 1; j < people; ++j) gap = std::min(gap, apart(camera, heads[i], heads[j]));
+                    for (size_t j = i + 1; j < people; ++j)
+                        for (const double t : {when, b.to}) gap = std::min(gap, apart(camera, actors_[who[i]].head(t), actors_[who[j]].head(t)));
                 if (gap > best + 0.05f) best = gap, s.camera = camera;
             }
             s.aperture = 0.006f;
@@ -617,13 +625,16 @@ private:
                 // Si alguien queda delante de la cámara, se aparta hacia el lado.
                 for (size_t i = 0; i < actors_.size(); ++i)
                     if (int(i) != b.subject && !actors_[i].track.empty())
-                        if (const Vec3 h = actors_[i].head(when); flat(h - s.camera).norm() < 0.5f) s.camera += side * (0.55f - flat(h - s.camera).norm());
+                        if (const Vec3 h = actors_[i].head(when); h.y() > s.camera.y() - 0.3f && flat(h - s.camera).norm() < 0.5f) s.camera += side * (0.55f - flat(h - s.camera).norm());
                 s.camera = inside(s.camera);
                 // Nadie se queda entre la cámara y la cara.
                 for (int tries = 0; tries < 10; ++tries) {
                     const bool hidden = std::any_of(actors_.begin(), actors_.end(), [&](const Actor& o) {
                         if (&o == &a || o.track.empty()) return false;
                         const Vec3 h = o.head(when);
+                        // Por encima de quien está sentado se ve bien.
+                        const float part = flat(h - s.camera).norm() / std::max(flat(head - s.camera).norm(), 1e-3f);
+                        if (h.y() + 0.2f < s.camera.y() + (head.y() - 0.15f - s.camera.y()) * part) return false;
                         return flat(h - s.camera).norm() < flat(head - s.camera).norm() && apart(s.camera, head, h) < 0.36f;
                     });
                     if (!hidden) break;
@@ -768,6 +779,7 @@ private:
                 if (!a.unseen.empty()) x += 170;
                 continue;
             }
+            if (words::hasAny(a.person->words, {"barba", "barbud*", "bigot*"}) && a.person->words.find("sin barba") == std::string::npos) film_.notes.push_back("«" + a.person->name + "» sale sin barba ni bigote: todavía no se pueden poner.");
             ParamMap look = create::look(*a.person, *registry_.find("human"));
             look["position"] = a.first.at, look["turn"] = double(a.first.turn), look["acting"] = a.acting;
             const NodeId id = add("human", a.person->name, look, x, std::max(y + 20, 380.f));

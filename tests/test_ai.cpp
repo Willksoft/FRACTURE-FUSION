@@ -257,6 +257,20 @@ TEST_CASE("Limpiar el grano: se acerca a la imagen sin él y conserva los bordes
     };
     const std::vector<Vec3> clean = cleanRender(layers);
     CHECK(error(clean) < 0.15 * error(layers.color));
+    {
+        // Con un alto que no es múltiplo del bloque de la red, el último renglón sale tan limpio como los demás.
+        RenderLayers cut = layers;
+        cut.height = 52;
+        const size_t n = 900 * 52;
+        cut.color.resize(n), cut.albedo.resize(n), cut.normal.resize(n);
+        const std::vector<Vec3> edge = cleanRender(cut);
+        const auto row = [&](size_t y) {
+            double sum = 0;
+            for (size_t x = 0; x < 900; ++x) sum += double((edge[y * 900 + x] - truth[y * 900 + x]).squaredNorm());
+            return std::sqrt(sum / 900);
+        };
+        CHECK(row(51) < 2 * row(26));
+    }
 
     // Una escena mil veces más oscura sale igual de limpia, y un valor imposible no la estropea.
     RenderLayers dark = layers;
