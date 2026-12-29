@@ -165,7 +165,7 @@ std::vector<Body::Covered> coveredBy(const Body& body) {
         if (!around(p, 0)) continue;
         const RayHit hit = tree.closest({p + Vec3(0, 0, 0.1f), -Vec3::UnitZ()});
         if (!hit || 0.1f - hit.t < 0.0004f) continue;
-        out.push_back({int32_t(i), skin[size_t(hit.triangle)], Vec3(1 - hit.u - hit.v, hit.u, hit.v), std::min(0.1f - hit.t, 0.0025f)});
+        out.push_back({int32_t(i), skin[size_t(hit.triangle)], Vec3(1 - hit.u - hit.v, hit.u, hit.v), std::min(0.1f - hit.t, 0.006f)});
     }
     return out;
 }

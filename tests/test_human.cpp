@@ -126,7 +126,7 @@ int insideOut(const Body& body, const std::vector<std::array<int, 3>>& triangles
         if ((rest[i] - low).norm() < (rest[lip] - low).norm()) lip = i;
     const Bvh tree(now, triangles);
     int out = 0;
-    for (int y = 0; y <= 12; ++y)
+    for (int y = -4; y <= 12; ++y)
         for (int x = -12; x <= 12; ++x) {
             const RayHit hit = tree.closest({now[lip] + Vec3(float(x) * 0.001f, float(-y) * 0.001f, 0.2f), -Vec3::UnitZ()});
             if (!hit) continue;
