@@ -338,6 +338,39 @@ TEST_CASE("render: la pintura cambia el color de cada punto y tapa la imagen", "
     CHECK(right[0] > right[1] + 60);
 }
 
+TEST_CASE("render: la vista 3D se rodea de la fotografía y recorta lo transparente", "[render]") {
+    NEEDS_VULKAN();
+    const TempDir dir;
+    Image halves{64, 32, {}};  // roja hacia -Z, azul hacia +Z
+    for (int i = 0; i < 64 * 32; ++i)
+        for (int v : {i % 64 >= 16 && i % 64 < 48 ? 220 : 10, 10, i % 64 >= 16 && i % 64 < 48 ? 10 : 220, 255}) halves.rgba.push_back(uint8_t(v));
+    savePng(halves, dir.path / "dos.png");
+    savePng({2, 1, {255, 255, 255, 255, 255, 255, 255, 0}}, dir.path / "hoja.png");
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("z")}, {"fit", true}}, {b.add("box", {{"size", Vec3(1, 1, 0.01f)}})}));
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.texture = textures::add(dir.path / "hoja.png");
+    setMaterial(g, m, "all");
+    SceneSettings scene;
+    scene.environment = textures::add(dir.path / "dos.png");
+    scene.sky = 0.5f;
+    scene.store(g);
+    const RenderMesh mesh = buildRenderMesh(g);
+    REQUIRE(mesh.panorama.size() == 2);
+    CHECK(buildRenderMesh(g).panorama == mesh.panorama);  // no se prepara otra vez en cada fotograma
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;  // mira hacia -Z
+    camera.distance = 3;
+    const Image im = renderer->render(mesh, camera, 64, 64, {.grid = false});
+    const auto red = [&](int x, int y) { return im.pixel(x, y)[0] > im.pixel(x, y)[2] + 40; };
+    CHECK(red(2, 32));         // el fondo
+    CHECK(red(36, 32));        // la mitad recortada deja verlo
+    CHECK_FALSE(red(26, 32));  // la cara de este lado recibe la luz azul de detrás de la cámara
+    CHECK(im.pixel(26, 32)[2] > im.pixel(26, 32)[0] + 20);
+}
+
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {
     // Las pruebas anteriores comparten dispositivo; aquí se revisa todo lo que han hecho.
     NEEDS_VULKAN();

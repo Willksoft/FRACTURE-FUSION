@@ -475,9 +475,9 @@ struct FilmRenderer::Impl {
                         look.cut = part(0.6180339887f * float(s) + dice());
                         PixelSample seen;
                         const Vec3 own = t.trace(t.straightRay(float(x) + part(0.7548776662f * float(s + 1)), float(y) + part(0.5698402910f * float(s + 1))), dice, seen, look);
-                        const float far = seen.depth > 0 ? seen.depth : kInfinite;
-                        nearest = std::min(nearest, far);
-                        if (std::isinf(far)) {
+                        const float away = seen.depth > 0 ? seen.depth : kInfinite;
+                        nearest = std::min(nearest, away);
+                        if (std::isinf(away)) {
                             sum += own;
                             continue;
                         }
@@ -490,7 +490,7 @@ struct FilmRenderer::Impl {
                                 const size_t m = small.index(p, q);
                                 if (std::isinf(small.depth[m])) continue;
                                 const float dx = float(k) - a, dy = float(j) - b, close = std::exp(-(dx * dx + dy * dy) * 1.1f);
-                                const float gap = std::abs(small.depth[m] - far) / (0.02f * far);
+                                const float gap = std::abs(small.depth[m] - away) / (0.02f * away);
                                 const float turn = std::max(small.normal[m].dot(seen.normal), 0.f);
                                 const float same = close * std::exp(-gap) * std::pow(turn, 12.f);
                                 mean += light[m] * same, total += same;

@@ -15,12 +15,16 @@ void writeLevels(const Texture& t, int size, uint8_t* out) {
     tbb::parallel_for(0, size, [&](int y) {
         for (int x = 0; x < size; ++x) {
             Vec3 sum = Vec3::Zero();
+            float cover = 0;
             for (int j = 0; j < ny; ++j)
-                for (int i = 0; i < nx; ++i)
-                    sum += t.sample({(float(x) + (float(i) + 0.5f) / float(nx)) / float(size), 1 - (float(y) + (float(j) + 0.5f) / float(ny)) / float(size)});
+                for (int i = 0; i < nx; ++i) {
+                    const Vec2 at((float(x) + (float(i) + 0.5f) / float(nx)) / float(size), 1 - (float(y) + (float(j) + 0.5f) / float(ny)) / float(size));
+                    sum += t.sample(at);
+                    cover += t.hasAlpha() ? t.alpha(at) : 1.f;
+                }
             uint8_t* p = out + 4 * (size_t(y) * size_t(size) + size_t(x));
             for (int k = 0; k < 3; ++k) p[k] = uint8_t(std::lround(std::clamp(sum[k] / float(nx * ny), 0.f, 1.f) * 255));
-            p[3] = 255;
+            p[3] = uint8_t(std::lround(std::clamp(cover / float(nx * ny), 0.f, 1.f) * 255));
         }
     });
     for (; size > 1; size /= 2) {

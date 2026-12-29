@@ -110,7 +110,7 @@ void RayTree::visit(const Ray& ray, float maxT, const Fn& fn) const {
         if (entry.t > maxT) continue;
         if (entry.packs == 0) {
             const Node& n = nodes_[size_t(entry.node)];
-            const auto side = [&](int k, bool far) { return Four::load(back[k] != far ? n.hi[k] : n.lo[k]); };
+            const auto side = [&](int k, bool deep) { return Four::load(back[k] != deep ? n.hi[k] : n.lo[k]); };
             const Four first = most(most((side(0, false) - ox) * ix, (side(1, false) - oy) * iy), most((side(2, false) - oz) * iz, zero));
             const Four last = least(least((side(0, true) - ox) * ix, (side(1, true) - oy) * iy), (side(2, true) - oz) * iz) * wider;
             int found = upTo(first, least(last, Four(maxT)));

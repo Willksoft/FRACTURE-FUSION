@@ -81,7 +81,7 @@ struct SceneRenderer::Impl {
     VkDescriptorPool imagePool = VK_NULL_HANDLE;
     VkSampler imageSampler = VK_NULL_HANDLE;
     VkDescriptorSet imageSet = VK_NULL_HANDLE;
-    std::unique_ptr<TextureArray> images;
+    std::unique_ptr<TextureArray> images, panorama;
     std::vector<std::unique_ptr<VolumeTexture>> volumes;
     GpuBuffer gridBuffer, meshBuffer;
     uint32_t gridCount = 0, triangleVertices = 0, lineVertices = 0, pointVertices = 0;
@@ -104,10 +104,11 @@ struct SceneRenderer::Impl {
     /// Lo que hace falta para que la malla lea sus imágenes.
     void prepareImages() {
         const auto& vk = device.api;
-        const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                                                   {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        set.bindingCount = 1;
-        set.pBindings = &binding;
+        set.bindingCount = uint32_t(bindings.size());
+        set.pBindings = bindings.data();
         checkVulkan(vk.vkCreateDescriptorSetLayout(device.device, &set, nullptr, &imageLayout), "preparar las texturas");
         VkSamplerCreateInfo filter{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         filter.magFilter = filter.minFilter = VK_FILTER_LINEAR;
@@ -115,7 +116,7 @@ struct SceneRenderer::Impl {
         filter.addressModeU = filter.addressModeV = filter.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         filter.maxLod = VK_LOD_CLAMP_NONE;
         checkVulkan(vk.vkCreateSampler(device.device, &filter, nullptr, &imageSampler), "preparar las texturas");
-        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         info.maxSets = info.poolSizeCount = 1;
         info.pPoolSizes = &size;
@@ -128,14 +129,15 @@ struct SceneRenderer::Impl {
     }
 
     /// La tarjeta no debe estar dibujando.
-    void setImages(const std::vector<std::shared_ptr<const Texture>>& shown) {
+    void setImages(std::unique_ptr<TextureArray>& array, uint32_t binding, const std::vector<std::shared_ptr<const Texture>>& shown) {
         // En una animación casi siempre son las mismas: no se vuelven a copiar.
-        if (images && images->images() == shown) return;
-        images.reset();
-        images = std::make_unique<TextureArray>(device, commands, shown);
-        const VkDescriptorImageInfo image{imageSampler, images->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        if (array && array->images() == shown) return;
+        array.reset();
+        array = std::make_unique<TextureArray>(device, commands, shown);
+        const VkDescriptorImageInfo image{imageSampler, array->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = imageSet;
+        write.dstBinding = binding;
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = &image;
@@ -351,7 +353,8 @@ SceneRenderer::SceneRenderer(const VulkanDevice& device, VkRenderPass renderPass
         s.maxPointSize = properties.limits.pointSizeRange[1];
         s.pointSize = std::min(kPointPixels, properties.limits.pointSizeRange[1]);
     }
-    s.setImages({});
+    s.setImages(s.images, 0, {});
+    s.setImages(s.panorama, 1, {});
     const auto grid = gridLines();
     s.gridBuffer = s.upload({grid});
     s.gridCount = uint32_t(grid.size());
@@ -366,7 +369,8 @@ void SceneRenderer::setMesh(const RenderMesh& mesh) {
     checkVulkan(s.device.api.vkQueueWaitIdle(s.device.queue), "esperar a la tarjeta gráfica");
     s.triangleVertices = s.lineVertices = s.pointVertices = 0;
     s.meshBuffer = {};
-    s.setImages(mesh.textures);
+    s.setImages(s.images, 0, mesh.textures);
+    s.setImages(s.panorama, 1, mesh.panorama);
     s.meshBuffer = s.upload({mesh.triangles, mesh.lines, mesh.points});
     s.triangleVertices = uint32_t(mesh.triangles.size());
     s.lineVertices = uint32_t(mesh.lines.size());
@@ -405,8 +409,8 @@ void SceneRenderer::record(VkCommandBuffer cmd, VkExtent2D extent, const OrbitCa
         vk.vkCmdDraw(cmd, count, 1, first, 0);
     };
 
-    draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
     vk.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &s.imageSet, 0, nullptr);
+    draw(s.background, VK_NULL_HANDLE, 3, 0, 0);
     if (s.triangleVertices) draw(s.mesh, s.meshBuffer.buffer, s.triangleVertices, 0, 0);
     if (s.pointVertices)
         draw(s.points, s.meshBuffer.buffer, s.pointVertices, s.triangleVertices + s.lineVertices, s.maxPointSize);

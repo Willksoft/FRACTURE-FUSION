@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <set>
 #include <thread>
 
 using namespace ff;
@@ -405,4 +406,30 @@ TEST_CASE("render en la tarjeta: una escena que no cabe se hace en el procesador
         CHECK(tracer.gpuProblem().find("el humo") != std::string::npos);
     }
     CHECK(tracer.addSample());
+}
+
+TEST_CASE("render en la tarjeta: lo que aún no sabe hacer lo deja al procesador y lo dice", "[gpu]") {
+    NEEDS_GPU();
+    const TempDir dir;
+    savePng(Image{2, 1, {255, 255, 255, 255, 255, 255, 255, 0}}, dir.path / "hoja.png");
+    const auto problemWith = [&](const auto& change) {
+        Geometry g = unitCube();
+        SceneSettings s = camera(Vec3(1, 2, 3));
+        Material m;
+        change(m, s);
+        setMaterial(g, m, "all");
+        s.store(g);
+        PathTracer tracer(std::make_shared<Geometry>(g), {}, 16, 16, false, RenderDevice::Gpu);
+        CHECK(tracer.addSample());
+        CHECK(tracer.onGpu() == tracer.gpuProblem().empty());
+        return tracer.gpuProblem();
+    };
+    CHECK(problemWith([](Material&, SceneSettings&) {}).empty());
+    std::set<std::string> reasons;
+    reasons.insert(problemWith([](Material& m, SceneSettings&) { m.skin = 1; }));
+    reasons.insert(problemWith([](Material& m, SceneSettings&) { m.hair = 1; }));
+    reasons.insert(problemWith([&](Material& m, SceneSettings&) { m.texture = textures::add(dir.path / "hoja.png"); }));
+    reasons.insert(problemWith([&](Material&, SceneSettings& s) { s.environment = textures::add(dir.path / "hoja.png"); }));
+    CHECK_FALSE(reasons.contains(""));
+    CHECK(reasons.size() >= 3);
 }

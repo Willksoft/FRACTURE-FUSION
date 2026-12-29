@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "scene.glsl"
+#include "panorama.glsl"
 layout(location = 0) in vec3 vPosition;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec3 vColor;
@@ -34,7 +35,9 @@ void main() {
     // El reverso de una superficie abierta se ilumina también, pero más apagado.
     float side = gl_FrontFacing ? 1.0 : -1.0;
     n *= side;
-    vec3 picture = texture(images, vec3(vUv, float(max(vImage - 1, 0)))).rgb;
+    vec4 sampled = texture(images, vec3(vUv, float(max(vImage - 1, 0))));
+    if (vImage > 0 && sampled.a < 0.4) discard;  // hojas, pelo
+    vec3 picture = sampled.rgb;
     vec3 base = vColor * (vImage > 0 ? mix(pow(picture, vec3(2.2)), vec3(1.0), vPaint) : vec3(1.0)) * (gl_FrontFacing ? 1.0 : 0.45);
 
     // Luz principal sobre el hombro izquierdo de la cámara, relleno cálido
@@ -48,6 +51,7 @@ void main() {
     vec3 h = normalize(key + view);
     float specular = pow(max(dot(n, h), 0.0), 40.0) * 0.18;
     float rim = pow(1.0 - max(dot(n, view), 0.0), 4.0) * 0.12;
+    if (hasPanorama()) light = light * 0.2 + panoramaLight(n);
     vec3 c = base * light + specular + rim * vec3(0.6, 0.7, 0.9);
 
     c = c / (1.0 + c * 0.35);  // comprime las zonas más claras
