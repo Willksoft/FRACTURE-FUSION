@@ -25,6 +25,8 @@ Cada renglón: lo que se nota → por qué pasa → cómo se arregla. Se lee ant
 - Un objeto de caras planas sale como un cojín → el programa supone que lo que no ve es redondo → `roundness` a 0,2.
 - Con una sola foto, los pies, la nariz o lo que sale hacia delante queda plano → esa medida no está en la foto → da la vista de lado.
 - Un vaso o una taza sale macizo → una silueta no enseña el interior → si se va a ver por dentro, hazlo con `torno` en un `object`.
+- Desaparece un travesaño fino o queda un trozo de sombra → en el suelo, la sombra y lo fino se confunden → fondo liso sin sombra, o recorta tú la imagen con transparencia.
+- Un sillón, una silla o una lámpara con brazos sale hecho un bloque → una sola foto no dice qué va delante y qué detrás → da frente y lado; con las dos, brazos y patas salen en su sitio.
 - La sombra o el brillo de la foto se queda pintado en el objeto → la imagen se usa tal cual → elige una foto con luz suave y pareja.
 
 ## Color y material

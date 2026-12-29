@@ -261,7 +261,8 @@ Cutout cutOut(const Picture& given, Cut cut, const std::string& what, std::stop_
         const auto area = std::count(inside.begin(), inside.end(), uint8_t(1));
         for (size_t i = 0; i < n; ++i)
             if (const int32_t l = label[i]; l >= 0 && sizes[size_t(l)] > std::max(24.0, 0.0015 * double(area)) && sum[size_t(l)] < 0.45 * double(threshold) * sizes[size_t(l)]) inside[i] = 0;
-        // Sombra en el suelo: más oscura que el fondo, del mismo tono. Si hay bastante, la IA decide.
+        // La sombra en el suelo, que al sol es azulada, y la luz de color que rebota en él. Con el color solo no
+        // se distinguen de un objeto oscuro: si hay algo que pueda serlo, decide la IA.
         std::vector<uint8_t> shade(n, 0);
         Vec3 paper = Vec3::Zero();
         double papers = 0;
@@ -271,12 +272,26 @@ Cutout cutOut(const Picture& given, Cut cut, const std::string& what, std::stop_
         parallelFor(n, 4096, [&](size_t i) {
             if (!inside[i]) return;
             const Vec3 c = toLab(ai::seen(p.color[i]));
-            shade[i] = c.x() < paper.x() && c.x() > 0.45f * paper.x() && std::hypot(c.y() - paper.y(), c.z() - paper.z()) < 5;
+            const float tone = std::hypot(c.y() - paper.y(), c.z() - paper.z());
+            shade[i] = c.x() > 0.04f * paper.x() && (c.x() < paper.x() ? tone < 32 : tone < 14);
         });
         if (double(std::count(shade.begin(), shade.end(), uint8_t(1))) > 0.02 * double(area)) {
-            const auto seen = ai::objectMask(p, true, stop);
-            for (size_t i = 0; i < n; ++i)
-                if (shade[i] && seen[i] < 0.35f) inside[i] = 0;
+            float confidence = 0;
+            const auto seen = ai::objectMask(p, true, stop, &confidence);
+            size_t agreed = 0;
+            std::vector<uint8_t> doubtful(n);
+            for (size_t i = 0; i < n; ++i) agreed += inside[i] && seen[i] > 0.6f, doubtful[i] = shade[i] && seen[i] < 0.35f;
+            if (confidence > 0.8f && double(agreed) > 0.25 * double(area)) {
+                // Lo fino se deja: puede ser una pata que la IA no ha visto. Una sombra tiene cuerpo.
+                const Plane depth = signedDistance(doubtful, p.width, p.height, 0);
+                const auto where = islands(doubtful, p.width, p.height, sizes);
+                std::vector<float> thick(sizes.size(), 0);
+                for (size_t i = 0; i < n; ++i)
+                    if (where[i] >= 0) thick[size_t(where[i])] = std::max(thick[size_t(where[i])], depth.v[i]);
+                const float least = std::max(3.f, 0.012f * std::sqrt(float(area)));
+                for (size_t i = 0; i < n; ++i)
+                    if (where[i] >= 0 && thick[size_t(where[i])] > least) inside[i] = 0;
+            }
         }
     } else {
         float confidence = 1;
