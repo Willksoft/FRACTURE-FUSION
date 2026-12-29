@@ -9,6 +9,8 @@
 #include "ff/script.h"
 #include "ff/sequence.h"
 
+#include "likeness.h"
+
 #include <charconv>
 #include <iostream>
 #include <map>
@@ -29,6 +31,9 @@ constexpr const char* kUsage =
     "  ffusion-cli info PROYECTO                      Calcula cada nodo y muestra el resultado\n"
     "  ffusion-cli export PROYECTO -o SALIDA.obj      Exporta la geometría (obj, glb, stl, ply, usda o abc), el humo (vdb) o la imagen (png, jpg, hdr, exr, avi o mp4)\n"
     "  ffusion-cli render PROYECTO -o SALIDA.png      Dibuja una imagen, o guarda la que se ha compuesto\n"
+    "\n"
+    "Parecido con una imagen:\n";
+constexpr const char* kOptions =
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
@@ -163,8 +168,16 @@ void listNodes() {
 
 int run(const std::vector<std::string>& args) {
     if (!args.empty() && (args[0] == "--help" || args[0] == "-h")) {
-        std::cout << kUsage;
+        std::cout << kUsage << kLikenessUsage << kOptions;
         return 0;
+    }
+    if (!args.empty() && isLikenessCommand(args[0])) {
+        registerRenderNodes();
+        try {
+            return runLikeness(args);
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(e.what());
+        }
     }
     const Arguments a = parseArguments(args);
     registerRenderNodes();
@@ -261,7 +274,7 @@ int main(int argc, char** argv) {
     try {
         return run(utf8Arguments(argc, argv));
     } catch (const UsageError& e) {
-        std::cerr << e.what() << "\n\n" << kUsage;
+        std::cerr << e.what() << "\n\n" << kUsage << kLikenessUsage << kOptions;
         return 2;
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";

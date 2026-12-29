@@ -45,6 +45,7 @@ void registerCameraTrack(Registry& registry);
 void registerFilm(Registry& registry);
 void registerSets(Registry& registry);
 void registerObject(Registry& registry);
+void registerImageTo3d(Registry& registry);
 void registerHuman(Registry& registry);
 void registerVoice(Registry& registry);
 void registerLibrary(Registry& registry);
