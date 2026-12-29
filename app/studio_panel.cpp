@@ -4,8 +4,13 @@
 #include "ff/files.h"
 #include "ff/voice.h"
 
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -26,6 +31,7 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
+#include <array>
 #include <cmath>
 
 namespace ff {
@@ -146,6 +152,10 @@ QWidget* StudioPanel::createPage() {
     change->setToolTip(tr("«Que sea de noche», «acerca la cámara a Ana», «haz la mesa más grande»"));
     connect(create, &QPushButton::clicked, this, [this] { createThings(); });
     connect(change, &QPushButton::clicked, this, [this] { changeWithAi(); });
+    auto* photo = new QPushButton(tr("Hacer un objeto con sus fotos…"));
+    photo->setObjectName("photo");
+    photo->setToolTip(tr("Con una foto de frente basta; con otra de lado sale mucho más parecido"));
+    connect(photo, &QPushButton::clicked, this, [this] { askPhotos(); });
     auto* known = new QListWidget;
     for (const std::string& name : create::objects()) known->addItem(text(name));
     connect(known, &QListWidget::itemDoubleClicked, this, [this](const QListWidgetItem* item) {
@@ -157,9 +167,10 @@ QWidget* StudioPanel::createPage() {
     layout->addWidget(hint(tr("Describe personas, objetos y sonidos, y aparecen en la escena al momento. Lo que no está en la lista lo modela la IA.")));
     layout->addWidget(request_);
     layout->addLayout(row(create, change));
+    layout->addWidget(photo);
     layout->addWidget(new QLabel(tr("Se crean al momento, sin IA (doble clic para añadirlo a la frase)")));
     layout->addWidget(known, 1);
-    actions_.insert(actions_.end(), {create, change});
+    actions_.insert(actions_.end(), {create, change, photo});
     return page;
 }
 
@@ -451,8 +462,8 @@ void StudioPanel::createThings() {
     });
 }
 
-QString StudioPanel::askFile(const QString& title, bool pictures) {
-    const QString images = "*.png *.jpg *.jpeg *.exr *.hdr *.avi *.mp4 *.mov *.mkv *.webm";
+QString StudioPanel::askFile(const QString& title, bool pictures, bool still) {
+    const QString images = QString("*.png *.jpg *.jpeg *.exr *.hdr") + (still ? "" : " *.avi *.mp4 *.mov *.mkv *.webm");
     const QString all = pictures ? images : "*.glb *.gltf *.fbx *.usd *.usda *.usdc *.usdz *.obj *.stl *.ply *.abc *.vdb " + images;
     return QFileDialog::getOpenFileName(this, title, text(toUtf8(editor_.folder())), tr("Se pueden leer (%1)").arg(all));
 }
@@ -470,13 +481,68 @@ void StudioPanel::bringFile(const QString& file) {
     });
 }
 
+void StudioPanel::askPhotos() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("De fotos a 3D"));
+    dialog.setMinimumWidth(460);
+    auto* form = new QFormLayout(&dialog);
+    form->addRow(hint(tr("Un solo objeto, entero y sobre un fondo liso. Mejor desde lejos y con zum. La de lado, con el frente hacia la izquierda.")));
+    auto* height = new QDoubleSpinBox;
+    auto* hollow = new QCheckBox(tr("Vacío por dentro, como una taza o un jarrón"));
+    auto* buttons = new QDialogButtonBox;
+    auto* make = buttons->addButton(tr("Hacer en 3D"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(tr("Cancelar"), QDialogButtonBox::RejectRole);
+    make->setEnabled(false);
+    std::array<QString, 4> files;
+    const std::array<QString, 4> labels = {tr("Frente"), tr("Lado (opcional)"), tr("Atrás (opcional)"), tr("Desde arriba (opcional)")};
+    for (size_t k = 0; k < files.size(); ++k) {
+        auto* pick = new QPushButton(tr("Elegir…"));
+        connect(pick, &QPushButton::clicked, &dialog, [this, pick, make, hollow, k, &files, &labels] {
+            const QString file = askFile(labels[k], true, true);
+            if (file.isEmpty()) return;
+            files[k] = file;
+            pick->setText(QFileInfo(file).fileName());
+            pick->setIcon(QIcon(QPixmap(file).scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            pick->setIconSize(QSize(48, 48));
+            if (k == 0) make->setEnabled(true), hollow->setChecked(create::vessel(utf8(QFileInfo(file).completeBaseName())));
+        });
+        form->addRow(labels[k], pick);
+    }
+    height->setDecimals(3);
+    height->setRange(0.005, 1000);
+    height->setSingleStep(0.05);
+    height->setValue(0.3);
+    height->setSuffix(tr(" m"));
+    form->addRow(tr("Alto real"), height);
+    form->addRow(hollow);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || files[0].isEmpty()) return;
+    const auto path = [&](size_t k) { return fromUtf8(utf8(files[k])); };
+    modelPhotos({path(0), path(1), path(2), path(3), height->value(), hollow->isChecked()});
+}
+
+void StudioPanel::modelPhotos(const create::Photos& photos) {
+    const Graph before = editor_.graph();
+    run(tr("Midiendo las fotos…"), [this, before, photos, folder = editor_.folder()](std::stop_token) -> std::function<void()> {
+        auto after = std::make_shared<Graph>(before);
+        const QString name = text(after->find(create::photos(*after, photos, folder))->name);
+        const bool one = photos.side.empty();
+        return [this, before, after, name, one] {
+            say(one ? tr("En la escena: %1. Con una foto de lado, que se añade en su nodo, se parecerá más.").arg(name) : tr("En la escena: %1.").arg(name));
+            replaceScene(before, std::move(*after), tr("De imagen a 3D"));
+        };
+    });
+}
+
 void StudioPanel::addEffect() {
     const std::string request = utf8(effect_->text().trimmed());
     if (request.empty()) return say(tr("Elige un efecto o escríbelo."), true);
     const Graph before = editor_.graph();
     NodeId who = chosen();
     // Con la cámara, un sonido o una imagen elegidos, se busca a quién se refiere.
-    if (const Node* n = before.find(who); n && (n->type == "scene" || n->type == "film" || n->type == "sound" || n->type == "foley" || n->type.starts_with("image_"))) who = kNoNode;
+    if (const Node* n = before.find(who); n && (n->type == "scene" || n->type == "film" || n->type == "sound" || n->type == "foley" || (n->type.starts_with("image_") && n->type != "image_to_3d"))) who = kNoNode;
     if (who == kNoNode) who = create::subject(before, request);
     if (who == kNoNode) return say(tr("Trae antes un personaje, o crea algo en la escena."), true);
     run(tr("Preparando el efecto…"), [this, before, request, who, folder = editor_.folder(), start = frame()](std::stop_token) -> std::function<void()> {

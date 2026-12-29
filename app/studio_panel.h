@@ -2,6 +2,7 @@
 
 #include "editor.h"
 #include "ff/assistant.h"
+#include "ff/create.h"
 #include "ff/foley.h"
 #include "ff/player.h"
 #include "ff/screenplay.h"
@@ -40,6 +41,10 @@ public:
     /// El fotograma en que se está, para que el efecto empiece ahí.
     std::function<int()> frame = [] { return 1; };
     void bringFile(const QString& file);
+    /// Hace un objeto en 3D con una foto suya.
+    void modelPhotos(const create::Photos& photos);
+    /// Pregunta por las fotos de un objeto, su alto y si está vacío por dentro.
+    void askPhotos();
     /// Con el fondo vacío, la toma va delante de la escena en 3D.
     void composeTake(const QString& take, const QString& background);
 
@@ -63,7 +68,7 @@ private:
     void createThings();
     void changeWithAi();
     void addEffect();
-    QString askFile(const QString& title, bool pictures);
+    QString askFile(const QString& title, bool pictures, bool still = false);
     void describeSound();
     void listen();
     void saveSounds();

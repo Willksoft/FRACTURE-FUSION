@@ -10,6 +10,8 @@
 #include "ff/sequence.h"
 #include "studio.h"
 
+#include "likeness.h"
+
 #include <charconv>
 #include <iostream>
 #include <map>
@@ -36,10 +38,14 @@ constexpr const char* kUsage =
     "  ffusion-cli trae PERSONAJE.glb -o P.ffp         Trae un personaje, un modelo, una imagen o un vídeo (--proyecto P0.ffp)\n"
     "  ffusion-cli efecto \"que arda\" --proyecto P.ffp   Pone un efecto a lo que se diga (--en NODO, --desde FOTOGRAMA)\n"
     "  ffusion-cli croma TOMA.mp4 -o P.ffp            Recorta una toma y la pone sobre un fondo (--fondo F.jpg) o sobre la escena (--proyecto P0.ffp)\n"
+    "  ffusion-cli foto TAZA.jpg -o P.ffp             Hace un objeto en 3D con su foto (--lado, --atras, --techo, --alto METROS, --hueco o --macizo)\n"
     "  ffusion-cli idea \"una historia\" -o GUION.txt  Escribe un guion con IA (--guion ANTERIOR.txt para cambiarlo)\n"
     "  ffusion-cli cambia \"que sea de noche\" --proyecto P.ffp   Cambia una escena con IA\n"
     "  ffusion-cli mcp CARPETA                        Deja que Claude u otro ayudante haga y vea películas en esa carpeta (MCP)\n"
     "  ffusion-cli download ia                        Descarga la IA que funciona en el equipo, sin cuenta ni internet (3 GB)\n"
+    "\n"
+    "Parecido con una imagen:\n";
+constexpr const char* kOptions =
     "\n"
     "Opciones:\n"
     "  --node NOMBRE              Usa este nodo en lugar del que se muestra\n"
@@ -174,10 +180,17 @@ void listNodes() {
 
 int run(const std::vector<std::string>& args) {
     if (!args.empty() && (args[0] == "--help" || args[0] == "-h")) {
-        std::cout << kUsage;
+        std::cout << kUsage << kLikenessUsage << kOptions;
         return 0;
     }
     registerRenderNodes();
+    if (!args.empty() && isLikenessCommand(args[0])) {
+        try {
+            return runLikeness(args);
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(e.what());
+        }
+    }
     if (const auto code = studioCommand(args)) return *code;
     const Arguments a = parseArguments(args);
     for (const auto& folder : a.extensions)
@@ -273,7 +286,7 @@ int main(int argc, char** argv) {
     try {
         return run(utf8Arguments(argc, argv));
     } catch (const UsageError& e) {
-        std::cerr << e.what() << "\n\n" << kUsage;
+        std::cerr << e.what() << "\n\n" << kUsage << kLikenessUsage << kOptions;
         return 2;
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";

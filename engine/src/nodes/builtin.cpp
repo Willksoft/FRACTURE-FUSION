@@ -45,6 +45,7 @@ Registry& shared() {
         nodes::registerObject(r);
         nodes::registerOutdoors(r);
         nodes::registerFoley(r);
+        nodes::registerImageTo3d(r);
         nodes::registerHuman(r);
         nodes::registerVoice(r);
         nodes::registerLibrary(r);

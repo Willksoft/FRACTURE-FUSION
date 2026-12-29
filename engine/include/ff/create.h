@@ -53,6 +53,17 @@ NodeId add(Graph& graph, const Object& object);
 /// real. `folder` es la del proyecto. Devuelve el nodo que hay que usar. Lanza std::runtime_error.
 NodeId bring(Graph& graph, const std::filesystem::path& file, const std::filesystem::path& folder);
 
+/// Fotos de un mismo objeto. Solo hace falta la de frente; la de lado es la que más ayuda.
+struct Photos {
+    std::filesystem::path front, side, back, top;
+    double height = 0;  ///< En metros. 0: el que trae el nodo.
+    std::optional<bool> hollow;  ///< Vacío por dentro. Sin decirlo, según el nombre de la foto: «taza», «jarrón»...
+};
+/// Si algo que se llama así suele estar vacío por dentro y abierto: «taza», «jarrón», «cuenco».
+bool vessel(std::string_view name);
+/// Hace un objeto en 3D con sus fotos y lo pone en la escena. Lanza std::runtime_error.
+NodeId photos(Graph& graph, const Photos& photos, const std::filesystem::path& folder);
+
 /// De qué habla una frase como «que arda el robot»: lo que se nombre o, si no se nombra
 /// nada, lo último que se trajo o la primera persona. kNoNode si no hay nada en 3D.
 NodeId subject(const Graph& graph, std::string_view request);

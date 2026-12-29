@@ -18,6 +18,7 @@ renderizador e interfaz propios, en C++20, Qt 6 y Vulkan. Pensado para equipos m
 
 - **Modelar:** formas básicas, extruir, doblar, subdividir, remallar, reducir, repetir, reflejar, ruido, combinar formas (unir, restar, intersecar) y pintar con pincel color, relieve o máscaras.
 - **Terrenos y plantas:** terreno con erosión, curvas, barrido, hierba, pelo y árboles.
+- **De una imagen a un objeto 3D:** con una foto, o varias desde distintos lados, sale en segundos una malla cerrada con sus colores; las tazas y los jarrones, huecos. Con una sola foto van bien los objetos redondos; un mueble necesita también la de lado. `ffusion-cli compara` mide cuánto se parece un modelo a su imagen y dice en metros qué corregir; `ajusta` afina las medidas solo. El método completo, para cualquier IA con terminal, está en [`skills/imagen-a-3d`](skills/imagen-a-3d/SKILL.md).
 - **Destruir:** fractura Voronoi y separar piezas.
 - **Simular:** cuerpos rígidos, telas, cuerpos blandos, partículas, humo y fuego, y líquidos en los que flotan los objetos.
 - **Animar:** línea de tiempo y fotogramas clave en cualquier valor numérico.

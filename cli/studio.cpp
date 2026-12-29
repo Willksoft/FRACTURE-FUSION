@@ -10,6 +10,8 @@
 #include "ff/screenplay.h"
 
 #include <cstdio>
+#include <charconv>
+#include <optional>
 #include <iostream>
 
 using namespace ff;
@@ -19,6 +21,9 @@ namespace {
 struct Options {
     std::vector<std::string> plain;
     std::string output, base, script, picture, who, back;
+    std::string side, rear, above;
+    double height = 0;
+    std::optional<bool> hollow;
     int frame = 1;
     int variations = 1;
     bool list = false, plan = false, ai = false;
@@ -37,6 +42,16 @@ Options parse(const std::vector<std::string>& args) {
         else if (args[i] == "--imagen") o.picture = next();
         else if (args[i] == "--en") o.who = next();
         else if (args[i] == "--fondo") o.back = next();
+        else if (args[i] == "--lado") o.side = next();
+        else if (args[i] == "--atras") o.rear = next();
+        else if (args[i] == "--techo") o.above = next();
+        else if (args[i] == "--hueco") o.hollow = true;
+        else if (args[i] == "--macizo") o.hollow = false;
+        else if (args[i] == "--alto") {
+            const std::string& n = next();
+            const auto [end, error] = std::from_chars(n.data(), n.data() + n.size(), o.height);
+            if (error != std::errc() || end != n.data() + n.size() || !(o.height > 0 && o.height <= 1000)) throw std::runtime_error("«" + n + "» no es un alto válido: van metros, con punto (0.1)");
+        }
         else if (args[i] == "--desde") {
             const std::string& n = next();
             o.frame = !n.empty() && n.find_first_not_of("0123456789") == std::string::npos && n.size() < 7 ? std::stoi(n) : 0;
@@ -139,6 +154,18 @@ int bring(const Options& o, const std::string& order) {
     return saved(graph, output);
 }
 
+int photo(const Options& o) {
+    const std::string output = o.output.empty() ? o.base : o.output;
+    if (o.plain.size() != 1 || output.empty())
+        throw std::runtime_error("Uso: ffusion-cli foto FRENTE.jpg [--lado L.jpg] [--atras A.jpg] [--techo T.jpg] [--alto METROS] [--hueco | --macizo] [--proyecto P.ffp] [-o P.ffp]");
+    Graph graph;
+    if (!o.base.empty()) graph = loadProject(fromUtf8(o.base)).graph;
+    const auto here = [](const std::string& name) { return name.empty() ? std::filesystem::path() : std::filesystem::absolute(fromUtf8(name)); };
+    const NodeId made = create::photos(graph, {here(o.plain[0]), here(o.side), here(o.rear), here(o.above), o.height, o.hollow}, std::filesystem::absolute(fromUtf8(output)).parent_path());
+    std::cout << graph.find(made)->name << "\n";
+    return saved(graph, output);
+}
+
 int idea(const Options& o) {
     if (o.plain.empty()) throw std::runtime_error("Uso: ffusion-cli idea \"una nieta descubre que su abuelo fue astronauta\" -o GUION.txt [--guion ANTERIOR.txt]");
     const std::string text = assistant::writeScript(assistant::fromEnvironment(), joined(o.plain), o.script.empty() ? "" : readFile(fromUtf8(o.script)));
@@ -200,6 +227,7 @@ std::optional<int> studioCommand(const std::vector<std::string>& args) {
     if (args[0] == "guion") return film(parse(args));
     if (args[0] == "crea") return add(parse(args));
     if (args[0] == "trae" || args[0] == "efecto" || args[0] == "croma") return bring(parse(args), args[0]);
+    if (args[0] == "foto") return photo(parse(args));
     if (args[0] == "idea") return idea(parse(args));
     if (args[0] == "cambia") return change(parse(args));
     if (args[0] == "mcp") return serveMcp(args.size() > 1 ? fromUtf8(args[1]) : std::filesystem::current_path(), std::cin, std::cout);

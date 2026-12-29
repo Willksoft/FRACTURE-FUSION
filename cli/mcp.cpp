@@ -3,6 +3,7 @@
 #include "ff/assistant.h"
 #include "ff/cooker.h"
 #include "ff/create.h"
+#include "ff/likeness.h"
 #include "ff/files.h"
 #include "ff/foley.h"
 #include "ff/image.h"
@@ -46,6 +47,10 @@ Json tools() {
                         {{"proyecto", kProject}, {"cambios", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"proyecto", "cambios"}, false));
     list.push_back(tool("importar", "Trae a la escena un archivo que está en la carpeta: personaje o modelo (glb, gltf, fbx, usd, obj, stl, ply), animación (abc), humo (vdb), imagen o vídeo. Los modelos llegan de pie en el suelo y a tamaño real.",
                         {{"proyecto", kProject}, {"archivo", property("string", "Archivo dentro de la carpeta")}}, {"proyecto", "archivo"}, false));
+    list.push_back(tool("foto_a_3d", "Hace un objeto en 3D con una o varias fotos suyas y lo pone en la escena, con los colores de las fotos. Fotos de un solo objeto, entero y sobre fondo liso. Con la de lado sale mucho mejor. Para algo con piezas limpias, usa modelar y corrígelo con comparar.",
+                        {{"proyecto", kProject}, {"frente", property("string", "Imagen dentro de la carpeta")}, {"lado", property("string", "Vista de lado, con el frente hacia la izquierda")}, {"atras", property("string", "Vista de atrás")}, {"techo", property("string", "Vista desde arriba, con el frente abajo")}, {"alto", property("number", "Alto real en metros")}, {"hueco", property("boolean", "Vacío por dentro y abierto por arriba, como una taza")}}, {"proyecto", "frente"}, false));
+    list.push_back(tool("comparar", "Mide cuánto se parece un nodo a una imagen de referencia, en metros, dice qué corregir y enseña una hoja: imagen, modelo, contornos y diferencias. Con ajustar, además afina los números de un objeto hecho con modelar y lo guarda.",
+                        {{"proyecto", kProject}, {"nodo", property("string", "Objeto que se mira; vacío, lo que se ve")}, {"imagen", property("string", "Imagen dentro de la carpeta")}, {"lado", property("string", "frente (si no se indica), lado, izquierda, atras o techo")}, {"ajustar", property("boolean", "Afinar las medidas")}}, {"proyecto", "imagen"}, false));
     std::string known;
     for (const auto& e : create::effects()) known += (known.empty() ? "" : "; ") + e;
     list.push_back(tool("efecto", "Pone un efecto listo a un personaje u objeto: " + known + ". Vale añadir un color. Quedan nodos normales que se afinan con cambiar.",
@@ -122,6 +127,34 @@ private:
         if (inside.empty() || *inside.begin() == "..") throw std::runtime_error("El archivo está fuera de la carpeta de trabajo");
         if (ending && full.extension() != ending) throw std::runtime_error(std::string("El archivo tiene que terminar en ") + ending);
         return full;
+    }
+    void compare(const Json& a, Json& out) {
+        const fs::path path = file(a, "proyecto", ".ffp");
+        const Picture reference = loadPicture(file(a, "imagen"));
+        const std::string side = a.value("lado", "frente"), who = a.value("nodo", "");
+        const auto view = likeness::viewNamed(side);
+        if (!view) throw std::runtime_error("No conozco el lado «" + side + "»: es frente, lado, izquierda, atras o techo");
+        Graph g = opened(path);
+        const Node* node = who.empty() ? g.find(g.displayNode()) : g.findByName(who);
+        if (!node) throw std::runtime_error("No hay ningún nodo «" + who + "»");
+        const NodeId id = node->id;
+        std::string said;
+        if (a.value("ajustar", false)) {
+            if (node->type != "object") throw std::runtime_error("Solo se ajustan los objetos por piezas, los que hace modelar");
+            const likeness::Target target{reference, *view};
+            const auto fitted = likeness::fit(std::get<std::string>(node->params.at("parts")), std::span(&target, 1));
+            g.setParam(id, "parts", fitted.parts);
+            save(g, path);
+            for (const auto& change : fitted.changes) said += change + "\n";
+            said = (said.empty() ? "No había nada que afinar\n" : "Ajustado:\n" + said) + "\n";
+        }
+        const CookResult made = cooker_.cook(g, id, path.parent_path(), {}, 1);
+        if (!made.geometry) throw std::runtime_error("No se ha podido calcular el modelo");
+        likeness::Options options;
+        options.view = *view;
+        const likeness::Report report = likeness::compare(reference, *made.geometry, options);
+        out.push_back(text(said + report.text()));
+        out.push_back(image(small(report.sheet)));
     }
     static int whole(const Json& a, const char* key, int normal, int lowest, int highest) {
         const auto it = a.find(key);
@@ -215,6 +248,16 @@ private:
             const NodeId made = create::bring(g, what, path.parent_path());
             save(g, path);
             out.push_back(text("Importado: " + g.find(made)->name + "\n" + assistant::describe(g)));
+        } else if (name == "foto_a_3d") {
+            const fs::path path = file(a, "proyecto", ".ffp");
+            const auto photo = [&](const char* key) { return a.contains(key) && a[key].is_string() && !a[key].get<std::string>().empty() ? file(a, key) : fs::path(); };
+            Graph g = opened(path, true);
+            const NodeId made = create::photos(g, {file(a, "frente"), photo("lado"), photo("atras"), photo("techo"), a.contains("alto") && a["alto"].is_number() ? a["alto"].get<double>() : 0,
+                                                a.contains("hueco") && a["hueco"].is_boolean() ? std::optional(a["hueco"].get<bool>()) : std::nullopt}, path.parent_path());
+            save(g, path);
+            out.push_back(text("Creado: " + g.find(made)->name + ". Míralo con ver_imagen.\n" + assistant::describe(g)));
+        } else if (name == "comparar") {
+            compare(a, out);
         } else if (name == "efecto") {
             const fs::path path = file(a, "proyecto", ".ffp");
             Graph g = opened(path);

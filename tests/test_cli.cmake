@@ -122,6 +122,33 @@ if("$ENV{FF_REQUIRE_VULKAN}")
   endif()
 endif()
 
+# Parecido con una imagen: un bloque oscuro, la mitad de ancho que de alto, sobre un fondo liso.
+string(REPEAT "~" 60 blank)
+string(REPEAT "~" 20 side)
+string(REPEAT " " 20 block)
+string(REPEAT "${blank}" 10 margin)
+string(REPEAT "${side}${block}${side}" 40 middle)
+file(WRITE ${WORK}/bloque.pgm "P5\n60 60\n255\n${margin}${middle}${margin}")
+file(WRITE ${WORK}/bloque.ffp [[{"format": "fracture-fusion", "version": 2, "display": 1, "nodes": [
+  {"id": 1, "type": "object", "name": "bloque", "position": [0, 0], "inputs": [], "params": {"parts": "caja 0 0 0 0,3 1 0,4 goma"}}]}]])
+run(ok compara bloque.ffp bloque.pgm --side frente -o hoja.png)
+expect("${out}" "Silueta 0,[56].*Falta forma")
+if(NOT EXISTS ${WORK}/hoja.png)
+  message(FATAL_ERROR "No se ha guardado la hoja")
+endif()
+run(ok ajusta bloque.ffp bloque.pgm --side frente --seconds 5 -o ajustado.ffp)
+expect("${out}" "Silueta: de 0")
+file(READ ${WORK}/ajustado.ffp fitted)
+expect("${fitted}" "caja 0 0 0 0,(49|5)[0-9]* (1|0,99|1,00)[0-9]* 0,4 goma")
+run(ok foto bloque.pgm --alto 0.2 --hueco -o hueco.ffp)
+run(ok info hueco.ffp)
+run(error foto bloque.pgm --alto mucho -o mal.ffp)
+run(error foto -o mal.ffp)
+run(error compara bloque.ffp)
+run(error compara bloque.ffp no-existe.png)
+run(error compara bloque.ffp bloque.pgm --side dentro)
+run(error ajusta bloque.ffp bloque.pgm --side frente)
+
 # Estudio: guion, creación al momento, sonidos y servidor para ayudantes de IA.
 run(ok guion -o carta.ffp --planos)
 expect("${out}" "Guardado")
@@ -154,6 +181,8 @@ file(WRITE ${WORK}/pide.txt [=[{"jsonrpc":"2.0","id":1,"method":"initialize","pa
 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"exportar","arguments":{"proyecto":"efecto.ffp","archivo":"heroe.glb"}}}
 {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"importar","arguments":{"proyecto":"efecto.ffp","archivo":"../secreto.glb"}}}
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"croma","arguments":{"proyecto":"efecto.ffp","toma":"salida/heroe.avi"}}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"foto_a_3d","arguments":{"proyecto":"foto3d.ffp","frente":"bloque.pgm","alto":2}}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"comparar","arguments":{"proyecto":"bloque.ffp","nodo":"bloque","imagen":"bloque.pgm","ajustar":true}}}
 {"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"buscar_nodos","arguments":{"texto":"croma"}}}
 esto no es json
 ]=])
@@ -173,6 +202,8 @@ expect("${out}" "Oro")
 expect("${out}" "Guardado: heroe.avi")
 expect("${out}" "Ya existe heroe.glb")
 expect("${out}" "image_key")
+expect("${out}" "Creado: bloque")
+expect("${out}" "Ajustado:")
 if(EXISTS ${WORK}/../fuera.ffp)
   message(FATAL_ERROR "El servidor MCP ha escrito fuera de su carpeta")
 endif()

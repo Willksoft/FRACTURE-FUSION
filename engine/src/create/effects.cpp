@@ -55,7 +55,7 @@ Cooked cooked(const Graph& g, NodeId id, const fs::path& folder, int frame = 1) 
     return out;
 }
 
-bool isImage(const std::string& e) { return hasAny(e, {"png", "jpg", "jpeg", "bmp", "tga", "hdr", "exr", "webp"}); }
+bool isImage(const std::string& e) { return hasAny(e, {"png", "jpg", "jpeg", "bmp", "tga", "hdr", "exr", "webp", "pgm", "ppm"}); }
 bool isClip(const std::string& e) { return hasAny(e, {"avi", "mp4", "mov", "mkv", "webm"}); }
 
 NodeId picture(Graph& g, const fs::path& file, const fs::path& folder, float x, float y) {
@@ -210,13 +210,41 @@ NodeId bring(Graph& graph, const fs::path& file, const fs::path& folder) {
     return id;
 }
 
+bool vessel(std::string_view name) {
+    std::string t = words::plain(name);
+    for (char& c : t)
+        if (c < 'a' || c > 'z') c = ' ';
+    return hasAny(t, {"taza*", "tazon*", "jarr*", "vaso*", "cuenco*", "bol", "bowl", "copa*", "maceta*", "florero*", "mug", "cup", "vase"});
+}
+
+NodeId photos(Graph& graph, const Photos& photos, const fs::path& folder) {
+    if (photos.front.empty()) throw std::runtime_error("Falta la foto de frente");
+    ParamMap params;
+    for (const auto& [name, file] : {std::pair("front", photos.front), std::pair("side", photos.side), std::pair("back", photos.back), std::pair("top", photos.top)}) {
+        if (file.empty()) continue;
+        if (!isImage(extensionOf(file))) throw std::runtime_error(toUtf8(file.filename()) + " no es una imagen");
+        params[name] = stored(file, folder);
+    }
+    if (photos.height > 0) params["height"] = photos.height;
+    params["hollow"] = photos.hollow.value_or(vessel(toUtf8(photos.front.stem())));
+    Graph g = graph;
+    const float x = rightmost(g);
+    const NodeId id = put(g, "image_to_3d", toUtf8(photos.front.stem()), x, 0, params);
+    if (const Cooked c = cooked(g, id, folder); !c.geometry || c.geometry->pointCount() == 0)
+        throw std::runtime_error(c.problem.empty() ? "En la foto no se distingue un objeto" : c.problem);
+    std::vector<NodeId> made;
+    joinScene(g, scenePlace(graph), {id}, x, made);
+    graph = std::move(g);
+    return id;
+}
+
 NodeId subject(const Graph& graph, std::string_view request) {
     const std::string t = words::plain(request);
     NodeId found = kNoNode, brought = kNoNode, person = kNoNode;
     size_t longest = 0;
     for (const auto& [id, n] : graph.nodes()) {
-        if (n.type.starts_with("image_") || n.type == "scene" || n.type == "film" || n.type == "foley" || n.type == "sound" || n.type == "voice") continue;
-        if (n.type.starts_with("import_")) brought = id;
+        if ((n.type.starts_with("image_") && n.type != "image_to_3d") || n.type == "scene" || n.type == "film" || n.type == "foley" || n.type == "sound" || n.type == "voice") continue;
+        if (n.type.starts_with("import_") || n.type == "image_to_3d") brought = id;
         if (n.type == "human" && person == kNoNode) person = id;
         std::string name = words::plain(n.name);
         std::replace(name.begin(), name.end(), '_', ' ');  // los nombres no llevan espacios

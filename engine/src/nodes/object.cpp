@@ -2,6 +2,7 @@
 // inteligencia artificial, haga un objeto en segundos y se pueda seguir tocando.
 #include "builder.h"
 #include "nodes/nodes.h"
+#include "nodes/object_parts.h"
 #include "surfaces.h"
 #include "words.h"
 
@@ -10,14 +11,7 @@
 namespace ff::nodes {
 namespace {
 
-struct Surface {
-    Material material = [] {
-        Material m;
-        m.color = Vec3(0.6f, 0.6f, 0.6f), m.roughness = 0.5f;
-        return m;
-    }();
-    float meters = 1;
-};
+using parts::Surface;
 
 std::optional<Surface> surfaceNamed(const std::string& name, const std::optional<Vec3>& color) {
     using surfaces::Kind;
@@ -52,18 +46,11 @@ std::optional<Surface> surfaceNamed(const std::string& name, const std::optional
     return {};
 }
 
-struct Piece {
-    std::string shape;
-    std::vector<float> n;
-    Surface surface;
-    float round = -1;
-    Vec3 turn = Vec3::Zero();  ///< Grados: inclina (X), gira (Y), ladea (Z).
-    int copies = 1;
-    Vec3 step = Vec3::Zero();
-    bool mirror = false;
-};
+}  // namespace
 
-Piece parse(const std::string& line, const std::function<void(const std::string&)>& wrong) {
+namespace parts {
+
+Piece parse(const std::string& line, const Complain& wrong) {
     const auto list = words::split(line);
     Piece piece;
     piece.shape = words::plain(list[0]);
@@ -108,13 +95,15 @@ Piece parse(const std::string& line, const std::function<void(const std::string&
     return piece;
 }
 
+namespace {
+
 Eigen::Matrix3f rotation(const Vec3& degrees) {
     const Vec3 r = degrees * float(kPi / 180);
     return (Eigen::AngleAxisf(r.y(), Vec3::UnitY()) * Eigen::AngleAxisf(r.x(), Vec3::UnitX()) * Eigen::AngleAxisf(r.z(), Vec3::UnitZ())).toRotationMatrix();
 }
 
 /// La pieza con su punto de apoyo en el origen, y dónde va ese punto.
-std::pair<Geometry, Vec3> build(const Piece& p, const std::function<void(const std::string&)>& wrong) {
+std::pair<Geometry, Vec3> build(const Piece& p, const Complain& wrong) {
     Builder b;
     const Material& m = p.surface.material;
     const float meters = p.surface.meters;
@@ -200,6 +189,36 @@ std::pair<Geometry, Vec3> build(const Piece& p, const std::function<void(const s
     return {};
 }
 
+}  // namespace
+
+Geometry made(const Piece& piece, const Complain& wrong) {
+    Geometry out;
+    const auto [shape, at] = build(piece, wrong);
+    const Eigen::Matrix3f turn = rotation(piece.turn);
+    for (int copy = 0; copy < piece.copies; ++copy)
+        for (int side = 0; side < (piece.mirror ? 2 : 1); ++side) {
+            Geometry g = shape;
+            keepRest(g);
+            const Vec3 place = at + piece.step * float(copy);
+            for (Vec3& v : g.editPositions()) {
+                v = turn * v + place;
+                if (side) v.x() = -v.x();
+            }
+            if (side) {  // reflejada: las caras se invierten para que sigan mirando hacia fuera
+                auto vertices = g.vertices();
+                const auto starts = g.primStarts();
+                for (size_t i = 0; i + 1 < starts.size(); ++i) std::reverse(vertices.begin() + starts[i], vertices.begin() + starts[i + 1]);
+                g.setTopology(starts, std::move(vertices));
+            }
+            out.append(g);
+        }
+    return out;
+}
+
+}  // namespace parts
+
+namespace {
+
 Geometry object(CookContext& c) {
     Geometry out;
     int line = 0;
@@ -208,31 +227,12 @@ Geometry object(CookContext& c) {
         if (text.empty() || text[0] == '#') continue;
         c.checkCancelled();
         const auto wrong = [&](const std::string& why) { throw CookError("Renglón " + std::to_string(line) + ": " + why); };
-        const Piece piece = parse(text, wrong);
-        const auto [shape, at] = build(piece, wrong);
-        const Eigen::Matrix3f turn = rotation(piece.turn);
-        for (int copy = 0; copy < piece.copies; ++copy)
-            for (int side = 0; side < (piece.mirror ? 2 : 1); ++side) {
-                Geometry g = shape;
-                keepRest(g);
-                const Vec3 place = at + piece.step * float(copy);
-                for (Vec3& v : g.editPositions()) {
-                    v = turn * v + place;
-                    if (side) v.x() = -v.x();
-                }
-                if (side) {  // reflejada: las caras se invierten para que sigan mirando hacia fuera
-                    auto vertices = g.vertices();
-                    const auto starts = g.primStarts();
-                    for (size_t i = 0; i + 1 < starts.size(); ++i) std::reverse(vertices.begin() + starts[i], vertices.begin() + starts[i + 1]);
-                    g.setTopology(starts, std::move(vertices));
-                }
-                out.append(g);
-            }
+        out.append(parts::made(parts::parse(text, wrong), wrong));
         if (out.pointCount() > 5'000'000) wrong("el objeto tiene demasiadas piezas");
     }
     if (out.pointCount() == 0) c.warn("Escribe al menos una pieza, como «caja 0 0 0 1 0,5 0,5 madera»");
     const Vec3 at = c.getVec3("position");
-    const Eigen::Matrix3f turn = rotation({0, float(c.getFloat("turn")), 0});
+    const Eigen::Matrix3f turn = Eigen::AngleAxisf(float(c.getFloat("turn") * kPi / 180), Vec3::UnitY()).toRotationMatrix();
     const float size = float(c.getFloat("size"));
     if (out.pointCount()) keepRest(out);
     for (Vec3& v : out.editPositions()) v = at + turn * (v * size);

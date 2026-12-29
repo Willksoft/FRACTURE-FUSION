@@ -11,7 +11,9 @@ Trabajas con las herramientas del servidor MCP `fracture-fusion`. Si no están, 
 ## Orden de trabajo
 
 1. **Trae** lo que haya: `importar` para personajes, modelos, imágenes y vídeos; `croma` para una toma con fondo
-   verde o azul; `hacer_pelicula` para un guion; `crear` para personas, muebles y objetos conocidos.
+   verde o azul; `foto_a_3d` para sacar un objeto de sus fotos; `hacer_pelicula` para un guion; `crear` para personas,
+   muebles y objetos conocidos. Para copiar un objeto con piezas limpias: `modelar` y `comparar` hasta que se parezca
+   (la skill `imagen-a-3d` explica cómo).
 2. **Ponle el efecto** con `efecto`. Si el que se pide no está en la lista, móntalo tú (abajo).
 3. **Míralo siempre** con `ver_imagen` antes de decir que está. Un efecto cambia con el tiempo: mira al principio, en
    medio y al final. Empieza con pocas muestras y tamaño pequeño.

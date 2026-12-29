@@ -58,6 +58,38 @@ std::filesystem::path take(const TempDir& dir, const std::string& name, int fram
 
 }  // namespace
 
+TEST_CASE("con una foto sale un objeto en la escena, y se le puede poner un efecto", "[effects]") {
+    const auto folder = std::filesystem::temp_directory_path() / "ff-foto-3d";
+    std::filesystem::create_directories(folder);
+    Image photo;
+    photo.width = photo.height = 64;
+    photo.rgba.assign(size_t(64 * 64 * 4), 255);
+    for (int y = 8; y < 56; ++y)
+        for (int x = 24; x < 40; ++x)
+            for (int k = 0; k < 3; ++k) photo.rgba[size_t(y * 64 + x) * 4 + size_t(k)] = 60;
+    savePng(photo, folder / "bote.png");
+    Graph g;
+    create::Photos photos;
+    CHECK_THROWS(create::photos(g, photos, folder));
+    CHECK(g.nodes().empty());
+    photos.front = folder / "bote.png";
+    photos.height = 0.3;
+    const NodeId made = create::photos(g, photos, folder);
+    CHECK(g.find(made)->name == "bote");
+    CHECK(create::subject(g, "que arda") == made);
+    CHECK_FALSE(std::get<bool>(g.find(made)->params.at("hollow")));
+    std::filesystem::copy_file(folder / "bote.png", folder / "Jarrón azul_2.png", std::filesystem::copy_options::overwrite_existing);
+    Graph other;
+    photos.front = folder / "Jarrón azul_2.png";
+    CHECK(std::get<bool>(other.find(create::photos(other, photos, folder))->params.at("hollow")));
+    Cooker cooker;
+    const auto result = cooker.cook(g, made, folder, {}, 1);
+    REQUIRE(result.geometry);
+    CHECK(std::abs(result.geometry->bounds().max.y() - 0.3f) < 0.02f);
+    CHECK_FALSE(create::effect(g, made, "de oro", folder).empty());
+    std::filesystem::remove_all(folder);
+}
+
 TEST_CASE("un personaje que se trae llega de pie, en el suelo y a su tamaño", "[effects]") {
     TempDir dir;
     Graph g;

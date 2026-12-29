@@ -47,6 +47,7 @@ void registerSets(Registry& registry);
 void registerObject(Registry& registry);
 void registerOutdoors(Registry& registry);
 void registerFoley(Registry& registry);
+void registerImageTo3d(Registry& registry);
 void registerHuman(Registry& registry);
 void registerVoice(Registry& registry);
 void registerLibrary(Registry& registry);
