@@ -60,7 +60,7 @@ Memory& memory() {
 
 /// Trozos que caben en el modelo, cortados donde menos se nota.
 std::vector<Text> pieces(const Text& phones) {
-    constexpr size_t kGood = 300;
+    constexpr size_t kGood = 170;  // unos diez segundos: más largo, el modelo pide más de 1 GB de memoria
     std::vector<Text> out;
     size_t at = 0;
     while (phones.size() - at > kGood) {
