@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <tuple>
 
 namespace ff {
 namespace {
@@ -12,13 +14,14 @@ struct Listener {
     const std::filesystem::path& folder;
     std::stop_token stop;
     std::vector<SoundCue> out;
-    std::vector<std::pair<NodeId, double>> heard;  ///< Para no repetir lo que llega por dos caminos.
+    std::vector<std::tuple<NodeId, double, double, double>> heard;  ///< Para no repetir lo que llega por dos caminos.
 
     /// `shift`: segundo de la película en el que empieza el tiempo del nodo. Solo
     /// se oye lo que cae entre `from` y `to`.
     void listen(NodeId id, double shift, double from, double to) {
-        if (std::find(heard.begin(), heard.end(), std::pair(id, shift)) != heard.end()) return;
-        heard.emplace_back(id, shift);
+        const std::tuple once(id, shift, from, to);
+        if (std::find(heard.begin(), heard.end(), once) != heard.end()) return;
+        heard.push_back(once);
         const Node& node = *graph.find(id);
         const NodeType& type = graph.typeOf(node);
         const CookContext c(node.params, {}, folder, stop, {1, graph.timeline().fps}, graph.scriptsAllowed());
@@ -63,7 +66,17 @@ std::vector<SoundCue> soundtrack(const Graph& graph, NodeId target, const std::f
     Listener l{graph, baseDir, std::move(stop), {}, {}};
     l.listen(target, 0, 0, std::numeric_limits<double>::infinity());
     std::stable_sort(l.out.begin(), l.out.end(), [](const SoundCue& a, const SoundCue& b) { return a.start < b.start; });
-    return std::move(l.out);
+    // Si una escena se ve en varios planos seguidos, su sonido continúa de uno a otro.
+    std::vector<SoundCue> whole;
+    for (SoundCue& cue : l.out) {
+        const auto before = std::find_if(whole.begin(), whole.end(), [&](const SoundCue& w) {
+            return w.file == cue.file && w.who == cue.who && w.text == cue.text && w.volume == cue.volume && !w.loop && w.seconds > 0 &&
+                   std::abs(w.start + w.seconds - cue.start) < 1e-3 && std::abs(w.skip + w.seconds - cue.skip) < 1e-3;
+        });
+        if (before == whole.end()) whole.push_back(std::move(cue));
+        else before->seconds = cue.seconds > 0 ? before->seconds + cue.seconds : 0;
+    }
+    return whole;
 }
 
 std::string subtitles(const std::vector<SoundCue>& cues, double seconds) {

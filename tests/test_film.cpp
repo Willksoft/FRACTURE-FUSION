@@ -130,6 +130,19 @@ TEST_CASE("banda sonora: cada sonido va con su plano y se corta con él", "[film
     CHECK_THAT(subtitles(cues, 5), ContainsSubstring("2\n00:00:01,500 --> 00:00:03,000\nHola 2\n"));
 }
 
+TEST_CASE("película: una escena vista en varios planos continúa, y su sonido no se corta", "[film]") {
+    shotNode();
+    Bench b;
+    const NodeId action = b.add("test_shot", {{"id", 1}});
+    const NodeId one = b.add("transform", {}, {action}), two = b.add("transform", {}, {action});
+    const NodeId film = b.add("film", {{"shots", std::string("2\n3 desde 2")}}, {one, two});
+    CHECK(b.cooker.cook(b.graph, film, {}, {}, 49).geometry->positions()[0].x() == Approx(49));
+    const auto cues = soundtrack(b.graph, film, {});
+    REQUIRE(cues.size() == 1);
+    CHECK(cues[0].start == Approx(0.5));
+    CHECK(cues[0].seconds == Approx(4.5));
+}
+
 TEST_CASE("habla: la boca viaja con la geometría", "[film]") {
     Mouth m;
     m.amount[Mouth::Round] = 0.7f;

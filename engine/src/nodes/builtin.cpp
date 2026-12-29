@@ -41,6 +41,8 @@ Registry& shared() {
         nodes::registerAi(r);
         nodes::registerCameraTrack(r);
         nodes::registerFilm(r);
+        nodes::registerSets(r);
+        nodes::registerObject(r);
         nodes::registerHuman(r);
         nodes::registerVoice(r);
         nodes::registerLibrary(r);

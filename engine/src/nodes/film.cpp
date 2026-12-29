@@ -15,10 +15,11 @@ enum class Entry { Cut, Dissolve, Black };
 struct Shot {
     double seconds = 0;
     Entry entry = Entry::Cut;
+    double from = 0;    ///< Segundo de la entrada con el que empieza.
     double change = 0;  ///< Segundos que dura el cambio desde el plano anterior.
 };
 
-/// Un renglón por plano: «4», «3,5 fundido 0,5» o «5 negro 1».
+/// Un renglón por plano: «4», «3,5 fundido 0,5», «5 negro 1» o «2 corte desde 7».
 std::vector<Shot> shotsOf(const CookContext& c, size_t count) {
     std::vector<Shot> shots(count, {c.getFloat("seconds")});
     const std::string& text = c.getString("shots");
@@ -45,6 +46,10 @@ std::vector<Shot> shotsOf(const CookContext& c, size_t count) {
         };
         Shot shot{number(words[0])};
         if (shot.seconds <= 0) wrong("tiene que durar algo");
+        if (words.size() > 2 && words[words.size() - 2] == "desde") {
+            shot.from = number(words.back());
+            words.resize(words.size() - 2);
+        }
         if (words.size() > 1) {
             if (words[1] == "fundido") shot.entry = Entry::Dissolve;
             else if (words[1] == "negro") shot.entry = Entry::Black;
@@ -72,7 +77,7 @@ std::vector<Placed> placed(const CookContext& c, size_t count) {
         const double change = out.empty() && shot.entry == Entry::Dissolve ? 0 : std::min({shot.change, shot.seconds, out.empty() ? shot.change : previous});
         const double from = shot.entry == Entry::Dissolve ? time - change : time;
         const int start = int(std::lround(from * fps)) + 1, end = int(std::lround((from + shot.seconds) * fps)) + 1;
-        out.push_back({{out.size(), start, std::max(1, end - start), 1}, shot.entry, int(std::lround(change * fps))});
+        out.push_back({{out.size(), start, std::max(1, end - start), int(std::lround(shot.from * fps)) + 1}, shot.entry, int(std::lround(change * fps))});
         time = from + shot.seconds;
         previous = shot.seconds;
     }
@@ -146,7 +151,7 @@ void registerFilm(Registry& registry) {
                   .inputs = {{"Planos"}},
                   .variadic = true,
                   .params = {ParamSpec::text("shots", "Duración de cada plano", "")
-                                 .tip("Un renglón por plano, en segundos. Detrás se puede poner «fundido 0,5» para mezclarlo con el anterior o «negro 1» para pasar por negro. Los planos en 3D se funden pasando por negro; para mezclarlos, conviértelos antes en imagen."),
+                                 .tip("Un renglón por plano, en segundos. Detrás se puede poner «fundido 0,5» para mezclarlo con el anterior o «negro 1» para pasar por negro. Con «desde 7» al final, el plano empieza en el segundo 7 de lo que está conectado: así una misma escena se ve desde varias cámaras. Los planos en 3D se funden pasando por negro; para mezclarlos, conviértelos antes en imagen."),
                              ParamSpec::real("seconds", "Los que no lo digan duran (s)", 4, 0.5, 20).limits(0.04, 36000)},
                   .cook = play, .usesTime = [](const ParamMap&) { return true; },
                   .spans = [](const CookContext& c, size_t count) {
