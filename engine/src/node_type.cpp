@@ -70,9 +70,21 @@ ParamSpec ParamSpec::text(std::string name, std::string label, std::string value
     return s;
 }
 
+ParamSpec ParamSpec::drawn(std::string name, std::string label) {
+    ParamSpec s = text(std::move(name), std::move(label), {});
+    s.inView = true;
+    return s;
+}
+
 ParamSpec ParamSpec::imageFile(std::string name, std::string label) {
     ParamSpec s = file(std::move(name), std::move(label), ParamType::FileOpen);
     s.image = true;
+    return s;
+}
+
+ParamSpec ParamSpec::soundFile(std::string name, std::string label) {
+    ParamSpec s = file(std::move(name), std::move(label), ParamType::FileOpen);
+    s.sound = true;
     return s;
 }
 

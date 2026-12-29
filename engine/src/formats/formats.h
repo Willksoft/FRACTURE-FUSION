@@ -5,9 +5,19 @@
 #include "ff/node_type.h"
 
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 
 namespace ff::formats {
+
+/// Cómo ha quedado cada punto de un archivo dentro de la geometría.
+struct Placement {
+    std::vector<int32_t> source;  ///< Número que tenía en el archivo.
+    Vec3 center = Vec3::Zero();
+    float scale = 1;
+};
 
 /// Lo que trae un archivo, antes de convertirlo en geometría.
 struct Parts {
@@ -17,6 +27,7 @@ struct Parts {
     std::vector<Material> materials;
     std::vector<int32_t> material;  ///< De cada cara, o vacío. -1 si no tiene.
     std::vector<Vec3> pointColors;  ///< De cada punto, o vacío.
+    struct Placement* placement = nullptr;  ///< Si no es nulo, assemble() anota aquí lo que hace con cada punto.
 
     void closeFace(int32_t m = -1) {
         starts.push_back(int32_t(vertices.size()));
@@ -43,12 +54,65 @@ Palette paletteOf(const Geometry& geometry);
 Parts readObj(std::string_view text, const std::filesystem::path& folder, const ImportOptions& options);
 Parts readStl(std::string_view bytes);
 Parts readPly(std::string_view bytes);
+Parts readFbx(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options);
 Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options);
 
 void writeObj(const Geometry& geometry, const std::filesystem::path& path);
+/// Humo y fuego. `empty`: si no hay nada de nada, da un archivo sin humo en vez de fallar.
+std::string writeVdb(const Geometry& geometry, bool empty = false);
+
+struct VdbOptions {
+    std::string density, heat;  ///< Nombre de cada rejilla. Vacío: la de costumbre.
+    double thickness = 1;       ///< Por cuánto se multiplica la densidad.
+    double opacity = 8, scale = 1;
+    Vec3 color = Vec3::Constant(0.75f);
+    bool zUp = false;
+};
+/// Humo y fuego de un archivo de OpenVDB. Lanza std::runtime_error.
+Geometry readVdb(std::string_view bytes, const VdbOptions& options, const std::function<void(std::string)>& warn);
 std::string writeStl(const Geometry& geometry);
 std::string writePly(const Geometry& geometry);
 std::string writeGlb(const Geometry& geometry);
+
+/// USD en texto, con uno o varios fotogramas, que van en orden. Lo que no cambia
+/// se escribe una sola vez. Sin finish() no queda ningún archivo.
+class UsdWriter {
+public:
+    UsdWriter(std::filesystem::path path, int first, int last, int fps);
+    ~UsdWriter();
+    void add(const Geometry& geometry, int frame);
+    void finish();
+
+private:
+    struct Parts;
+    std::unique_ptr<Parts> parts_;
+};
+
+/// Nombres de las imágenes para un archivo que las lleva aparte. Las que venían
+/// dentro de otro se guardan al lado, sin pisar ninguna distinta.
+class ImageFiles {
+public:
+    explicit ImageFiles(std::filesystem::path owner) : path_(std::move(owner)) {}
+    std::filesystem::path of(int32_t id);
+
+private:
+    std::filesystem::path path_;
+    std::map<int32_t, std::filesystem::path> saved_;
+};
+
+/// Personaje de un archivo: cómo mover sus puntos, en el orden de `Parts`.
+struct Rig {
+    struct Clip {
+        std::string name;
+        double seconds = 0;
+    };
+    virtual ~Rig() = default;
+    /// Puntos en un momento de una animación. Se puede llamar desde varios hilos.
+    virtual std::vector<Vec3> pose(size_t clip, double seconds) const = 0;
+    std::vector<Clip> clips;
+};
+std::unique_ptr<Rig> gltfRig(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options, Parts& parts);
+std::unique_ptr<Rig> fbxRig(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options, Parts& parts);
 
 /// Lee números de un archivo binario sin salirse de él. Lanza CookError.
 class ByteReader {

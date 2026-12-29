@@ -65,8 +65,10 @@ TEST_CASE("formatos: la extensión no distingue mayúsculas y una desconocida se
     saveMesh(unitCube(), dir.path / "a.STL");
     CHECK(loadMesh(dir.path / "a.STL").pointCount() == 8);
     CHECK_THROWS_MATCHES(saveMesh(unitCube(), dir.path / "a.fbx"), CookError, MessageMatches(ContainsSubstring("fbx")));
-    dir.write("b.fbx", "x");
-    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.fbx"), CookError, MessageMatches(ContainsSubstring("OBJ")));
+    dir.write("b.max", "x");
+    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.max"), CookError, MessageMatches(ContainsSubstring("OBJ")));
+    dir.write("b.abc", "x");
+    CHECK_THROWS_MATCHES(loadMesh(dir.path / "b.abc"), CookError, MessageMatches(ContainsSubstring("Importar Alembic")));
 }
 
 TEST_CASE("formatos: OBJ y GLB conservan materiales y texturas", "[formats]") {
@@ -311,7 +313,48 @@ TEST_CASE("formatos: el relieve de otros programas no se toma por metros", "[for
     CHECK(look.prim(0).bumpTexture > 0);
     CHECK_THAT(look.prim(0).bump, WithinAbs(0.01, 1e-5));
     CHECK(look.prim(1).bumpTexture == 0);
-    CHECK(warnings.size() == 1);
+    CHECK(look.prim(1).normalTexture > 0);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("formatos: el mapa de normales se conserva en OBJ y GLB", "[formats]") {
+    TempDir dir;
+    savePng(Image{1, 1, {128, 200, 230, 255}}, dir.path / "normal.png");
+    Geometry g = unitCube();
+    Material m;
+    m.normalTexture = textures::add(dir.path / "normal.png");
+    m.normalAmount = 0.5f;
+    setMaterial(g, m, "all");
+    // Lo que no tenía material sigue con la fuerza normal, no con cero.
+    Geometry both = unitCube(Vec3(3, 0, 0));
+    both.append(g);
+    CHECK(Materials(both).prim(0).normalTexture == 0);
+    const std::string ext = GENERATE("obj", "glb");
+    INFO(ext);
+    saveMesh(g, dir.path / ("a." + ext));
+    const Geometry read = loadMesh(dir.path / ("a." + ext));
+    const Material back = Materials(read).prim(0);
+    REQUIRE(back.normalTexture > 0);
+    CHECK(back.normalAmount == 0.5f);
+    CHECK(textures::get(back.normalTexture)->image().rgba == std::vector<uint8_t>{128, 200, 230, 255});
+}
+
+TEST_CASE("formatos: USD lleva caras, materiales e imágenes", "[formats]") {
+    TempDir dir;
+    saveMesh(painted(dir), dir.path / "dos.usda");
+    const std::string text = readFile(dir.path / "dos.usda");
+    CHECK(text.starts_with("#usda 1.0"));
+    CHECK_THAT(text, ContainsSubstring("int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]"));
+    CHECK_THAT(text, ContainsSubstring("asset inputs:file = @rayas.png@"));
+    CHECK_THAT(text, ContainsSubstring("def GeomSubset \"parte_2\""));
+    CHECK_THAT(text, ContainsSubstring("texCoord2f[] primvars:st"));
+    CHECK_THAT(text, ContainsSubstring("float inputs:opacity = 0.5"));
+    CHECK_THROWS_AS(saveMesh(Geometry(), dir.path / "nada.usda"), CookError);
+
+    // Una nube de puntos también se guarda.
+    const Geometry cloud = Geometry::fromPolygons({{0, 0, 0}, {1, 2, 3}}, {0}, {});
+    saveMesh(cloud, dir.path / "nube.usda");
+    CHECK_THAT(readFile(dir.path / "nube.usda"), ContainsSubstring("def Points"));
 }
 
 TEST_CASE("formatos: exportar a OBJ no pisa las imágenes de al lado", "[formats]") {

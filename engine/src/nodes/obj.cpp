@@ -61,7 +61,7 @@ Geometry importMesh(CookContext& c) {
     std::vector<std::string> warnings;
     std::vector<std::filesystem::path> files;
     Geometry g = loadMesh(path, {.weld = c.getBool("weld"), .fit = c.getBool("fit"), .zUp = c.getString("up") == "z", .warnings = &warnings, .files = &files});
-    Companions::shared().remember(toUtf8(path), std::move(files));
+    rememberFiles(path, std::move(files));
     for (auto& w : warnings) c.warn(std::move(w));
     return g;
 }
@@ -79,6 +79,17 @@ uint64_t filesKey(const CookContext& c, std::initializer_list<std::string_view> 
     return h.value();
 }
 
+void rememberFiles(const std::filesystem::path& mesh, std::vector<std::filesystem::path> files) {
+    Companions::shared().remember(toUtf8(mesh), std::move(files));
+}
+
+uint64_t meshKey(const CookContext& c) {
+    Hasher h;
+    h.add(filesKey(c, {"path"}));
+    if (!c.getString("path").empty()) h.add(Companions::shared().changes(toUtf8(c.getPath("path"))));
+    return h.value();
+}
+
 uint64_t stampOf(const std::filesystem::path& path) {
     Hasher h;
     addStamp(h, path);
@@ -87,21 +98,16 @@ uint64_t stampOf(const std::filesystem::path& path) {
 
 void registerObj(Registry& registry) {
     registry.add({.id = "import_obj", .label = "Importar malla", .category = category::files,
-                  .description = "Lee un archivo OBJ, STL, PLY, GLB o GLTF, con sus materiales y texturas.", .inputs = {},
+                  .description = "Lee un archivo OBJ, STL, PLY, GLB, GLTF, FBX o USD, con sus materiales y texturas.", .inputs = {},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileOpen),
                              ParamSpec::boolean("weld", "Soldar puntos repetidos", true)
                                  .tip("Muchos programas exportan las caras sueltas. Al soldarlas, la malla se cierra."),
                              ParamSpec::boolean("fit", "Centrar y ajustar tamaño", true),
                              ParamSpec::choice("up", "En el archivo, arriba es", {{"y", "Y"}, {"z", "Z"}})
                                  .tip("Muchos STL y PLY tienen el eje Z hacia arriba: si el objeto sale tumbado, elige Z.")},
-                  .cook = importMesh, .externalKey = [](const CookContext& c) {
-                      Hasher h;
-                      h.add(filesKey(c, {"path"}));
-                      if (!c.getString("path").empty()) h.add(Companions::shared().changes(toUtf8(c.getPath("path"))));
-                      return h.value();
-                  }});
+                  .cook = importMesh, .externalKey = meshKey});
     registry.add({.id = "export_obj", .label = "Exportar malla", .category = category::files,
-                  .description = "Guarda la geometría en OBJ, STL, PLY o GLB, según la extensión del archivo.",
+                  .description = "Guarda la geometría en OBJ, STL, PLY, GLB, USDA o ABC, y el humo en VDB, según la extensión del archivo.",
                   .inputs = {{"Geometría"}},
                   .params = {ParamSpec::file("path", "Archivo", ParamType::FileSave)},
                   .cook = [](CookContext& c) { return c.input(0); }, .externalKey = {}, .exportsFile = true});

@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <array>
 #include <set>
 
 using namespace ff;
@@ -61,6 +62,28 @@ TEST_CASE("render: la cámara mira al objetivo y coloca bien los ejes", "[render
     CHECK(project(c, 1.5f, c.target + Vec3(0, 1, 0)).y() < 0);  // arriba es -Y en Vulkan
     CHECK(project(c, 1.5f, c.target + Vec3(1, 0, 0)).x() > 0);
     CHECK_THAT((c.position() - c.target).norm(), WithinAbs(c.distance, 1e-4));
+}
+
+TEST_CASE("render: la vista puede mirar por la cámara de la escena", "[render]") {
+    SceneSettings scene;
+    CHECK(!OrbitCamera::of(scene));
+    scene.hasCamera = true;
+    scene.camera = Vec3(2, 1.5f, -4), scene.target = Vec3(-1, 0.5f, 1), scene.fov = 30;
+    const auto c = OrbitCamera::of(scene);
+    REQUIRE(c);
+    CHECK((c->position() - scene.camera).norm() < 1e-4);
+    CHECK(project(*c, 1.5f, scene.target).norm() < 1e-4);
+    CHECK_THAT(c->fov, WithinAbs(kPi / 6, 1e-5));
+    // Al inclinarse a la derecha, lo que estaba arriba se va a la izquierda.
+    scene.roll = 20;
+    CHECK(project(*OrbitCamera::of(scene), 1.5f, scene.target + Vec3(0, 1, 0)).x() < -0.05);
+    scene.target = scene.camera;
+    CHECK(!OrbitCamera::of(scene));
+
+    const ViewArea wide = viewArea(800, 800, {.aspect = 2}), tall = viewArea(800, 200, {.aspect = 2}), all = viewArea(800, 200, {});
+    CHECK((wide.x == 0 && wide.y == 200 && wide.width == 800 && wide.height == 400));
+    CHECK((tall.x == 200 && tall.y == 0 && tall.width == 400 && tall.height == 200));
+    CHECK((all.width == 800 && all.height == 200));
 }
 
 TEST_CASE("render: la cámara no se da la vuelta al pasar por la vertical", "[render]") {
@@ -260,6 +283,114 @@ TEST_CASE("render: la vista 3D enseña las imágenes de los materiales", "[rende
     const uint8_t *left = im.pixel(26, 32), *right = im.pixel(38, 32);
     CHECK(left[0] > left[2] + 60);
     CHECK(right[2] > right[0] + 60);
+}
+
+TEST_CASE("render: la vista 3D usa los mapas de normales", "[render]") {
+    NEEDS_VULKAN();
+    TempDir dir;
+    savePng({1, 1, {210, 128, 220, 255}}, dir.path / "derecha.png");
+    savePng({1, 1, {128, 210, 220, 255}}, dir.path / "arriba.png");
+    Bench b;
+    const Geometry g = b.geometry(b.add("uv", {{"mode", std::string("box")}, {"fit", true}}, {b.add("box")}));
+    // Lo mismo que se vería con la cara inclinada de verdad.
+    const auto look = [&](const char* file, const Vec3& tilt) {
+        Geometry shown = g;
+        if (file) {
+            Material m;
+            m.normalTexture = textures::add(dir.path / file);
+            setMaterial(shown, m, "all");
+        }
+        RenderMesh mesh = buildRenderMesh(shown);
+        if (!file)
+            for (RenderVertex& v : mesh.triangles)
+                if (v.normal[2] > 30000)
+                    for (int k = 0; k < 3; ++k) v.normal[k] = int16_t(tilt.normalized()[k] * 32767);
+        OrbitCamera camera;
+        camera.target = Vec3(0, 0, 0);
+        camera.yaw = camera.pitch = 0;
+        camera.distance = 3;
+        const Image im = renderer->render(mesh, camera, 64, 64, {.grid = false});
+        return std::array<uint8_t, 4>{im.pixel(32, 32)[0], im.pixel(32, 32)[1], im.pixel(32, 32)[2], im.pixel(32, 32)[3]};
+    };
+    const auto plain = look(nullptr, Vec3(0, 0, 1));
+    const auto right = look("derecha.png", Vec3(0, 0, 1)), up = look("arriba.png", Vec3(0, 0, 1));
+    CHECK(sameColor(right.data(), look(nullptr, Vec3(82, 0, 92)).data(), 3));
+    CHECK(sameColor(up.data(), look(nullptr, Vec3(0, 82, 92)).data(), 3));
+    CHECK_FALSE(sameColor(right.data(), plain.data(), 3));
+    CHECK(right[3] == 255);
+}
+
+TEST_CASE("render: la pintura cambia el color de cada punto y tapa la imagen", "[render]") {
+    TempDir dir;
+    savePng({1, 1, {255, 0, 0, 255}}, dir.path / "r.png");
+    Geometry g = unitCube();
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    setMaterial(g, m, "all");
+    Geometry painted = g;
+    auto& amounts = painted.points.edit<float>(attr::paintAmount);
+    auto& colors = painted.points.edit<Vec3>(attr::paint);
+    // Los puntos de la izquierda, verdes del todo; uno, con un valor imposible.
+    for (size_t i = 0; i < amounts.size(); ++i) {
+        amounts[i] = i % 2 == 0 ? 1.f : 0.f;
+        colors[i] = Vec3(0, amounts[i], 0);
+    }
+    amounts[1] = std::nanf("");
+    const RenderMesh before = buildRenderMesh(g), after = buildRenderMesh(painted);
+    REQUIRE(before.triangles.size() == after.triangles.size());
+    for (size_t i = 0; i < after.triangles.size(); ++i) {
+        const RenderVertex& v = after.triangles[i];
+        if (v.position[0] > 0) CHECK(std::equal(v.color, v.color + 4, before.triangles[i].color));
+        else CHECK((v.color[0] == 0 && v.color[1] == 255 && v.color[2] == 0));
+    }
+    // Por piezas no se ve la pintura.
+    const RenderMesh pieces = buildRenderMesh(painted, {.color = ColorMode::Pieces});
+    CHECK(pieces.triangles[0].color[0] == buildRenderMesh(g, {.color = ColorMode::Pieces}).triangles[0].color[0]);
+
+    NEEDS_VULKAN();
+    m.texture = textures::add(dir.path / "r.png");
+    setMaterial(painted, m, "all");
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;
+    camera.distance = 3;
+    const Image im = renderer->render(buildRenderMesh(painted), camera, 64, 64, {.grid = false});
+    const uint8_t *left = im.pixel(21, 32), *right = im.pixel(42, 32);
+    CHECK(left[1] > left[0] + 60);
+    CHECK(right[0] > right[1] + 60);
+}
+
+TEST_CASE("render: la vista 3D se rodea de la fotografía y recorta lo transparente", "[render]") {
+    NEEDS_VULKAN();
+    const TempDir dir;
+    Image halves{64, 32, {}};  // roja hacia -Z, azul hacia +Z
+    for (int i = 0; i < 64 * 32; ++i)
+        for (int v : {i % 64 >= 16 && i % 64 < 48 ? 220 : 10, 10, i % 64 >= 16 && i % 64 < 48 ? 10 : 220, 255}) halves.rgba.push_back(uint8_t(v));
+    savePng(halves, dir.path / "dos.png");
+    savePng({2, 1, {255, 255, 255, 255, 255, 255, 255, 0}}, dir.path / "hoja.png");
+    Bench b;
+    Geometry g = b.geometry(b.add("uv", {{"mode", std::string("plane")}, {"axis", std::string("z")}, {"fit", true}}, {b.add("box", {{"size", Vec3(1, 1, 0.01f)}})}));
+    Material m;
+    m.color = Vec3(1, 1, 1);
+    m.texture = textures::add(dir.path / "hoja.png");
+    setMaterial(g, m, "all");
+    SceneSettings scene;
+    scene.environment = textures::add(dir.path / "dos.png");
+    scene.sky = 0.5f;
+    scene.store(g);
+    const RenderMesh mesh = buildRenderMesh(g);
+    REQUIRE(mesh.panorama.size() == 2);
+    CHECK(buildRenderMesh(g).panorama == mesh.panorama);  // no se prepara otra vez en cada fotograma
+    OrbitCamera camera;
+    camera.target = Vec3(0, 0, 0);
+    camera.yaw = camera.pitch = 0;  // mira hacia -Z
+    camera.distance = 3;
+    const Image im = renderer->render(mesh, camera, 64, 64, {.grid = false});
+    const auto red = [&](int x, int y) { return im.pixel(x, y)[0] > im.pixel(x, y)[2] + 40; };
+    CHECK(red(2, 32));         // el fondo
+    CHECK(red(36, 32));        // la mitad recortada deja verlo
+    CHECK_FALSE(red(26, 32));  // la cara de este lado recibe la luz azul de detrás de la cámara
+    CHECK(im.pixel(26, 32)[2] > im.pixel(26, 32)[0] + 20);
 }
 
 TEST_CASE("render: Vulkan no da ningún aviso de uso incorrecto", "[render]") {

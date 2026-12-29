@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(FractureFusion VERSION 0.1.0 LANGUAGES CXX)
+project(FractureFusion VERSION 0.1.0 LANGUAGES C CXX)
 
 option(FF_BUILD_APP "Compila la aplicación con ventana (requiere Qt 6)" ON)
 option(FF_BUILD_TESTS "Compila las pruebas" ON)
@@ -63,6 +63,53 @@ function(ff_add_manifold)
 endfunction()
 ff_add_manifold()
 
+# Lector de FBX, y lector y escritor de EXR. Son archivos sueltos, sin CMake propio que haga falta.
+function(ff_add_readers)
+  FetchContent_Declare(ufbx
+    URL https://github.com/ufbx/ufbx/archive/refs/tags/v0.21.3.tar.gz
+    URL_HASH SHA256=6973c52c70114eb065f98a7e0e29a6588fb95440673eae4765a4eaf8609801b8
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_Declare(tinyexr
+    URL https://github.com/syoyo/tinyexr/archive/refs/tags/v1.0.12.tar.gz
+    URL_HASH SHA256=e3383703d6eaf175a3f36dfc23ec5c8a22e61ddc3acd05dd442cb33ce7af0d39
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_MakeAvailable(ufbx tinyexr)
+  add_library(ufbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+  target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+  add_library(tinyexr STATIC ${tinyexr_SOURCE_DIR}/tinyexr.cc ${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c)
+  target_include_directories(tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR} ${tinyexr_SOURCE_DIR}/deps/miniz)
+  if(NOT MSVC)
+    target_link_libraries(ufbx PRIVATE m)
+  endif()
+endfunction()
+ff_add_readers()
+
+# Tarjeta de sonido y lectores de WAV, MP3 y FLAC (miniaudio, dominio público o MIT-0) y de OGG
+# (stb_vorbis, dominio público o MIT). No necesita instalar nada en el sistema.
+function(ff_add_audio)
+  FetchContent_Declare(miniaudio
+    URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.24.tar.gz
+    URL_HASH SHA256=3fdeb62a9387a3164e901475c663f5ab5c8318de268fd2c64af937c6a65980bd
+    SOURCE_SUBDIR sin-cmake)
+  FetchContent_MakeAvailable(miniaudio)
+  add_library(ff_miniaudio STATIC ${miniaudio_SOURCE_DIR}/miniaudio.c ${miniaudio_SOURCE_DIR}/extras/stb_vorbis.c)
+  target_include_directories(ff_miniaudio SYSTEM PUBLIC ${miniaudio_SOURCE_DIR})
+  target_compile_definitions(ff_miniaudio PUBLIC MA_NO_ENCODING MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER MA_NO_GENERATION
+    PRIVATE STB_VORBIS_NO_STDIO)
+  if(WIN32)
+    target_compile_definitions(ff_miniaudio PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(ff_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+  endif()
+  if(MSVC)
+    target_compile_options(ff_miniaudio PRIVATE /w)
+  else()
+    target_compile_options(ff_miniaudio PRIVATE -w)
+  endif()
+endfunction()
+ff_add_audio()
+
 add_subdirectory(engine)
 add_subdirectory(render)
 add_subdirectory(cli)
@@ -84,11 +131,11 @@ endif()
 if(WIN32)
   install(TARGETS ${FF_PROGRAMS} RUNTIME DESTINATION .)
   install(FILES $<TARGET_RUNTIME_DLLS:ffusion-cli> DESTINATION .)
-  install(DIRECTORY examples extensions python DESTINATION . PATTERN __pycache__ EXCLUDE)
+  install(DIRECTORY examples extensions python ia personas DESTINATION . PATTERN __pycache__ EXCLUDE)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
   include(InstallRequiredSystemLibraries)
 else()
   install(TARGETS ${FF_PROGRAMS} RUNTIME)
-  install(DIRECTORY examples extensions python DESTINATION ${CMAKE_INSTALL_DATADIR}/fracture-fusion
+  install(DIRECTORY examples extensions python ia personas DESTINATION ${CMAKE_INSTALL_DATADIR}/fracture-fusion
     PATTERN __pycache__ EXCLUDE)
 endif()

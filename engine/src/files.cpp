@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 
 namespace ff {
 
@@ -26,26 +27,55 @@ std::string readFile(const std::filesystem::path& path) {
     return text;
 }
 
+FileWriter::FileWriter(std::filesystem::path path) : path_(std::move(path)), temporary_(path_) {
+    temporary_ += ".tmp";
+    file_.open(temporary_, std::ios::binary);
+    if (!file_) throw std::runtime_error("No se puede escribir en «" + toUtf8(path_) + "»");
+}
+
+FileWriter::~FileWriter() {
+    if (temporary_.empty()) return;
+    file_.close();
+    std::error_code ignored;
+    std::filesystem::remove(temporary_, ignored);
+}
+
+void FileWriter::check() {
+    if (!file_) throw std::runtime_error("No se puede escribir en «" + toUtf8(path_) + "»");
+}
+
+void FileWriter::write(std::string_view content) {
+    file_.write(content.data(), std::streamsize(content.size()));
+    check();
+    size_ += content.size();
+}
+
+void FileWriter::patch(uint64_t offset, std::string_view content) {
+    file_.seekp(std::streamoff(offset));
+    file_.write(content.data(), std::streamsize(content.size()));
+    file_.seekp(0, std::ios::end);
+    check();
+}
+
+const std::filesystem::path& FileWriter::flushed() {
+    file_.flush();
+    check();
+    return temporary_;
+}
+
+void FileWriter::commit() {
+    file_.close();
+    check();
+    std::error_code error;
+    std::filesystem::rename(temporary_, path_, error);
+    if (error) throw std::runtime_error("No se puede escribir en «" + toUtf8(path_) + "»");
+    temporary_.clear();
+}
+
 void writeFileSafely(const std::filesystem::path& path, std::string_view content) {
-    const std::string problem = "No se puede escribir en «" + toUtf8(path) + "»";
-    auto temporary = path;
-    temporary += ".tmp";
-    std::error_code error, ignored;
-    {
-        std::ofstream file(temporary, std::ios::binary);
-        if (!file) throw std::runtime_error(problem);
-        file.write(content.data(), std::streamsize(content.size()));
-        file.close();
-        if (!file) {
-            std::filesystem::remove(temporary, ignored);
-            throw std::runtime_error(problem);
-        }
-    }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
-        std::filesystem::remove(temporary, ignored);
-        throw std::runtime_error(problem);
-    }
+    FileWriter file(path);
+    file.write(content);
+    file.commit();
 }
 
 std::filesystem::path numberedFile(const std::filesystem::path& path, int frame) {
@@ -60,6 +90,17 @@ std::filesystem::path numberedFile(const std::filesystem::path& path, int frame)
         return path.parent_path() / fromUtf8(name);
     }
     return path.parent_path() / fromUtf8(toUtf8(path.stem()) + "_" + number + toUtf8(path.extension()));
+}
+
+std::string base64(std::string_view data) {
+    static constexpr char kSigns[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(data.size() * 4 / 3 + 4);
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const uint32_t v = uint32_t(uint8_t(data[i])) << 16 | (i + 1 < data.size() ? uint32_t(uint8_t(data[i + 1])) << 8 : 0) | (i + 2 < data.size() ? uint32_t(uint8_t(data[i + 2])) : 0);
+        out += kSigns[v >> 18], out += kSigns[v >> 12 & 63], out += i + 1 < data.size() ? kSigns[v >> 6 & 63] : '=', out += i + 2 < data.size() ? kSigns[v & 63] : '=';
+    }
+    return out;
 }
 
 }  // namespace ff

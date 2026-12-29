@@ -7,24 +7,13 @@
 #include <charconv>
 #include <cmath>
 #include <numeric>
+#include <utility>
 #include <map>
 #include <set>
 #include <tuple>
 
 namespace ff::formats {
 namespace {
-
-/// Cierto si la imagen es azulada como un mapa de normales, y no gris como uno de relieve.
-bool isNormalMap(int32_t id) {
-    const auto t = textures::get(id);
-    if (!t) return false;
-    double sum[3] = {};
-    const auto& rgba = t->image().rgba;
-    for (size_t i = 0; i < rgba.size(); ++i)
-        if (i % 4 < 3) sum[i % 4] += rgba[i];
-    const double n = double(rgba.size()) / 4;
-    return sum[2] / n > 180 && std::abs(sum[0] / n - 128) < 30 && std::abs(sum[1] / n - 128) < 30;
-}
 
 /// Lector de un archivo ya cargado en memoria, palabra a palabra.
 class ObjParser {
@@ -205,10 +194,14 @@ private:
                 float strength = 0.01f / reliefUnit;
                 m->bumpTexture = file.readImage(&strength);
                 m->bump = strength * reliefUnit;
-                if (isNormalMap(m->bumpTexture)) {
-                    warn(options_, "Los mapas de normales no se usan; para dar relieve, pon una imagen de relieve en un nodo «Material»");
-                    m->bumpTexture = 0;
+                // Muchos programas ponen aquí el mapa de normales.
+                if (textures::isNormalMap(m->bumpTexture)) {
+                    m->normalTexture = std::exchange(m->bumpTexture, 0);
+                    m->normalAmount = reliefUnit == 1 ? 1 : strength;
+                    m->bump = 0;
                 }
+            } else if (word == "norm" || word == "map_Kn") {
+                m->normalTexture = file.readImage(&m->normalAmount);
             }
         }
         finish();
@@ -291,33 +284,9 @@ void writeObj(const Geometry& g, const std::filesystem::path& path) {
             for (float v : values) list += ' ', numberTo(list, v);
             list += '\n';
         };
-        std::map<int32_t, std::filesystem::path> saved;
-        // Una imagen que venía dentro de otro archivo se guarda al lado, sin pisar ninguna distinta.
-        const auto keep = [&](int32_t id, const std::string& bytes) {
-            if (const auto it = saved.find(id); it != saved.end()) return it->second;
-            const std::string ending = bytes.starts_with("\xff\xd8") ? ".jpg" : ".png";
-            for (size_t k = saved.size() + 1;; ++k) {
-                const auto file = stem(("_textura" + std::to_string(k) + ending).c_str());
-                if (std::any_of(saved.begin(), saved.end(), [&](const auto& s) { return s.second == file.filename(); })) continue;
-                std::error_code error;
-                if (std::filesystem::exists(file, error)) {
-                    if (std::filesystem::file_size(file, error) != bytes.size() || readFile(file) != bytes) continue;
-                } else writeFileSafely(file, bytes);
-                return saved[id] = file.filename();
-            }
-        };
+        ImageFiles files(path);
         const auto image = [&](const std::string& name, int32_t id) {
-            if (!id) return;
-            const textures::Source source = textures::source(id);
-            std::error_code error;
-            std::filesystem::path file;
-            if (source.path.empty()) {
-                file = keep(id, source.bytes);
-            } else {
-                file = std::filesystem::relative(source.path, std::filesystem::absolute(path).parent_path(), error);
-                if (error || file.empty()) file = source.path;
-            }
-            list += name + ' ' + toUtf8(file) + '\n';
+            if (id) list += name + ' ' + toUtf8(files.of(id)) + '\n';
         };
         for (size_t i = 0; i < palette.materials.size(); ++i) {
             const Material& m = palette.materials[i];
@@ -334,6 +303,9 @@ void writeObj(const Geometry& g, const std::filesystem::path& path) {
             std::string bump = "map_Bump -bm ";
             numberTo(bump, m.bump);
             image(bump, m.bumpTexture);
+            std::string normal = "norm -bm ";
+            numberTo(normal, m.normalAmount);
+            image(normal, m.normalTexture);
         }
         writeFileSafely(stem(".mtl"), list);
         out += "mtllib " + toUtf8(stem(".mtl").filename()) + '\n';
@@ -348,7 +320,7 @@ void writeObj(const Geometry& g, const std::filesystem::path& path) {
         out += '\n';
     }
     const bool mapped = std::any_of(palette.materials.begin(), palette.materials.end(),
-                                    [](const Material& m) { return m.texture || m.roughTexture || m.bumpTexture; });
+                                    [](const Material& m) { return m.usesImages(); });
     std::vector<int32_t> uvOf;
     if (mapped) {
         std::map<std::pair<float, float>, int32_t> known;

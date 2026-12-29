@@ -1,0 +1,679 @@
+#version 450
+// Render final en la tarjeta gráfica: la misma cuenta que path_tracer.cpp, con
+// los mismos números al azar y en el mismo orden. Un cambio en uno va en los dos.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float kPi = 3.14159265358979;
+const float kFar = 3.402823466e38;
+const int kBounces = 10;
+const float kIor = 1.4;
+const float kForward = 0.35;
+const float kFireLight = 20.0;
+const int kGlossSize = 24;
+const int kStack = 48;  // TreeBuilder no hace árboles más hondos
+
+struct Node {  // las cajas de sus dos hijos; con cuenta mayor que 0, el hijo es una hoja, y con -1 no hay
+    vec3 lo0; int child0;
+    vec3 hi0; int count0;
+    vec3 lo1; int child1;
+    vec3 hi1; int count1;
+};
+struct Tri { vec3 a; int material; vec3 ab; float lampPdf; vec3 ac; int prim; };
+struct Ball { vec3 center; float radius; int material, unused0, unused1, unused2; };
+struct Material {
+    vec3 color; float roughness;
+    float metal, emission, glass, bump;
+    float normalAmount; int texture, roughTexture, bumpTexture;
+    int normalTexture, unused0, unused1, unused2;
+};
+struct Projection { vec3 u; int kind; vec3 v; float turn; vec4 move; };
+struct Smoke {
+    vec3 lo; float voxel;
+    vec3 hi; float scale;
+    vec3 color; int unused;
+    ivec3 size; uint voxels;
+    ivec3 blocks; uint busy;
+};
+struct Lamp { float sum; int tri; };
+struct Picture { uint first; int width, height, unused; };
+struct Sample { vec3 light; float alpha; vec3 albedo; float depth; vec3 normal; float unused; };
+
+layout(std140, set = 0, binding = 0) uniform Scene {
+    vec3 eye; float scaleY;
+    vec3 right; float focus;
+    vec3 up; float aperture;
+    vec3 forward; float reach;
+    vec3 sunDirection; float sunCosine;
+    vec3 sunLight; float sun;
+    vec3 zenith; float lampTotal;
+    vec3 horizon; float brightness;
+    int width, height; float epsilon, groundHeight;
+    int meshRoot, ballRoot, lampCount, smokeCount;
+    bool ground, transparent, hasPaint, unused;
+} scene;
+layout(std430, set = 0, binding = 1) readonly buffer Nodes { Node nodes[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Tris { Tri tris[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Normals { float normals[]; };      // 9 por triángulo
+layout(std430, set = 0, binding = 4) readonly buffer Rests { float rests[]; };          // 9 por triángulo
+layout(std430, set = 0, binding = 5) readonly buffer Projections { Projection projections[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Paints { vec4 paints[]; };         // 3 por triángulo
+layout(std430, set = 0, binding = 7) readonly buffer Materials { Material materials[]; };  // el primero es el suelo
+layout(std430, set = 0, binding = 8) readonly buffer Balls { Ball balls[]; };
+layout(std430, set = 0, binding = 9) readonly buffer Smokes { Smoke smokes[]; };
+layout(std430, set = 0, binding = 10) readonly buffer Voxels { uint voxels[]; };        // densidad y, encima, calor
+layout(std430, set = 0, binding = 11) readonly buffer Busy { uint busy[]; };
+layout(std430, set = 0, binding = 12) readonly buffer Lamps { Lamp lamps[]; };
+layout(std430, set = 0, binding = 13) readonly buffer Pictures { Picture pictures[]; };
+layout(std430, set = 0, binding = 14) readonly buffer Texels { uint texels[]; };
+layout(std430, set = 0, binding = 15) readonly buffer Gloss { float gloss[]; };
+layout(std430, set = 0, binding = 16) writeonly buffer Result { Sample result[]; };
+
+layout(push_constant) uniform Batch {
+    uint start, stride, blocks, across;  // bloques de 8x8 repartidos por la imagen
+    uvec2 key, fixedKey;
+    vec2 advance;
+} batch;
+
+// ---- Números al azar. Enteros de 64 bits en dos mitades: x es la baja.
+
+uvec2 state;
+const uvec2 kGolden = uvec2(0x7f4a7c15u, 0x9e3779b9u);
+
+uvec2 times(uvec2 a, uvec2 b) {
+    uint high, low;
+    umulExtended(a.x, b.x, high, low);
+    return uvec2(low, high + a.x * b.y + a.y * b.x);
+}
+uvec2 fold(uvec2 v, int n) { return v ^ uvec2((v.x >> n) | (v.y << (32 - n)), v.y >> n); }
+uvec2 scramble(uvec2 v) {
+    v = times(fold(v, 30), uvec2(0x1ce4e5b9u, 0xbf58476du));
+    v = times(fold(v, 27), uvec2(0x133111ebu, 0x94d049bbu));
+    return fold(v, 31);
+}
+void seed(uint pixel, uvec2 key) { state = scramble(times(uvec2(pixel, 0u), kGolden) ^ key); }
+float dice() {
+    uint carry;
+    state.x = uaddCarry(state.x, kGolden.x, carry);
+    state.y += kGolden.y + carry;
+    return float(scramble(state).y >> 8) * (1.0 / 16777216.0);
+}
+
+// ---- Cuentas sueltas
+
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float largest(vec3 v) { return max(v.x, max(v.y, v.z)); }
+vec3 linear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+float power(float a, float b) { return a * a / max(a * a + b * b, 1e-20); }
+float fifth(float x) { return x * x * x * x * x; }
+// Sin desbordar con lados diminutos; el vector nulo se queda como está.
+vec3 unit(vec3 v) {
+    float m = largest(abs(v));
+    return m > 0.0 ? normalize(v / m) : v;
+}
+// Coseno y seno de una parte de vuelta. Vulkan solo asegura la precisión entre -pi y pi.
+vec2 around(float part) {
+    float t = 2.0 * kPi * (part > 0.5 ? part - 1.0 : part);
+    return vec2(cos(t), sin(t));
+}
+// Propio, porque el error que Vulkan permite en atan se notaría en las texturas curvas.
+float angleOf(float y, float x) {
+    float ax = abs(x), ay = abs(y), big = max(ax, ay);
+    if (big <= 0.0) return 0.0;
+    float r = min(ax, ay) / big, base = 0.0;
+    if (r > 0.41421356) {
+        r = (r - 1.0) / (r + 1.0);
+        base = kPi / 4.0;
+    }
+    float z = r * r;
+    float a = base + ((((8.05374449538e-2 * z - 1.38776856032e-1) * z + 1.99777106478e-1) * z - 3.33329491539e-1) * z * r + r);
+    if (ay > ax) a = kPi / 2.0 - a;
+    if (x < 0.0) a = kPi - a;
+    return y < 0.0 ? -a : a;
+}
+mat3 frameOf(vec3 n) {
+    float s = floatBitsToInt(n.z) < 0 ? -1.0 : 1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;
+    return mat3(vec3(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3(b, s + n.y * n.y * a, -n.y), n);
+}
+vec3 inCone(float a, float b, float cosine) {
+    float z = 1.0 - a * (1.0 - cosine), r = sqrt(max(0.0, 1.0 - z * z));
+    return vec3(r * around(b), z);
+}
+
+// ---- Reflexión
+
+struct Surface { vec3 diffuse, f0, boost; float alpha, specular; };
+
+vec3 fresnel(Surface s, float c) { return s.f0 + (1.0 - s.f0) * fifth(clamp(1.0 - c, 0.0, 1.0)); }
+float glossAt(float cosine, float alpha) {
+    float x = clamp(cosine, 0.0, 1.0) * float(kGlossSize - 1), y = clamp(alpha, 0.0, 1.0) * float(kGlossSize - 1);
+    int i = min(int(x), kGlossSize - 2), j = min(int(y), kGlossSize - 2), n = j * kGlossSize + i;
+    float a = x - float(i), b = y - float(j);
+    return mix(mix(gloss[n], gloss[n + 1], a), mix(gloss[n + kGlossSize], gloss[n + kGlossSize + 1], a), b);
+}
+Surface surfaceOf(Material m, float cosine) {
+    Surface s;
+    s.diffuse = m.color * (1.0 - m.metal);
+    s.f0 = mix(vec3(0.04), m.color, m.metal);
+    s.alpha = max(m.roughness * m.roughness, 0.004);
+    float shine = luminance(fresnel(s, cosine)), d = luminance(s.diffuse);
+    s.specular = d <= 0.0 ? 1.0 : clamp(shine / max(shine + d, 1e-6), 0.1, 1.0);
+    s.boost = 1.0 + s.f0 * (1.0 / glossAt(cosine, s.alpha) - 1.0);
+    return s;
+}
+float lambda(Surface s, vec3 v) {
+    float c2 = v.z * v.z;
+    return (sqrt(1.0 + s.alpha * s.alpha * max(1.0 - c2, 0.0) / max(c2, 1e-9)) - 1.0) / 2.0;
+}
+vec3 evaluate(Surface s, vec3 outward, vec3 inward, out float pdf) {
+    pdf = 0.0;
+    if (!(inward.z > 0.0 && outward.z > 0.0)) return vec3(0.0);
+    vec3 h = normalize(inward + outward);
+    vec3 f = fresnel(s, dot(outward, h));
+    float a2 = s.alpha * s.alpha, k = h.z * h.z * (a2 - 1.0) + 1.0;
+    float density = a2 / (kPi * k * k), lo = lambda(s, outward), li = lambda(s, inward);
+    pdf = s.specular * density / (1.0 + lo) / (4.0 * outward.z) + (1.0 - s.specular) * inward.z / kPi;
+    return f * s.boost * (density / (1.0 + lo + li) / (4.0 * outward.z)) + s.diffuse * (1.0 - f) * (inward.z / kPi);
+}
+vec3 choose(Surface s, vec3 outward) {
+    float a = dice(), b = dice();
+    float r = sqrt(a);
+    vec2 turn = around(b);
+    if (dice() >= s.specular) return vec3(r * turn, sqrt(max(0.0, 1.0 - a)));
+    // Solo microfacetas visibles desde la dirección de salida (Heitz 2018).
+    vec3 v = normalize(vec3(s.alpha * outward.xy, outward.z));
+    float share = 0.5 * (1.0 + v.z);
+    vec3 side = dot(v.xy, v.xy) > 1e-12 ? normalize(vec3(-v.y, v.x, 0.0)) : vec3(1.0, 0.0, 0.0);
+    vec3 other = cross(v, side);
+    float t1 = r * turn.x, t2 = (1.0 - share) * sqrt(max(0.0, 1.0 - t1 * t1)) + share * r * turn.y;
+    vec3 n = side * t1 + other * t2 + v * sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2));
+    vec3 h = normalize(vec3(s.alpha * n.xy, max(n.z, 1e-6)));
+    return h * (2.0 * dot(outward, h)) - outward;
+}
+
+// ---- Choques
+
+struct Ray { vec3 origin, direction; float maxT; };
+struct Hit {
+    float t;
+    vec3 face, normal;
+    int material;  // -1: nada
+    int tri;       // en las bolas y el suelo, -1
+    float u, v, lightPdf;
+};
+struct Touch { float t; int index; float u, v; };
+
+// Sin ceros: así un rayo que va por el plano de una caja no da 0 · infinito.
+vec3 inverseOf(vec3 d) {
+    vec3 safe = mix(d, vec3(1e-20), lessThan(abs(d), vec3(1e-20)));
+    return 1.0 / safe;
+}
+float enter(vec3 lo, vec3 hi, vec3 origin, vec3 inverse, float maxT) {
+    vec3 a = (lo - origin) * inverse, b = (hi - origin) * inverse;
+    vec3 low = min(a, b), high = max(a, b) * 1.0000004;
+    float first = max(max(low.x, low.y), max(low.z, 0.0)), last = min(min(high.x, high.y), min(high.z, maxT));
+    return first <= last ? first : kFar;
+}
+
+void touchTri(Ray ray, int i, inout Touch best) {
+    vec3 ab = tris[i].ab, ac = tris[i].ac;
+    vec3 p = cross(ray.direction, ac);
+    float det = dot(ab, p);
+    if (det == 0.0) return;
+    float inv = 1.0 / det;
+    vec3 s = ray.origin - tris[i].a;
+    float u = dot(s, p) * inv;
+    vec3 q = cross(s, ab);
+    float v = dot(ray.direction, q) * inv, t = dot(ac, q) * inv;
+    if (u >= 0.0 && u <= 1.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < best.t) best = Touch(t, i, u, v);
+}
+void touchBall(Ray ray, int i, inout Touch best) {
+    vec3 to = balls[i].center - ray.origin;
+    float radius = balls[i].radius, along = dot(to, ray.direction);
+    vec3 off = to - ray.direction * along;
+    float inner = radius * radius - dot(off, off);
+    if (!(inner >= 0.0)) return;
+    float root = sqrt(inner), t = along - root > scene.epsilon ? along - root : along + root;
+    if (t > scene.epsilon && t < best.t) best = Touch(t, i, 0.0, 0.0);
+}
+
+void walk(Ray ray, int root, bool isBall, inout Touch best) {
+    vec3 inverse = inverseOf(ray.direction);
+    int places[kStack];
+    float distances[kStack];
+    int size = 0, place = root;  // los negativos son hojas: el lado de un nodo
+    while (true) {
+        if (place >= 0) {
+            float a = nodes[place].count0 < 0 ? kFar : enter(nodes[place].lo0, nodes[place].hi0, ray.origin, inverse, best.t);
+            float b = nodes[place].count1 < 0 ? kFar : enter(nodes[place].lo1, nodes[place].hi1, ray.origin, inverse, best.t);
+            int left = nodes[place].count0 > 0 ? ~(place * 2) : nodes[place].child0;
+            int right = nodes[place].count1 > 0 ? ~(place * 2 + 1) : nodes[place].child1;
+            bool leftFirst = a <= b;
+            if (max(a, b) < kFar && size < kStack) {
+                places[size] = leftFirst ? right : left;
+                distances[size++] = max(a, b);
+            }
+            if (min(a, b) < kFar) {
+                place = leftFirst ? left : right;
+                continue;
+            }
+        } else {
+            int side = ~place, node = side >> 1;
+            int first = (side & 1) == 0 ? nodes[node].child0 : nodes[node].child1;
+            int last = first + ((side & 1) == 0 ? nodes[node].count0 : nodes[node].count1);
+            for (int i = first; i < last; ++i) {
+                if (isBall) touchBall(ray, i, best);
+                else touchTri(ray, i, best);
+            }
+        }
+        while (size > 0 && distances[size - 1] > best.t) --size;
+        if (size == 0) return;
+        place = places[--size];
+    }
+}
+
+vec3 cornerNormal(int i) { return vec3(normals[i], normals[i + 1], normals[i + 2]); }
+
+Hit closest(Ray ray) {
+    Hit hit = Hit(ray.maxT, vec3(0.0), vec3(0.0), -1, -1, 0.0, 0.0, 0.0);
+    for (int kind = 0; kind < 2; ++kind) {
+        int root = kind == 0 ? scene.meshRoot : scene.ballRoot;
+        if (root < 0) continue;
+        Touch best = Touch(hit.t, -1, 0.0, 0.0);
+        walk(ray, root, kind == 1, best);
+        if (best.index < 0) continue;
+        hit.t = best.t;
+        if (kind == 0) {
+            hit.tri = best.index;
+            hit.u = best.u;
+            hit.v = best.v;
+        } else {
+            hit.tri = -1;
+            hit.face = hit.normal = (ray.origin + ray.direction * best.t - balls[best.index].center) / balls[best.index].radius;
+            hit.material = balls[best.index].material;
+        }
+    }
+    if (scene.ground && ray.direction.y != 0.0) {
+        float t = (scene.groundHeight - ray.origin.y) / ray.direction.y;
+        if (t > scene.epsilon && t < hit.t) {
+            hit.t = t;
+            hit.face = hit.normal = vec3(0.0, 1.0, 0.0);
+            hit.material = 0;
+            hit.tri = -1;
+        }
+    }
+    if (hit.tri >= 0) {
+        int i = hit.tri;
+        hit.face = unit(cross(tris[i].ab, tris[i].ac));
+        hit.normal = unit(cornerNormal(9 * i) * (1.0 - hit.u - hit.v) + cornerNormal(9 * i + 3) * hit.u + cornerNormal(9 * i + 6) * hit.v);
+        if (!(dot(hit.normal, hit.face) > 0.0)) hit.normal = hit.face;
+        hit.material = tris[i].material;
+        hit.lightPdf = tris[i].lampPdf;
+    }
+    return hit;
+}
+
+// ---- Imágenes de los materiales
+
+vec3 texel(Picture p, int x, int y) { return unpackUnorm4x8(texels[p.first + uint(y) * uint(p.width) + uint(x)]).rgb; }
+float place(float c, int n, out int first, out int second) {
+    c -= floor(c);
+    if (!(c >= 0.0 && c < 1.0)) c = 0.0;
+    float x = c * float(n) - 0.5, whole = floor(x);
+    first = (int(whole) + n) % n;
+    second = (first + 1) % n;
+    return x - whole;
+}
+vec3 look(int image, vec2 uv) {
+    Picture p = pictures[image];
+    int x0, x1, y0, y1;
+    float a = place(uv.x, p.width, x0, x1), b = place(1.0 - uv.y, p.height, y0, y1);
+    return mix(mix(texel(p, x0, y0), texel(p, x1, y0), a), mix(texel(p, x0, y1), texel(p, x1, y1), a), b);
+}
+
+vec3 restAt(int i) { return vec3(rests[i], rests[i + 1], rests[i + 2]); }
+// Lo mismo que TextureMap::at.
+vec2 imageAt(int i, float u, float v) {
+    vec3 p = restAt(9 * i) * (1.0 - u - v) + restAt(9 * i + 3) * u + restAt(9 * i + 6) * v;
+    Projection m = projections[tris[i].prim];
+    if (m.kind < 2) return vec2(dot(p, m.u), dot(p, m.v)) + m.move.xy;
+    vec3 d = p - m.u;
+    float turn = angleOf(-d.z, d.x) / (2.0 * kPi);
+    if (m.kind == 2) return vec2(turn * m.v.x + m.move.x, d.y * m.v.y + m.move.y);
+    float size = length(d), up = 0.5;
+    if (size > 0.0) {
+        float s = clamp(d.y / size, -1.0, 1.0);
+        up += angleOf(s, sqrt((1.0 - s) * (1.0 + s))) / kPi;
+    }
+    return vec2(turn * m.v.x + m.move.x, up * m.v.y + m.move.y);
+}
+vec2 change(int i, vec2 at, float turn, float u, float v) {
+    vec2 d = imageAt(i, u, v) - at;
+    if (turn != 0.0) d.x -= round(d.x / turn) * turn;
+    return d * 256.0;
+}
+
+Material painted(int i, float u, float v) {
+    Material m = materials[tris[i].material];
+    if (m.texture > 0 || m.roughTexture > 0) {
+        vec2 at = imageAt(i, u, v);
+        if (m.texture > 0) m.color *= linear(look(m.texture, at));
+        if (m.roughTexture > 0) m.roughness *= look(m.roughTexture, at).g;
+    }
+    if (scene.hasPaint) {
+        vec4 p = paints[3 * i] * (1.0 - u - v) + paints[3 * i + 1] * u + paints[3 * i + 2] * v;
+        if (p.w > 1e-6) m.color = mix(m.color, linear(min(p.rgb / p.w, vec3(1.0))), min(p.w, 1.0));
+    }
+    return m;
+}
+
+vec3 detailed(Hit hit, Material m, vec2 at, vec2 d1, vec2 d2) {
+    vec3 e1 = tris[hit.tri].ab, e2 = tris[hit.tri].ac, n = hit.normal;
+    float turned = d1.x * d2.y - d1.y * d2.x < 0.0 ? -1.0 : 1.0;
+    vec3 right = (e1 * d2.y - e2 * d1.y) * turned, up = (e2 * d1.x - e1 * d2.x) * turned;
+    right = unit(right - n * dot(n, right));
+    up = unit(up - n * dot(n, up));
+    vec3 c = look(m.normalTexture, at) * (255.0 / 127.5) - 128.0 / 127.5;
+    vec3 bent = normalize(right * c.x * m.normalAmount + up * c.y * m.normalAmount + n * max(c.z, 0.01));
+    return dot(bent, hit.face) > 0.05 ? bent : hit.normal;
+}
+float level(int image, vec2 uv) { return luminance(look(image, uv)); }
+vec3 embossed(Hit hit, Material m, vec2 at, vec2 d1, vec2 d2) {
+    vec3 e1 = tris[hit.tri].ab, e2 = tris[hit.tri].ac;
+    float du = 0.5 / float(pictures[m.bumpTexture].width), dv = 0.5 / float(pictures[m.bumpTexture].height);
+    float hu = (level(m.bumpTexture, at + vec2(du, 0.0)) - level(m.bumpTexture, at - vec2(du, 0.0))) / (2.0 * du);
+    float hv = (level(m.bumpTexture, at + vec2(0.0, dv)) - level(m.bumpTexture, at - vec2(0.0, dv))) / (2.0 * dv);
+    float h1 = (hu * d1.x + hv * d1.y) * m.bump, h2 = (hu * d2.x + hv * d2.y) * m.bump;
+    // La normal, con sus lados divididos por el mayor para que el área no se pierda.
+    float size = max(largest(abs(e1)), largest(abs(e2)));
+    if (!(size > 0.0)) return hit.normal;
+    e1 /= size;
+    e2 /= size;
+    vec3 n = cross(e1, e2);
+    float area = dot(n, n);
+    if (!(area > 0.0)) return hit.normal;
+    vec3 slope = (cross(e2, n) * h1 + cross(n, e1) * h2) / (area * size);
+    vec3 bent = normalize(hit.normal - slope);
+    return dot(bent, hit.face) > 0.05 ? bent : hit.normal;
+}
+
+// ---- Humo
+
+vec2 voxelAt(uint i, float scale) {
+    uint v = voxels[i];
+    return vec2(float(v & 0xffffu) * scale, float(v >> 16) / 255.0);
+}
+vec2 smokeAt(Smoke s, vec3 p) {
+    p = clamp(p, vec3(0.0), vec3(s.size - 1));
+    ivec3 c = min(ivec3(p), max(s.size - 2, ivec3(0)));
+    vec3 f = p - vec3(c);
+    uint row = uint(s.size.x), layer = row * uint(s.size.y);
+    uint n = s.voxels + uint(c.x) + row * uint(c.y) + layer * uint(c.z);
+    uint dx = s.size.x > 1 ? 1u : 0u, dy = s.size.y > 1 ? row : 0u, dz = s.size.z > 1 ? layer : 0u;
+    vec2 low = mix(mix(voxelAt(n, s.scale), voxelAt(n + dx, s.scale), f.x), mix(voxelAt(n + dy, s.scale), voxelAt(n + dy + dx, s.scale), f.x), f.y);
+    n += dz;
+    vec2 high = mix(mix(voxelAt(n, s.scale), voxelAt(n + dx, s.scale), f.x), mix(voxelAt(n + dy, s.scale), voxelAt(n + dy + dx, s.scale), f.x), f.y);
+    return mix(low, high, f.z);
+}
+float march(int which, Ray ray, float limit, float jitter, inout float depth, inout vec3 flames) {
+    Smoke s = smokes[which];
+    vec3 inverse = inverseOf(ray.direction);
+    vec3 a = (s.lo - ray.origin) * inverse, b = (s.hi - ray.origin) * inverse;
+    vec3 low = min(a, b), high = max(a, b);
+    float t = max(max(low.x, low.y), max(low.z, 0.0)), last = min(min(high.x, high.y), min(high.z, ray.maxT));
+    if (!(t < last)) return -1.0;
+    float step = s.voxel * 0.9;
+    t += jitter * step;
+    // Muy lejos, un paso puede ser menor que la precisión de t: sin tope no acabaría.
+    for (int n = 2 * (s.size.x + s.size.y + s.size.z) + 8; n > 0 && t < last; --n, t += step) {
+        vec3 p = (ray.origin + ray.direction * t - s.lo) / s.voxel;
+        ivec3 c = clamp(ivec3(p), ivec3(0), s.size - 1) / 8;
+        if (busy[s.busy + uint(c.x + s.blocks.x * (c.y + s.blocks.y * c.z))] == 0u) {
+            t += step * 3.0;
+            continue;
+        }
+        vec2 found = smokeAt(s, p - 0.5);
+        float h = found.y;
+        flames += vec3(1.0, 0.12 + 0.38 * h, 0.01 + 0.14 * h * h) * (h * h * kFireLight * step);
+        depth += found.x * step;
+        if (depth >= limit) return t;
+    }
+    return -1.0;
+}
+
+// ---- Luz
+
+vec3 passes(Ray ray) {
+    vec3 through = vec3(1.0), ignored = vec3(0.0);
+    float thickness = 0.0;
+    for (int s = 0; s < scene.smokeCount; ++s)
+        if (march(s, ray, 20.0, dice(), thickness, ignored) >= 0.0) return vec3(0.0);
+    for (int i = 0; i < 24; ++i) {
+        Hit hit = closest(ray);
+        if (hit.material < 0) return through * exp(-thickness);
+        float glass = materials[hit.material].glass;
+        if (glass <= 0.0) break;
+        float c = abs(dot(hit.normal, ray.direction));
+        vec3 tint = hit.tri >= 0 ? painted(hit.tri, hit.u, hit.v).color : materials[hit.material].color;
+        through *= tint * (glass * (1.0 - (0.03 + 0.97 * fifth(1.0 - c))));
+        if (luminance(through) < 1e-3) break;
+        float moved = hit.t + scene.epsilon * 4.0;
+        ray.origin += ray.direction * moved;
+        if (ray.maxT < 1e30) ray.maxT -= moved;
+        if (!(ray.maxT > 0.0)) return through * exp(-thickness);
+    }
+    return vec3(0.0);
+}
+
+// Lugar donde la luz cambia de dirección: humo o superficie.
+struct Turn { bool smoke; vec3 from, face, outward; mat3 frame; Surface surface; };
+
+vec3 reflects(Turn at, vec3 d, out float density) {
+    if (at.smoke) {
+        float k = 1.0 + kForward * kForward - 2.0 * kForward * dot(at.from, d);
+        density = (1.0 - kForward * kForward) / (4.0 * kPi * k * sqrt(k));
+        return vec3(density);
+    }
+    density = 0.0;
+    return dot(d, at.face) > 0.0 ? evaluate(at.surface, at.outward, d * at.frame, density) : vec3(0.0);
+}
+
+vec3 directLight(vec3 p, Turn at) {
+    vec3 light = vec3(0.0);
+    float pdf;
+    for (int kind = 0; kind < 2; ++kind) {  // primero el sol y luego una lámpara
+        vec3 d, share;
+        float maxT = kFar;
+        if (kind == 0) {
+            if (!(scene.sun > 0.0)) continue;
+            float b = dice(), a = dice();
+            d = frameOf(scene.sunDirection) * inCone(a, b, scene.sunCosine);
+            vec3 f = reflects(at, d, pdf);
+            if (!(luminance(f) > 0.0)) continue;
+            share = f * scene.sunLight * kPi;
+        } else {
+            if (scene.lampCount == 0) continue;
+            float pick = dice() * scene.lampTotal;
+            int low = 0, high = scene.lampCount;  // la primera cuya suma pasa de `pick`
+            while (low < high) {
+                int middle = (low + high) / 2;
+                if (pick < lamps[middle].sum) high = middle;
+                else low = middle + 1;
+            }
+            int i = lamps[min(low, scene.lampCount - 1)].tri;
+            float r = sqrt(dice()), s = dice();
+            vec3 to = tris[i].a + tris[i].ab * (r * (1.0 - s)) + tris[i].ac * (r * s) - p;
+            float far = length(to);
+            if (!(far > scene.epsilon * 10.0)) continue;
+            d = to / far;
+            float cosine = abs(dot(unit(cross(tris[i].ab, tris[i].ac)), d));
+            vec3 f = reflects(at, d, pdf);
+            if (!(cosine > 1e-4 && luminance(f) > 0.0)) continue;
+            float lamp = tris[i].lampPdf * far * far / cosine;
+            Material m = painted(i, r * (1.0 - s), r * s);
+            share = f * m.color * (m.emission * power(lamp, pdf) / lamp);
+            maxT = far * 0.999 - scene.epsilon * 4.0;
+        }
+        light += share * passes(Ray(p, d, maxT));
+    }
+    return light;
+}
+
+vec3 gathered, carried;
+void add(vec3 l, int bounce) {
+    vec3 c = carried * l;
+    // Limita los puntos sueltos muy brillantes de la luz indirecta.
+    float m = largest(c);
+    if (bounce > 0 && m > 8.0) c *= 8.0 / m;
+    gathered += c;
+}
+
+Sample trace(Ray ray) {
+    Sample seen = Sample(vec3(0.0), 0.0, vec3(1.0), 0.0, vec3(0.0), 0.0);
+    gathered = vec3(0.0);
+    carried = vec3(1.0);
+    bool clear = true, counted = false;
+    float pdf = 0.0;
+    for (int bounce = 0; bounce < kBounces; ++bounce) {
+        Hit hit = closest(ray);
+        Material m;
+        if (hit.material >= 0) {
+            m = materials[hit.material];
+            if (hit.tri >= 0) {
+                m = painted(hit.tri, hit.u, hit.v);
+                if (m.bumpTexture > 0 || m.normalTexture > 0) {
+                    vec2 at = imageAt(hit.tri, hit.u, hit.v);
+                    float turn = projections[tris[hit.tri].prim].turn;
+                    vec2 d1 = change(hit.tri, at, turn, hit.u + 1.0 / 256.0, hit.v), d2 = change(hit.tri, at, turn, hit.u, hit.v + 1.0 / 256.0);
+                    if (m.bumpTexture > 0) hit.normal = embossed(hit, m, at, d1, d2);
+                    if (m.normalTexture > 0) hit.normal = detailed(hit, m, at, d1, d2);
+                }
+            }
+            if (bounce == 0) {
+                if (m.glass <= 0.0) seen.albedo = max(m.color, vec3(0.02));
+                seen.normal = hit.normal;
+                seen.depth = hit.t;
+            }
+        }
+        Ray segment = Ray(ray.origin, ray.direction, hit.t);
+        int scatter = -1;
+        for (int s = 0; s < scene.smokeCount; ++s) {
+            vec3 flames = vec3(0.0);
+            float thickness = 0.0, jitter = dice(), chance = 1.0 - dice();
+            float t = march(s, segment, -log(chance), jitter, thickness, flames);
+            add(flames, bounce);
+            // Las llamas tapan tanto como brillan.
+            if (bounce == 0) seen.alpha = max(seen.alpha, min(largest(flames) * scene.brightness, 1.0));
+            if (t < 0.0) continue;
+            segment.maxT = t;
+            scatter = s;
+        }
+        if (bounce == 0 && (scatter >= 0 || hit.material >= 0)) seen.alpha = 1.0;
+
+        Turn at;
+        at.smoke = scatter >= 0;
+        at.from = ray.direction;
+        vec3 origin = ray.origin + ray.direction * segment.maxT;
+        if (at.smoke) {
+            carried *= smokes[scatter].color;
+        } else {
+            if (hit.material < 0) {
+                if (scene.transparent && bounce == 0) break;
+                float y = ray.direction.y;
+                add(y < 0.0 ? scene.horizon * 0.6 : mix(scene.horizon, scene.zenith, sqrt(max(y, 0.0))), bounce);
+                if (clear && scene.sun > 0.0 && dot(ray.direction, scene.sunDirection) > scene.sunCosine)
+                    add(scene.sunLight / (2.0 * (1.0 - scene.sunCosine)), bounce);
+                break;
+            }
+            float facing = dot(hit.face, ray.direction);
+            if (m.emission > 0.0) {
+                float lamp = hit.lightPdf * hit.t * hit.t / max(abs(facing), 1e-6);
+                add(m.color * (m.emission * (counted && hit.lightPdf > 0.0 ? power(pdf, lamp) : 1.0)), bounce);
+            }
+            if (bounce == 0 && hit.material == 0) {
+                // El suelo se funde con el horizonte a lo lejos.
+                float haze = 1.0 - exp(-max(hit.t - 4.0 * scene.reach, 0.0) / (25.0 * scene.reach));
+                add(scene.horizon * haze, bounce);
+                carried *= 1.0 - haze;
+            }
+            bool leaving = facing > 0.0;
+            vec3 n = leaving ? -hit.normal : hit.normal, face = leaving ? -hit.face : hit.face;
+            if (!(dot(n, ray.direction) < -1e-4)) n = face;
+            if (m.glass > 0.0 && dice() < m.glass) {
+                float ratio = leaving ? kIor : 1.0 / kIor, c = min(-dot(n, ray.direction), 1.0);
+                float k = 1.0 - ratio * ratio * (1.0 - c * c), reflect = 1.0;
+                if (k > 0.0) {
+                    float q = sqrt(k), i = leaving ? kIor : 1.0, o = leaving ? 1.0 : kIor;
+                    float a = (i * c - o * q) / (i * c + o * q), b = (i * q - o * c) / (i * q + o * c);
+                    reflect = (a * a + b * b) / 2.0;
+                }
+                vec3 d;
+                float side = 1.0;
+                if (dice() < reflect) {
+                    d = ray.direction + n * (2.0 * c);
+                    if (dot(d, face) < 0.0) d = ray.direction - face * (2.0 * dot(ray.direction, face));
+                } else {
+                    d = ray.direction * ratio + n * (ratio * c - sqrt(max(k, 0.0)));
+                    carried *= m.color;
+                    side = -1.0;
+                }
+                ray = Ray(origin + face * (scene.epsilon * side), normalize(d), kFar);
+                counted = false;
+                if (bounce >= 2) {
+                    float survive = clamp(largest(carried), 0.05, 0.95);
+                    if (dice() >= survive) break;
+                    carried /= survive;
+                }
+                continue;
+            }
+            at.face = face;
+            at.frame = frameOf(n);
+            at.outward = -ray.direction * at.frame;
+            at.surface = surfaceOf(m, at.outward.z);
+            origin += face * scene.epsilon;
+        }
+        add(directLight(origin, at), bounce);
+        vec3 d;
+        if (at.smoke) {
+            float k = (1.0 - kForward * kForward) / (1.0 - kForward + 2.0 * kForward * dice());
+            float c = clamp((1.0 + kForward * kForward - k * k) / (2.0 * kForward), -1.0, 1.0);
+            d = frameOf(at.from) * vec3(sqrt(1.0 - c * c) * around(dice()), c);
+            reflects(at, d, pdf);
+        } else {
+            d = normalize(at.frame * choose(at.surface, at.outward));
+            vec3 f = reflects(at, d, pdf);
+            if (!(pdf > 0.0)) break;
+            carried *= f / pdf;
+        }
+        ray = Ray(origin, d, kFar);
+        clear = false;
+        counted = true;
+        if (bounce >= 2) {
+            float survive = clamp(largest(carried), 0.05, 0.95);
+            if (dice() >= survive) break;
+            carried /= survive;
+        }
+    }
+    seen.light = gathered;
+    return seen;
+}
+
+void main() {
+    uint block = (batch.start + gl_WorkGroupID.x * batch.stride) % batch.blocks;
+    uvec2 pixel = uvec2(block % batch.across, block / batch.across) * 8u + gl_LocalInvocationID.xy;
+    if (pixel.x >= uint(scene.width) || pixel.y >= uint(scene.height)) return;
+    uint index = pixel.y * uint(scene.width) + pixel.x;
+    seed(index, batch.fixedKey);
+    float x = dice(), y = dice();
+    vec2 p = vec2(pixel) + fract(vec2(x, y) + batch.advance);
+    seed(index, batch.key);
+    float sx = (2.0 * p.x - float(scene.width)) / float(scene.height), sy = 1.0 - 2.0 * p.y / float(scene.height);
+    vec3 d = scene.forward + (scene.right * sx + scene.up * sy) * scene.scaleY, origin = scene.eye;
+    if (scene.aperture > 0.0) {
+        float r = scene.aperture * sqrt(dice());
+        vec2 turn = around(dice()) * r;
+        vec3 lens = scene.right * turn.x + scene.up * turn.y;
+        d = d * scene.focus - lens;
+        origin += lens;
+    }
+    result[gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex] = trace(Ray(origin, normalize(d), kFar));
+}

@@ -1,5 +1,8 @@
 #include "ff/render/render_mesh.h"
 
+#include "panorama.h"
+
+#include "ff/image.h"
 #include "ff/look.h"
 #include "ff/mesh_ops.h"
 
@@ -15,6 +18,9 @@ namespace ff {
 namespace {
 
 using Color = std::array<uint8_t, 4>;
+
+// Los mismos valores que en mesh.vert.
+constexpr int kPaintStep = 257, kPaintLevels = 126;
 
 Color rgb(double r, double g, double b) {
     const auto byte = [](double v) { return uint8_t(std::lround(std::clamp(v, 0.0, 1.0) * 255)); };
@@ -34,6 +40,26 @@ Color shown(const Material& m) {
     return rgb(c.x(), c.y(), c.z());
 }
 
+/// Colores pintados a mano en los puntos; los valores que no son números cuentan como 0.
+class Paint {
+public:
+    explicit Paint(const Geometry& g) : colors_(g.points.find<Vec3>(attr::paint)), amounts_(g.points.find<float>(attr::paintAmount)) {}
+    float amount(int32_t point) const { return colors_ && amounts_ ? clean((*amounts_)[size_t(point)]) : 0; }
+    /// Color del material con la pintura encima, mezclado como en el render final.
+    Vec3 over(const Vec3& base, int32_t point) const {
+        const float a = amount(point);
+        if (!(a > 0)) return base;
+        const Vec3& c = (*colors_)[size_t(point)];
+        const Vec3 pure = Vec3(clean(c.x()), clean(c.y()), clean(c.z())) / a;
+        return toDisplay(toLinear(base) * (1 - a) + toLinear(pure.cwiseMin(1.f)) * a);
+    }
+
+private:
+    static float clean(float v) { return std::isfinite(v) ? std::clamp(v, 0.f, 1.f) : 0.f; }
+    const std::vector<Vec3>* colors_;
+    const std::vector<float>* amounts_;
+};
+
 RenderVertex makeVertex(const Vec3& p, const Vec3& n, const Color& c) {
     RenderVertex v;
     for (int k = 0; k < 3; ++k) {
@@ -51,6 +77,7 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
     RenderMesh out;
     out.volumes = g.volumes;
     out.bounds = g.bounds();
+    out.panorama = panoramaOf(SceneSettings::of(g));
     const auto& points = g.positions();
     const auto* pieces = g.prims.find<int32_t>(attr::piece);
     const auto* insides = g.prims.find<int32_t>(attr::inside);
@@ -58,15 +85,18 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
     const TriMesh mesh = triangulate(g);
     const std::vector<Vec3> corners = cornerNormals(g, mesh, options.smoothAngle);
     const Materials materials(g);
+    const Paint paint(g);
     // Capa de cada imagen, en el orden en que aparecen. Vulkan asegura 256.
     std::map<int32_t, int16_t> layers;
-    if (options.color == ColorMode::Material && g.prims.has("texture"))
+    if (options.color == ColorMode::Material && (g.prims.has("texture") || g.prims.has("normal_texture")))
         for (size_t i = 0; i < g.primCount() && out.textures.size() < 256; ++i) {
-            const int32_t id = materials.prim(i).texture;
-            if (id <= 0 || layers.contains(id)) continue;
-            const auto image = textures::get(id);
-            if (image) out.textures.push_back(image);
-            layers[id] = image ? int16_t(out.textures.size()) : int16_t(0);
+            const Material m = materials.prim(i);
+            for (const int32_t id : {m.texture, m.normalTexture}) {
+                if (id <= 0 || layers.contains(id) || out.textures.size() >= 256) continue;
+                const auto image = textures::get(id);
+                if (image) out.textures.push_back(image);
+                layers[id] = image ? int16_t(out.textures.size()) : int16_t(0);
+            }
         }
     const std::vector<Vec2> uvs = out.textures.empty() ? std::vector<Vec2>() : cornerUvs(g);
     out.triangles.resize(mesh.tris.size() * 3);
@@ -74,22 +104,35 @@ RenderMesh buildRenderMesh(const Geometry& g, const RenderMeshOptions& options) 
         const auto prim = size_t(mesh.sourcePrim[t]);
         Color color;
         int16_t layer = 0;
+        uint8_t detail = 0;
+        Material m;
         if (options.color == ColorMode::Pieces) {
             const bool cut = insides && (*insides)[prim] != 0;
             color = hsv(pieceSpread(pieces ? (*pieces)[prim] : -1), cut ? 0.75 : 0.5, cut ? 0.7 : 0.92);
         } else {
-            const Material m = materials.prim(prim);
+            m = materials.prim(prim);
             color = shown(m);
             if (const auto it = layers.find(m.texture); it != layers.end()) layer = it->second;
+            // Cabe en el cuarto byte del color, que en los triángulos no se usa.
+            if (const auto it = layers.find(m.normalTexture); it != layers.end() && it->second < 256) detail = uint8_t(it->second);
         }
         const auto polygon = g.prim(prim);
         for (size_t k = 0; k < 3; ++k) {
             const int32_t v = mesh.tris[t][k];
-            RenderVertex& vertex = out.triangles[3 * t + k] = makeVertex(points[size_t(v)], corners[3 * t + k], color);
-            if (!layer) continue;
+            const float amount = options.color == ColorMode::Material ? paint.amount(v) : 0;
+            Color painted = color;
+            if (amount > 0) {
+                Material mixed = m;
+                mixed.color = paint.over(m.color, v);
+                painted = shown(mixed);
+            }
+            RenderVertex& vertex = out.triangles[3 * t + k] = makeVertex(points[size_t(v)], corners[3 * t + k], painted);
+            vertex.color[3] = detail;
+            if (!layer && !detail) continue;
             const auto corner = size_t(std::find(polygon.begin(), polygon.end(), v) - polygon.begin());
             const Vec2& uv = uvs[size_t(g.primStarts()[prim]) + corner];
-            vertex.normal[3] = layer;
+            // La pintura tapa la imagen: va en los valores que sobran por encima de las 256 capas.
+            vertex.normal[3] = layer ? int16_t(layer + kPaintStep * std::lround(amount * kPaintLevels)) : int16_t(0);
             vertex.uv[0] = uv.x();
             vertex.uv[1] = uv.y();
         }

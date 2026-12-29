@@ -42,22 +42,31 @@ std::vector<Vec3> scatterInVolume(const TriMesh& mesh, int count, uint64_t seed,
     return points;
 }
 
-std::vector<Vec3> scatterOnSurface(const TriMesh& mesh, int count, uint64_t seed) {
+std::vector<Vec3> scatterOnSurface(const TriMesh& mesh, int count, uint64_t seed, const std::vector<float>& density) {
     std::vector<double> cumulative;
     cumulative.reserve(mesh.tris.size());
     double total = 0;
+    const auto densities = [&](const Triangle& t) { return Vec3d(density[size_t(t[0])], density[size_t(t[1])], density[size_t(t[2])]); };
     for (const auto& t : mesh.tris) {
         const Vec3d &a = mesh.points[size_t(t[0])], &b = mesh.points[size_t(t[1])], &c = mesh.points[size_t(t[2])];
-        cumulative.push_back(total += (b - a).cross(c - a).norm());
+        cumulative.push_back(total += (b - a).cross(c - a).norm() * (density.empty() ? 1 : densities(t).mean()));
     }
-    if (!(total > 0)) throw CookError("La malla no tiene superficie");
+    if (!(total > 0)) throw CookError(density.empty() ? "La malla no tiene superficie" : "No hay nada pintado en la máscara");
 
     std::vector<Vec3> points(static_cast<size_t>(count));
     parallelFor(points.size(), 1024, [&](size_t i) {
         Random random(seed, i);
         const auto it = std::upper_bound(cumulative.begin(), cumulative.end(), random.unit() * total);
         const auto& t = mesh.tris[std::min(size_t(it - cumulative.begin()), mesh.tris.size() - 1)];
-        const double r = std::sqrt(random.unit()), s = random.unit();
+        double r = std::sqrt(random.unit()), s = random.unit();
+        if (!density.empty()) {
+            // Dentro del triángulo, más puntos hacia las esquinas más densas.
+            const Vec3d d = densities(t);
+            for (int tries = 0; tries < 64; ++tries) {
+                if (random.unit() * d.maxCoeff() <= d[0] * (1 - r) + d[1] * (r * (1 - s)) + d[2] * (r * s)) break;
+                r = std::sqrt(random.unit()), s = random.unit();
+            }
+        }
         points[i] = (mesh.points[size_t(t[0])] * (1 - r) + mesh.points[size_t(t[1])] * (r * (1 - s)) +
                      mesh.points[size_t(t[2])] * (r * s)).cast<float>();
     });

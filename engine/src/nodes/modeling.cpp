@@ -331,6 +331,7 @@ Geometry smooth(CookContext& c) {
         beside[size_t(a)].push_back(b);
         beside[size_t(b)].push_back(a);
     }
+    const std::vector<float> mask = maskOf(c, g);
     auto& points = g.editPositions();
     std::vector<Vec3> next(points.size());
     const auto pass = [&](float amount) {
@@ -339,7 +340,7 @@ Geometry smooth(CookContext& c) {
             if (beside[i].empty() || fixed[i]) return;
             Vec3 mean = Vec3::Zero();
             for (int32_t v : beside[i]) mean += points[size_t(v)] / float(beside[i].size());
-            next[i] += amount * (mean - points[i]);
+            next[i] += (mask.empty() ? amount : amount * mask[i]) * (mean - points[i]);
         });
         points.swap(next);
     };
@@ -484,7 +485,7 @@ void registerModeling(Registry& registry) {
                   .params = {ParamSpec::integer("steps", "Pasadas", 10, 0, 100).limits(0, 10000),
                              ParamSpec::real("strength", "Fuerza", 0.5, 0, 1).limits(0, 1),
                              ParamSpec::boolean("keep_volume", "Conservar el volumen", true),
-                             ParamSpec::boolean("keep_border", "No mover los bordes", true)},
+                             ParamSpec::boolean("keep_border", "No mover los bordes", true), maskedParam()},
                   .cook = smooth});
     registry.add({.id = "remesh", .label = "Remallar", .category = category::modify,
                   .description = "Rehace la malla con caras del mismo tamaño y la deja cerrada. Funde objetos que se cruzan, "

@@ -1,33 +1,13 @@
 #include "ff/render/offscreen.h"
 
 #include "gpu_buffer.h"
+#include "vulkan_context.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
-#include <algorithm>
 #include <array>
 #include <cstring>
-#include <mutex>
 
 namespace ff {
 namespace {
-
-PFN_vkGetInstanceProcAddr loadVulkanLibrary() {
-    // La biblioteca queda cargada hasta que termina el programa.
-#ifdef _WIN32
-    if (HMODULE library = LoadLibraryW(L"vulkan-1.dll"))
-        return reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-            reinterpret_cast<void*>(GetProcAddress(library, "vkGetInstanceProcAddr")));
-#else
-    if (void* library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL))
-        return reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
-#endif
-    return nullptr;
-}
 
 constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
@@ -40,15 +20,8 @@ struct Attachment {
 }  // namespace
 
 struct OffscreenRenderer::Impl {
-    PFN_vkGetInstanceProcAddr getInstanceProc = nullptr;
-    VkInstance instance = VK_NULL_HANDLE;
-    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
-    bool validating = false;
-    mutable std::mutex messagesMutex;
-    std::vector<std::string> messages;
-
-    VulkanDevice device;
-    std::string deviceName;
+    VulkanContext context;
+    const VulkanDevice& device = context.device();
     uint32_t maxSize = 0;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
@@ -56,124 +29,15 @@ struct OffscreenRenderer::Impl {
     std::unique_ptr<SceneRenderer> scene;
     std::unique_ptr<ImmediateCommands> commands;
 
-    template <class Fn>
-    Fn instanceFunction(const char* name) const {
-        const auto fn = reinterpret_cast<Fn>(getInstanceProc(instance, name));
-        if (!fn) throw VulkanError(std::string("El controlador gráfico no ofrece ") + name);
-        return fn;
-    }
-
-    static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
-                                                    const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
-        auto* self = static_cast<Impl*>(user);
-        const std::lock_guard lock(self->messagesMutex);
-        self->messages.emplace_back(data->pMessage);
-        return VK_FALSE;
-    }
-
-    void createInstance(bool validate) {
-        getInstanceProc = loadVulkanLibrary();
-        if (!getInstanceProc) throw VulkanError("Vulkan no está instalado en este equipo");
-
-        std::vector<const char*> layers, extensions;
-        if (validate) {
-            const auto enumerate = instanceFunction<PFN_vkEnumerateInstanceLayerProperties>("vkEnumerateInstanceLayerProperties");
-            uint32_t count = 0;
-            enumerate(&count, nullptr);
-            std::vector<VkLayerProperties> available(count);
-            enumerate(&count, available.data());
-            for (const auto& layer : available)
-                validating = validating || std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0;
-            if (validating) {
-                layers.push_back("VK_LAYER_KHRONOS_validation");
-                extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-            }
-        }
-        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.pApplicationName = "FRACTURE-FUSION";
-        app.apiVersion = VK_API_VERSION_1_0;
-        VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-        info.pApplicationInfo = &app;
-        info.enabledLayerCount = uint32_t(layers.size());
-        info.ppEnabledLayerNames = layers.data();
-        info.enabledExtensionCount = uint32_t(extensions.size());
-        info.ppEnabledExtensionNames = extensions.data();
-        const VkResult result = instanceFunction<PFN_vkCreateInstance>("vkCreateInstance")(&info, nullptr, &instance);
-        if (result != VK_SUCCESS) throw VulkanError("No hay ningún controlador de Vulkan que funcione");
-
-        if (validating) {
-            VkDebugUtilsMessengerCreateInfoEXT listener{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-            listener.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-            listener.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-            listener.pfnUserCallback = onMessage;
-            listener.pUserData = this;
-            checkVulkan(instanceFunction<PFN_vkCreateDebugUtilsMessengerEXT>("vkCreateDebugUtilsMessengerEXT")(
-                            instance, &listener, nullptr, &messenger), "activar la validación");
-        }
-    }
-
-    void chooseDevice() {
-        const auto enumerate = instanceFunction<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
-        const auto propertiesOf = instanceFunction<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
-        const auto queuesOf = instanceFunction<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
-        uint32_t count = 0;
-        enumerate(instance, &count, nullptr);
-        std::vector<VkPhysicalDevice> devices(count);
-        enumerate(instance, &count, devices.data());
-
-        int bestScore = -1;
-        for (VkPhysicalDevice candidate : devices) {
-            VkPhysicalDeviceProperties properties;
-            propertiesOf(candidate, &properties);
-            const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 3
-                              : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
-                              : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? 1
-                                                                                                : 0;
-            if (score <= bestScore) continue;
-            uint32_t families = 0;
-            queuesOf(candidate, &families, nullptr);
-            std::vector<VkQueueFamilyProperties> queues(families);
-            queuesOf(candidate, &families, queues.data());
-            for (uint32_t i = 0; i < families; ++i)
-                if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-                    bestScore = score;
-                    device.physical = candidate;
-                    device.queueFamily = i;
-                    deviceName = properties.deviceName;
-                    maxSize = properties.limits.maxImageDimension2D;
-                    const VkSampleCountFlags usable = properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts;
-                    samples = usable & VK_SAMPLE_COUNT_4_BIT ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
-                    break;
-                }
-        }
-        if (bestScore < 0) throw VulkanError("No se ha encontrado ninguna tarjeta gráfica compatible con Vulkan");
-
+    void chooseFormats() {
+        const VkPhysicalDeviceLimits& limits = context.properties().limits;
+        maxSize = limits.maxImageDimension2D;
+        if (limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts & VK_SAMPLE_COUNT_4_BIT) samples = VK_SAMPLE_COUNT_4_BIT;
         VkFormatProperties format;
-        instanceFunction<PFN_vkGetPhysicalDeviceFormatProperties>("vkGetPhysicalDeviceFormatProperties")(
+        context.instanceFunction<PFN_vkGetPhysicalDeviceFormatProperties>("vkGetPhysicalDeviceFormatProperties")(
             device.physical, VK_FORMAT_D32_SFLOAT, &format);
         // Vulkan garantiza que uno de estos dos formatos sirve.
         if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) depthFormat = VK_FORMAT_X8_D24_UNORM_PACK32;
-    }
-
-    void createDevice() {
-        VkPhysicalDeviceFeatures available, wanted{};
-        instanceFunction<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures")(device.physical, &available);
-        wanted.largePoints = available.largePoints;
-        device.largePoints = available.largePoints;
-
-        const float priority = 1;
-        VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-        queue.queueFamilyIndex = device.queueFamily;
-        queue.queueCount = 1;
-        queue.pQueuePriorities = &priority;
-        VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-        info.queueCreateInfoCount = 1;
-        info.pQueueCreateInfos = &queue;
-        info.pEnabledFeatures = &wanted;
-        checkVulkan(instanceFunction<PFN_vkCreateDevice>("vkCreateDevice")(device.physical, &info, nullptr, &device.device),
-                    "abrir la tarjeta gráfica");
-        device.api = VulkanApi::load([this](const char* name) { return getInstanceProc(instance, name); });
-        instanceFunction<PFN_vkGetDeviceQueue>("vkGetDeviceQueue")(device.device, device.queueFamily, 0, &device.queue);
     }
 
     void createRenderPass() {
@@ -261,11 +125,9 @@ struct OffscreenRenderer::Impl {
         device.api.vkFreeMemory(device.device, a.memory, nullptr);
     }
 
-    explicit Impl(bool validate) {
+    explicit Impl(bool validate) : context(VulkanContext::Use::Draw, validate) {
         try {
-            createInstance(validate);
-            chooseDevice();
-            createDevice();
+            chooseFormats();
             createRenderPass();
             commands = std::make_unique<ImmediateCommands>(device);
             scene = std::make_unique<SceneRenderer>(device, renderPass, samples);
@@ -279,24 +141,17 @@ struct OffscreenRenderer::Impl {
     void shutDown() {
         scene.reset();
         commands.reset();
-        if (device.device) {
-            if (renderPass) device.api.vkDestroyRenderPass(device.device, renderPass, nullptr);
-            if (const auto destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(getInstanceProc(instance, "vkDestroyDevice")))
-                destroyDevice(device.device, nullptr);
-        }
-        if (messenger) instanceFunction<PFN_vkDestroyDebugUtilsMessengerEXT>("vkDestroyDebugUtilsMessengerEXT")(instance, messenger, nullptr);
-        if (instance) instanceFunction<PFN_vkDestroyInstance>("vkDestroyInstance")(instance, nullptr);
+        if (renderPass) device.api.vkDestroyRenderPass(device.device, renderPass, nullptr);
     }
 };
 
 OffscreenRenderer::OffscreenRenderer(bool validate) : impl_(std::make_unique<Impl>(validate)) {}
 OffscreenRenderer::~OffscreenRenderer() = default;
 
-std::string OffscreenRenderer::deviceName() const { return impl_->deviceName; }
-bool OffscreenRenderer::validating() const { return impl_->validating; }
+std::string OffscreenRenderer::deviceName() const { return impl_->context.properties().deviceName; }
+bool OffscreenRenderer::validating() const { return impl_->context.validating(); }
 std::vector<std::string> OffscreenRenderer::validationMessages() const {
-    const std::lock_guard lock(impl_->messagesMutex);
-    return impl_->messages;
+    return impl_->context.messages();
 }
 
 Image OffscreenRenderer::render(const RenderMesh& mesh, const OrbitCamera& camera, int width, int height, const ViewOptions& options) {

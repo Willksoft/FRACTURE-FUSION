@@ -2,6 +2,8 @@
 
 #include "ff/files.h"
 #include "ff/mesh_io.h"
+#include "ff/paint.h"
+#include "ff/sequence.h"
 
 #include <QTimer>
 
@@ -41,12 +43,12 @@ CookController::~CookController() {
 }
 
 void CookController::request(const Graph& graph, NodeId node, const std::filesystem::path& baseDir, ColorMode color,
-                             int frame, bool force) {
-    if (!force && last_ && last_->node == node && last_->baseDir == baseDir && last_->color == color &&
+                             int frame, bool force, const std::string& mask) {
+    if (!force && last_ && last_->node == node && last_->baseDir == baseDir && last_->color == color && last_->mask == mask &&
         (last_->frame == frame || !graph.dependsOnTime(node)) &&
         sameResult(last_->graph, graph, node))
         return;
-    last_ = Job{graph, node, baseDir, color, {}, frame, frame};
+    last_ = Job{graph, node, baseDir, color, {}, frame, frame, mask};
     {
         const std::lock_guard lock(mutex_);
         if (!next_) ++pending_;  // si había otra esperando, esta ocupa su lugar
@@ -62,7 +64,7 @@ void CookController::exportMesh(const Graph& graph, NodeId node, const std::file
     ++exporting_;
     {
         const std::lock_guard lock(mutex_);
-        exports_.push_back(Job{graph, node, baseDir, ColorMode::Material, file, first, std::max(first, last)});
+        exports_.push_back(Job{graph, node, baseDir, ColorMode::Material, file, first, std::max(first, last), {}});
     }
     wake_.notify_all();
     Q_EMIT started();
@@ -105,15 +107,19 @@ void CookController::work(const Job& job, std::stop_token stop) {
     out.node = job.node;
     QString error;
     try {
+        std::optional<SequenceWriter> writer;
+        if (!job.exportFile.empty()) writer.emplace(job.exportFile, job.frame, job.lastFrame, job.graph.timeline().fps);
         for (int frame = job.frame; job.node != kNoNode && frame <= job.lastFrame; ++frame) {
             out.result = cooker_.cook(job.graph, job.node, job.baseDir, stop, frame);
             if (out.result.cancelled || !out.result.geometry) break;
-            if (!job.exportFile.empty())
-                saveResult(*out.result.geometry, job.lastFrame > job.frame ? numberedFile(job.exportFile, frame) : job.exportFile);
+            if (writer) writer->add(*out.result.geometry, frame);
         }
+        if (writer && out.result.geometry && !out.result.cancelled) writer->finish();
         if (job.exportFile.empty()) {
             if (out.result.geometry)  // una imagen da una malla vacía
-                out.mesh = std::make_shared<RenderMesh>(buildRenderMesh(*out.result.geometry, {.color = job.color}));
+                out.mesh = std::make_shared<RenderMesh>(
+                    job.mask.empty() ? buildRenderMesh(*out.result.geometry, {.color = job.color})
+                                     : buildRenderMesh(withMaskColors(*out.result.geometry, job.mask)));
         } else if (!out.result.geometry) {
             error = tr("No se puede exportar porque hay nodos con errores.");
             for (const auto& [id, report] : out.result.reports)

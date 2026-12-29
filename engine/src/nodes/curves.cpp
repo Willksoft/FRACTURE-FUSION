@@ -226,7 +226,7 @@ Geometry grow(CookContext& c) {
     if (mesh.tris.empty()) throw CookError("Hace falta una superficie con caras");
     const auto seed = uint64_t(c.getInt("seed"));
     const auto segments = size_t(c.getInt("segments"));
-    const std::vector<Vec3> roots = scatterOnSurface(mesh, c.getInt("count"), seed);
+    const std::vector<Vec3> roots = scatterOnSurface(mesh, c.getInt("count"), seed, maskOf(c, g));
     if (roots.size() * (segments + 1) > kMaxPoints) throw CookError("Saldrían demasiados puntos. Baja la cantidad o los tramos");
     const Nearest surface(g);
     const std::vector<Vec3> normals = pointNormals(g);
@@ -341,7 +341,7 @@ void registerCurves(Registry& registry) {
                                  .tip("-1: en todas partes. 0.8: solo en lo casi horizontal."),
                              ParamSpec::vector("root_color", "Color de la raíz", Vec3(0.12f, 0.22f, 0.05f), 0, 1).limits(0, 1),
                              ParamSpec::vector("tip_color", "Color de la punta", Vec3(0.5f, 0.62f, 0.2f), 0, 1).limits(0, 1),
-                             ParamSpec::integer("seed", "Semilla", 1, 0, 100).limits(0, 1e9)},
+                             ParamSpec::integer("seed", "Semilla", 1, 0, 100).limits(0, 1e9), maskedParam()},
                   .cook = grow,
                   .usesTime = [](const ParamMap& p) { return std::get<double>(p.at("wind")) > 0; }});
 }

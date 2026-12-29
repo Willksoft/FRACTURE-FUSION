@@ -1,5 +1,7 @@
 #include "ff/image.h"
 
+#include "exr.h"
+
 #include "ff/files.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -16,6 +18,7 @@
 namespace ff {
 
 Image decodeImage(std::string_view bytes, const std::string& name) {
+    if (bytes.starts_with("\x76\x2f\x31\x01")) return decodeExr(bytes, name).image();
     const std::string problem = "«" + name + "» no es una imagen que se pueda leer";
     if (bytes.empty() || bytes.size() > size_t(std::numeric_limits<int>::max())) throw std::runtime_error(problem);
     int width = 0, height = 0, channels = 0;
@@ -33,6 +36,15 @@ std::string encodePng(const Image& image) {
     const int ok = stbi_write_png_to_func(
         [](void* target, void* data, int size) { static_cast<std::string*>(target)->append(static_cast<char*>(data), size_t(size)); },
         &encoded, image.width, image.height, 4, image.rgba.data(), image.width * 4);
+    if (!ok) throw std::runtime_error("No se ha podido codificar la imagen");
+    return encoded;
+}
+
+std::string encodeJpg(const Image& image, int quality) {
+    std::string encoded;
+    const int ok = stbi_write_jpg_to_func(
+        [](void* target, void* data, int size) { static_cast<std::string*>(target)->append(static_cast<char*>(data), size_t(size)); },
+        &encoded, image.width, image.height, 4, image.rgba.data(), quality);
     if (!ok) throw std::runtime_error("No se ha podido codificar la imagen");
     return encoded;
 }

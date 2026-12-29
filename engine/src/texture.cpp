@@ -60,7 +60,7 @@ struct Library {
         return library;
     }
     void keep(Entry& e, std::shared_ptr<const Texture> t) {
-        const size_t size = t->image().rgba.size();
+        const size_t size = t->byteSize();
         if (held + size > kKept) {
             // Las que nadie está usando se vuelven a leer si hacen falta.
             for (Entry& other : entries) other.kept.reset();
@@ -71,6 +71,14 @@ struct Library {
         e.kept = std::move(t);
     }
 };
+
+bool isBright(std::string_view bytes) { return bytes.starts_with("#?") || bytes.starts_with("\x76\x2f\x31\x01"); }
+
+std::shared_ptr<const Texture> loadTexture(const std::filesystem::path& path) {
+    const std::string bytes = readFile(path);
+    if (isBright(bytes)) return std::make_shared<const Texture>(loadPicture(path));
+    return std::make_shared<const Texture>(decodeImage(bytes, toUtf8(path)));
+}
 
 }  // namespace
 
@@ -89,7 +97,7 @@ int32_t add(const std::filesystem::path& path) {
         const std::lock_guard lock(l.mutex);
         if (const auto it = l.files.find(key); it != l.files.end() && std::filesystem::exists(path, error)) return it->second;
     }
-    auto texture = std::make_shared<const Texture>(loadImage(path));
+    auto texture = loadTexture(path);
     const std::lock_guard lock(l.mutex);
     const auto [it, isNew] = l.files.try_emplace(key, int32_t(l.entries.size() + 1));
     if (isNew) {
@@ -115,6 +123,31 @@ int32_t add(std::string bytes, const std::string& name) {
     return it->second;
 }
 
+int32_t addFlipped(const std::filesystem::path& path) {
+    Image im = loadImage(path);
+    for (size_t i = 1; i < im.rgba.size(); i += 4) im.rgba[i] = uint8_t(255 - im.rgba[i]);
+    return add(encodePng(im), toUtf8(path));
+}
+
+int32_t addOpaque(int32_t id) {
+    const auto t = get(id);
+    if (!t || !t->hasAlpha()) return id;
+    Image im = t->image();
+    for (size_t i = 3; i < im.rgba.size(); i += 4) im.rgba[i] = 255;
+    return add(encodePng(im), "textura sin recortes");
+}
+
+bool isNormalMap(int32_t id) {
+    const auto t = get(id);
+    if (!t) return false;
+    double sum[3] = {};
+    const auto& rgba = t->image().rgba;
+    for (size_t i = 0; i < rgba.size(); ++i)
+        if (i % 4 < 3) sum[i % 4] += rgba[i];
+    const double n = double(rgba.size()) / 4;
+    return sum[2] / n > 180 && std::abs(sum[0] / n - 128) < 30 && std::abs(sum[1] / n - 128) < 30;
+}
+
 std::shared_ptr<const Texture> get(int32_t id) {
     Library& l = Library::shared();
     const std::lock_guard lock(l.mutex);
@@ -123,7 +156,7 @@ std::shared_ptr<const Texture> get(int32_t id) {
     if (e.kept) return e.kept;
     if (auto t = e.seen.lock()) return t;
     try {
-        auto t = std::make_shared<const Texture>(e.path.empty() ? decodeImage(e.bytes, e.name) : loadImage(e.path));
+        auto t = e.path.empty() ? std::make_shared<const Texture>(decodeImage(e.bytes, e.name)) : loadTexture(e.path);
         l.keep(e, t);
         return t;
     } catch (const std::runtime_error&) {
@@ -146,19 +179,74 @@ Source source(int32_t id) {
 
 }  // namespace textures
 
-Vec3 Texture::sample(const Vec2& uv) const {
-    const auto place = [](float c, int n, int& first, int& second) {
-        c -= std::floor(c);
-        if (!(c >= 0 && c < 1)) c = 0;
-        const float x = c * float(n) - 0.5f, whole = std::floor(x);
-        first = (int(whole) + n) % n;
-        second = (first + 1) % n;
-        return x - whole;
-    };
+Texture::Texture(Image image) : width_(image.width), height_(image.height), image_(std::move(image)) {
+    for (size_t i = 3; i < image_.rgba.size() && !hasAlpha_; i += 4) hasAlpha_ = image_.rgba[i] < 250;
+}
+
+Texture::Texture(const Picture& p) : width_(p.width), height_(p.height), light_(p.color.size()) {
+    for (size_t i = 0; i < light_.size(); ++i) {
+        const Vec3 c = p.color[i].head<3>().cwiseMax(0.f).cwiseMin(1e18f);
+        const float most = c.maxCoeff();
+        if (!(most > 1e-30f)) continue;
+        int exponent;
+        const float scale = std::frexp(most, &exponent) * 256 / most;
+        const auto byte = [&](float v) { return uint32_t(std::clamp(int(v * scale), 0, 255)); };
+        light_[i] = byte(c.x()) | byte(c.y()) << 8 | byte(c.z()) << 16 | uint32_t(exponent + 128) << 24;
+    }
+}
+
+Vec3 Texture::light(int x, int y) const {
+    const size_t i = size_t(y) * size_t(width_) + size_t(x);
+    if (light_.empty()) return toLinear(Vec3(image_.rgba[4 * i], image_.rgba[4 * i + 1], image_.rgba[4 * i + 2]) / 255);
+    const uint32_t v = light_[i];
+    if (v >> 24 == 0) return Vec3::Zero();
+    const float scale = std::ldexp(1.f, int(v >> 24) - 136);
+    return Vec3(float(v & 255) + 0.5f, float(v >> 8 & 255) + 0.5f, float(v >> 16 & 255) + 0.5f) * scale;
+}
+
+const Image& Texture::image() const {
+    if (light_.empty()) return image_;
+    std::call_once(shown_, [&] {
+        image_ = {width_, height_, std::vector<uint8_t>(light_.size() * 4, 255)};
+        parallelFor(size_t(height_), 16, [&](size_t y) {
+            for (int x = 0; x < width_; ++x) {
+                const Vec3 c = toDisplay(light(x, int(y)).cwiseMin(1.f)) * 255;
+                for (int k = 0; k < 3; ++k) image_.rgba[4 * (y * size_t(width_) + size_t(x)) + size_t(k)] = uint8_t(std::lround(c[k]));
+            }
+        });
+    });
+    return image_;
+}
+
+size_t Texture::byteSize() const { return size_t(width_) * size_t(height_) * 4; }
+
+namespace {
+
+float place(float c, int n, int& first, int& second) {
+    c -= std::floor(c);
+    if (!(c >= 0 && c < 1)) c = 0;
+    const float x = c * float(n) - 0.5f, whole = std::floor(x);
+    first = (int(whole) + n) % n;
+    second = (first + 1) % n;
+    return x - whole;
+}
+
+}  // namespace
+
+float Texture::alpha(const Vec2& uv) const {
+    if (!hasAlpha_) return 1;
     int x0, x1, y0, y1;
-    const float a = place(uv.x(), image_.width, x0, x1), b = place(1 - uv.y(), image_.height, y0, y1);
+    const float a = place(uv.x(), width_, x0, x1), b = place(1 - uv.y(), height_, y0, y1);
+    const auto read = [&](int x, int y) { return float(image_.pixel(x, y)[3]); };
+    return ((read(x0, y0) * (1 - a) + read(x1, y0) * a) * (1 - b) + (read(x0, y1) * (1 - a) + read(x1, y1) * a) * b) / 255;
+}
+
+Vec3 Texture::sample(const Vec2& uv) const {
+    const Image& shown = image();
+    int x0, x1, y0, y1;
+    const float a = place(uv.x(), width_, x0, x1), b = place(1 - uv.y(), height_, y0, y1);
     const auto read = [&](int x, int y) {
-        const uint8_t* p = image_.pixel(x, y);
+        const uint8_t* p = shown.pixel(x, y);
         return Vec3(p[0], p[1], p[2]);
     };
     return ((read(x0, y0) * (1 - a) + read(x1, y0) * a) * (1 - b) + (read(x0, y1) * (1 - a) + read(x1, y1) * a) * b) / 255;
@@ -301,7 +389,9 @@ void setCornerUvs(Geometry& g, std::span<const Vec2> given) {
             Vec3d gu = Vec3d::Zero(), gv = Vec3d::Zero();
             for (int i = 0; i < 3; ++i) {
                 const double size = eigen.eigenvalues()[i];
-                if (!(size > 1e-12 * eigen.eigenvalues()[2])) continue;
+                // En una cara casi plana, lo poco que se sale del plano daría una proyección
+                // inclinadísima, que en coma flotante pierde los decimales que importan.
+                if (!(size > (i == 0 ? 1e-3 : 1e-12) * eigen.eigenvalues()[2]) || (i == 0 && prim.size() < 4)) continue;
                 const Vec3d axis = eigen.eigenvectors().col(i);
                 gu += axis * (axis.dot(bu) / size);
                 gv += axis * (axis.dot(bv) / size);
@@ -315,7 +405,7 @@ void setCornerUvs(Geometry& g, std::span<const Vec2> given) {
             }
             for (size_t k = 0; k < prim.size() && prim.size() > 3; ++k) {
                 const Vec3d d = p[size_t(prim[k])].cast<double>() - center;
-                if (std::abs(d.dot(gu) + mean.x() - double(uv[k].x())) + std::abs(d.dot(gv) + mean.y() - double(uv[k].y())) > 1e-3) twisted[f] = 1;
+                if (std::abs(d.dot(gu) + mean.x() - double(uv[k].x())) + std::abs(d.dot(gv) + mean.y() - double(uv[k].y())) > 2.5e-4) twisted[f] = 1;
             }
         });
     };

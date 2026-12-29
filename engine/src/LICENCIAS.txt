@@ -1,0 +1,6 @@
+polyhaven_catalog.inc
+    Lista de luces, materiales y muebles de Poly Haven: identificadores y tamaños.
+    Procedencia: https://polyhaven.com y su interfaz pública, https://api.polyhaven.com
+    Licencia de las luces, los materiales y los muebles: CC0 1.0 (dominio público).
+    https://polyhaven.com/license
+    El programa no incluye ninguno: los descarga de Poly Haven solo cuando la persona lo pide.

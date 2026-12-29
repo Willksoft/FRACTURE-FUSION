@@ -30,7 +30,10 @@ struct ParamSpec {
 
     std::vector<std::pair<std::string, std::string>> choices;  ///< (identificador, texto)
     std::string help;
+    bool inView = false; ///< Texto que se rellena dibujando en la vista. No se enseña.
+    bool volume = false;  ///< En los archivos: es humo.
     bool image = false;  ///< En los archivos: es una imagen y no una malla.
+    bool sound = false;  ///< En los archivos: es un sonido.
 
     static ParamSpec boolean(std::string name, std::string label, bool value);
     static ParamSpec integer(std::string name, std::string label, int value, int softMin, int softMax);
@@ -40,8 +43,11 @@ struct ParamSpec {
                             std::vector<std::pair<std::string, std::string>> choices);
     /// Texto de varias líneas, como un programa.
     static ParamSpec text(std::string name, std::string label, std::string value);
+    /// Lo que se dibuja con el ratón en la vista, escrito.
+    static ParamSpec drawn(std::string name, std::string label);
     static ParamSpec file(std::string name, std::string label, ParamType openOrSave);
     static ParamSpec imageFile(std::string name, std::string label);
+    static ParamSpec soundFile(std::string name, std::string label);
 
     ParamSpec&& limits(double min, double max) &&;
     ParamSpec&& tip(std::string text) &&;
@@ -141,6 +147,26 @@ public:
     virtual size_t byteSize() const = 0;
 };
 
+/// Tramo de una entrada que se ve durante unos fotogramas, como un plano de una película.
+struct InputSpan {
+    size_t input = 0;
+    int start = 1;   ///< Primer fotograma en el que se ve.
+    int length = 1;  ///< Cuántos dura.
+    int first = 1;   ///< Fotograma de la entrada con el que empieza.
+};
+
+/// Algo que suena.
+struct SoundCue {
+    std::filesystem::path file{};
+    double start = 0;    ///< Segundos desde el principio.
+    double skip = 0;     ///< Segundos del archivo que se saltan.
+    double seconds = 0;  ///< Cuánto suena; 0, hasta el final.
+    double fadeIn = 0, fadeOut = 0;
+    float volume = 1;
+    bool loop = false;
+    std::string who{}, text{};  ///< Si es una voz: quién habla y qué dice.
+};
+
 /// Definición de una clase de nodo.
 struct NodeType {
     std::string id;           ///< Identificador estable; se guarda en los proyectos.
@@ -160,6 +186,12 @@ struct NodeType {
     std::function<bool(const ParamMap&)> usesTime = {};
     /// Para nodos que simulan. Sustituye a `cook`.
     std::function<std::unique_ptr<Simulation>(CookContext&)> simulate = {};
+
+    /// Para nodos que solo usan algunas entradas en cada momento, o en otro fotograma.
+    /// Si falta, se piden todas en el fotograma actual. Recibe cuántas entradas hay.
+    std::function<std::vector<InputSpan>(const CookContext&, size_t)> spans = {};
+    /// Para nodos que suenan. Los tiempos son los del propio nodo.
+    std::function<std::vector<SoundCue>(const CookContext&)> sound = {};
 
     const ParamSpec* findParam(std::string_view name) const;
 };

@@ -6,14 +6,14 @@ find_program(FF_GLSLANG NAMES glslangValidator glslang
 
 # Cada shader se compila a SPIR-V y se incluye en el programa como una matriz de C++.
 set(FF_SHADER_HEADERS)
-foreach(shader background.vert background.frag mesh.vert mesh.frag line.vert line.frag point.vert point.frag volume.vert volume.frag)
+foreach(shader background.vert background.frag mesh.vert mesh.frag line.vert line.frag point.vert point.frag volume.vert volume.frag trace.comp)
   string(REPLACE "." "_" symbol ${shader})
   set(header ${CMAKE_CURRENT_BINARY_DIR}/shaders/${symbol}.h)
   add_custom_command(OUTPUT ${header}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
     COMMAND ${FF_GLSLANG} -V --quiet --target-env vulkan1.0 --vn ${symbol} -o ${header}
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}
-    DEPENDS shaders/${shader} shaders/scene.glsl shaders/volume.glsl VERBATIM)
+    DEPENDS shaders/${shader} shaders/scene.glsl shaders/volume.glsl shaders/panorama.glsl VERBATIM)
   list(APPEND FF_SHADER_HEADERS ${header})
 endforeach()
 

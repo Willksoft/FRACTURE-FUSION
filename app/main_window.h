@@ -2,13 +2,16 @@
 
 #include "cook_controller.h"
 #include "ff/render/scene_renderer.h"
+#include "ff/roto.h"
 #include "node_scene.h"
+#include "paint_tool.h"
 
 #include <QMainWindow>
 #include <QTimer>
 
 class QLabel;
 class QStackedWidget;
+class QTabWidget;
 
 namespace ff {
 
@@ -16,6 +19,7 @@ namespace ff {
 QString extensionFolder();
 
 class PropertiesPanel;
+class StudioPanel;
 class RenderWindow;
 class TimelineBar;
 class PictureView;
@@ -42,6 +46,10 @@ public:
     Viewport& viewport() { return *viewport_; }
     TimelineBar& timeline() { return *timeline_; }
     RenderWindow& renderWindow() { return *render_; }
+    StudioPanel& studio() { return *studio_; }
+    /// Enseña el panel para hacer películas sin tocar los nodos.
+    void showStudio(bool on = true);
+    PaintTool& paint() { return paint_; }
     CookController& cooking() { return cooking_; }
 
 protected:
@@ -55,6 +63,11 @@ private:
     void showReport();
     void showBusy();
     void showKeys();
+    /// Puntos del nodo seleccionado que se mueven sobre la imagen.
+    void showHandles();
+    void moveHandle(int index, QPointF point);
+    /// Cambia el contorno del nodo de recorte seleccionado.
+    void editRoto(const QString& label, const std::function<void(Roto&, int frame, bool animated)>& fn, const std::string& mergeKey = {});
     /// Aplica lo que se esté escribiendo en el panel de propiedades.
     void commitTyping();
     void updateTitle();
@@ -71,12 +84,16 @@ private:
 
     Editor editor_;
     CookController cooking_;
+    PaintTool paint_{editor_};
     NodeScene* scene_;
     NodeView* nodeView_;
     PropertiesPanel* properties_;
     Viewport* viewport_;
     PictureView* pictureView_;  ///< Ocupa el lugar de la vista 3D cuando el resultado es una imagen.
     QStackedWidget* views_;
+    StudioPanel* studio_;
+    QTabWidget* side_;
+    QAction* through_ = nullptr;
     TimelineBar* timeline_;
     RenderWindow* render_;
     std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.

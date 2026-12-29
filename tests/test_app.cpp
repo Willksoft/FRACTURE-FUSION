@@ -5,6 +5,8 @@
 #include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
+#include "studio_panel.h"
+#include "ff/mesh_io.h"
 #include "timeline_bar.h"
 #include "viewport.h"
 
@@ -148,6 +150,9 @@ private Q_SLOTS:
         render.startAnimation(fromUtf8(dir.filePath("a.png").toStdString()), 1, 3);
         QVERIFY(ended.wait(20000));
         QCOMPARE(QDir(dir.path()).entryList({"*.png"}, QDir::Files).size(), 3);
+        render.startAnimation(fromUtf8(dir.filePath("a.avi").toStdString()), 1, 3);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(QDir(dir.path()).entryList({"*.avi*"}, QDir::Files), QStringList{"a.avi"});
 
         // Cerrar el programa a medias no lo bloquea.
         set("samples", 100000);
@@ -264,7 +269,7 @@ private Q_SLOTS:
             const Node before = *graph().find(id);
             scene().select({id});
             for (const ParamSpec& p : type->params)
-                QVERIFY2(window->properties().findChild<QWidget*>(QString::fromStdString(p.name)), p.name.c_str());
+                QVERIFY2(window->properties().findChild<QWidget*>(QString::fromStdString(p.inView ? p.name + ".clear" : p.name)), p.name.c_str());
             QVERIFY(*graph().find(id) == before);  // mirar un nodo no lo cambia
         }
     }
@@ -596,6 +601,134 @@ private Q_SLOTS:
         QVERIFY(settled());
         QTRY_VERIFY(!view.isVisible());
     }
+    void elPincelPintaSobreLaMalla() {
+        NodeId paint = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId sheet = g.addNode("grid");
+            g.setParam(sheet, "columns", 40);
+            g.setParam(sheet, "rows", 40);
+            paint = g.addNode("paint");
+            g.connect(sheet, paint, 0);
+            g.setDisplayNode(paint);
+        });
+        QVERIFY(settled());
+        PaintTool& brush = window->paint();
+        const auto down = [](float x, float z) { return Ray{Vec3(x, 5, z), Vec3(0, -1, 0)}; };
+        const auto strokes = [&] { return parseStrokes(std::get<std::string>(graph().find(paint)->params.at("strokes"))); };
+        QVERIFY(!brush.press(down(0, 0), false));  // no está seleccionado
+        scene().select({paint});
+        QVERIFY(settled());
+        QVERIFY(!brush.press(down(9, 9), false));  // fuera de la malla se gira la vista
+        QVERIFY(std::abs(*brush.apparentSize(down(0, 0)) - 0.15f / 5) < 1e-4f);
+
+        // Un recorrido que se sale y vuelve son dos, y se deshacen juntos.
+        QVERIFY(brush.press(down(1.5f, 0), false));
+        brush.drag(down(1.9f, 0));
+        brush.drag(down(3, 0));
+        brush.drag(down(1.9f, 1));
+        brush.release();
+        QCOMPARE(strokes().size(), size_t(2));
+        QVERIFY(strokes()[0].dabs.size() > 3);
+        QVERIFY(settled());
+        QVERIFY(brush.press(down(0, 0), true));
+        brush.release();
+        QCOMPARE(strokes().size(), size_t(3));
+        QVERIFY(strokes()[2].erase);
+        window->editor().undo();
+        window->editor().undo();
+        QVERIFY(strokes().empty());
+        window->editor().redo();
+        QCOMPARE(strokes().size(), size_t(2));
+
+        // La máscara se enseña solo mientras se pinta.
+        window->editor().edit("máscara", [&](Graph& g) { g.setParam(paint, "kind", std::string("mask")); });
+        QVERIFY(settled());
+        QCOMPARE(brush.hiddenAttribute(), std::string("mask"));
+        const double before = std::get<double>(graph().find(paint)->params.at("radius"));
+        brush.scale(2);
+        QCOMPARE(std::get<double>(graph().find(paint)->params.at("radius")), before * 2);
+        control<QPushButton>("strokes.clear")->click();
+        QVERIFY(strokes().empty());
+        QVERIFY(!control<QPushButton>("strokes.clear")->isEnabled());
+        scene().select({});
+        QVERIFY(brush.hiddenAttribute().empty());
+
+        // El rayo del centro de la vista va hacia donde mira la cámara.
+        Viewport& view = window->viewport();
+        const Ray ray = view.rayAt(QPointF(view.width() / 2.0, view.height() / 2.0));
+        QVERIFY((ray.origin + ray.direction * view.camera().distance - view.camera().target).norm() < 1e-2f * view.camera().distance);
+    }
+    void losPuntosDelRecorteSeArrastranSobreLaImagen() {
+        NodeId roto = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId color = g.addNode("image_color");
+            g.setParam(color, "width", 200);
+            g.setParam(color, "height", 100);
+            roto = g.addNode("image_roto");
+            g.connect(color, roto, 0);
+            g.setDisplayNode(roto);
+        });
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QTRY_VERIFY(view.isVisible());
+        QVERIFY(view.handles().points.empty());  // solo con el nodo seleccionado
+        scene().select({roto});
+        QCOMPARE(view.handles().points.size(), size_t(4));
+        QVERIFY(view.handles().outline.size() > 4);
+
+        const auto points = [&] { return Roto::parse(std::get<std::string>(graph().find(roto)->params.at("shape"))).keys(); };
+        const auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(&view, Qt::LeftButton, {}, view.toView(from).toPoint());
+            for (int i = 1; i <= 4; ++i) {
+                const QPointF at = view.toView(from + (to - from) * i / 4.0);
+                QMouseEvent move(QEvent::MouseMove, at, view.mapToGlobal(at), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(&view, &move);
+            }
+            QTest::mouseRelease(&view, Qt::LeftButton, {}, view.toView(to).toPoint());
+        };
+        drag({-0.25, 0.25}, {-0.4, 0.4});
+        QVERIFY((points()[0].points[0] - Vec2(-0.4f, 0.4f)).norm() < 0.02f);
+        window->editor().undo();  // todo el arrastre se deshace de una vez
+        QCOMPARE(points()[0].points[0], Vec2(-0.25f, 0.25f));
+        QCOMPARE(view.handles().points[0], QPointF(-0.25, 0.25));
+
+        // Doble clic: añade un punto fuera de los que hay y quita el que toca.
+        QTest::mouseDClick(&view, Qt::LeftButton, {}, view.toView({0, 0.4}).toPoint());
+        QCOMPARE(points()[0].points.size(), size_t(5));
+        QTest::mouseDClick(&view, Qt::LeftButton, {}, view.toView(view.handles().points[1]).toPoint());
+        QCOMPARE(points()[0].points.size(), size_t(4));
+
+        // Animado, mover un punto guarda la forma en el fotograma que se ve.
+        window->editor().edit("animar", [&](Graph& g) { g.setParam(roto, "animate", true); });
+        window->timeline().setFrame(21);
+        drag({0.25, -0.25}, {0.4, -0.4});
+        QCOMPARE(points().size(), size_t(2));
+        QCOMPARE(points()[1].frame, 21);
+        window->timeline().setFrame(11);
+        QVERIFY(std::abs(view.handles().points[2].x() - 0.325) < 0.02);
+        window->timeline().setFrame(1);
+        QVERIFY(settled());
+    }
+    void elPuntoQueSeSigueSeArrastraEnElPrimerFotograma() {
+        NodeId track = 0;
+        window->editor().edit("prueba", [&](Graph& g) {
+            const NodeId words = g.addNode("image_text");
+            track = g.addNode("image_track");
+            g.connect(words, track, 0);
+            g.setDisplayNode(track);
+        });
+        QVERIFY(settled());
+        PictureView& view = window->pictureView();
+        QTRY_VERIFY(view.isVisible());
+        scene().select({track});
+        QCOMPARE(view.handles().points.size(), size_t(1));
+        Q_EMIT view.handleMoved(0, {0.1, 0.9});
+        QCOMPARE(std::get<Vec3>(graph().find(track)->params.at("point")), Vec3(0.1f, 0.5f, 0));  // sin salirse
+        window->timeline().setFrame(2);
+        QVERIFY(view.handles().points.empty());
+        window->timeline().setFrame(1);
+        QVERIFY(settled());
+    }
     void losEjemplosEncuentranSusTexturas() {
         QAction* example = nullptr;
         for (QAction* a : window->findChildren<QAction*>())
@@ -605,6 +738,115 @@ private Q_SLOTS:
         QVERIFY(graph().findByName("ladrillo"));
         const QString path = QString::fromStdString(std::get<std::string>(graph().findByName("ladrillo")->params.at("texture")));
         QVERIFY2(QFileInfo(path).isAbsolute() && QFileInfo::exists(path), qPrintable(path));
+        QVERIFY(settled());
+    }
+    void delGuionSaleLaPelicula() {
+        clear();
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.findChild<QPlainTextEdit*>("script")->setPlainText("PERSONAJES\nAna: mujer\n\nINT. COCINA - DÍA\n\nAna entra.\n\nANA\nHola.\n");
+        QTest::mouseClick(studio.findChild<QPushButton*>("film"), Qt::LeftButton);
+        QVERIFY(studio.busy());
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("Ana"), qPrintable(studio.message()));
+        auto* shots = studio.findChild<QListWidget*>("shots");
+        QVERIFY(shots->count() > 1);
+        shots->setCurrentRow(1);
+        QVERIFY(window->timeline().frame() > 1);
+        QVERIFY(settled());
+        // Se ve por la cámara de la película hasta que se encuadra a mano.
+        QVERIFY(window->viewport().throughScene());
+        for (QAction* a : window->findChildren<QAction*>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F)) a->trigger();
+        QVERIFY(!window->viewport().throughScene());
+        // Al abrirla guardada, también se ve por su cámara.
+        QTemporaryDir dir;
+        const std::filesystem::path file = fromUtf8(dir.filePath("película.ffp").toStdString());
+        QVERIFY(window->saveFile(file));
+        QVERIFY(window->openFile(file));
+        QVERIFY(settled());
+        QVERIFY(window->viewport().throughScene());
+    }
+    void laPeliculaSeGuarda() {
+        clear();
+        window->editor().edit("caja", [](Graph& g) {
+            g.addNode("box");
+            Timeline t;
+            t.last = 2;
+            g.setTimeline(t);
+        });
+        QVERIFY(settled());
+        QTemporaryDir dir;
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.findChild<QComboBox*>("filmQuality")->setCurrentIndex(0);
+        studio.findChild<QComboBox*>("filmSize")->setCurrentIndex(0);
+        const QString file = dir.filePath("película.avi");
+        studio.saveFilm(file);
+        QVERIFY(ended.wait(60000));
+        QVERIFY2(QFileInfo(file).size() > 1000, qPrintable(studio.message()));
+    }
+    void seCreaConUnaFrase() {
+        clear();
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        auto* request = studio.findChild<QPlainTextEdit*>("request");
+        request->setPlainText("una taza roja y una silla");
+        QTest::mouseClick(studio.findChild<QPushButton*>("create"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        const size_t made = graph().nodes().size();
+        QVERIFY2(made >= 2, qPrintable(studio.message()));
+        window->editor().undo();
+        QCOMPARE(graph().nodes().size(), size_t(0));
+
+        // Si se toca la escena mientras tanto, no se pisa.
+        QTest::mouseClick(studio.findChild<QPushButton*>("create"), Qt::LeftButton);
+        window->editor().edit("nodo", [](Graph& g) { g.addNode("box"); });
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(graph().nodes().size(), size_t(1));
+        QVERIFY(settled());
+    }
+    void unPersonajeSeTraeYArde() {
+        clear();
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/muñeco.glb";
+        {
+            Graph g;
+            const NodeId id = g.addNode("box");
+            g.setParam(id, "size", Vec3(0.5f, 1.8f, 0.4f));
+            saveMesh(*Cooker().cook(g, id).geometry, fromUtf8(file.toStdString()));
+        }
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.bringFile(file);
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("muñeco"), qPrintable(studio.message()));
+        const size_t before = graph().nodes().size();
+        studio.findChild<QLineEdit*>("effectText")->setText("que eche humo");
+        QTest::mouseClick(studio.findChild<QPushButton*>("addEffect"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("Humo"), qPrintable(studio.message()));
+        QVERIFY(settled());
+        window->editor().undo();
+        QCOMPARE(graph().nodes().size(), before);
+        studio.findChild<QLineEdit*>("effectText")->setText("que cante");
+        QTest::mouseClick(studio.findChild<QPushButton*>("addEffect"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(graph().nodes().size(), before);
+        QVERIFY(!studio.message().isEmpty());
+        QVERIFY(settled());
+    }
+    void unSonidoSeDescribeYSeAnade() {
+        clear();
+        StudioPanel& studio = window->studio();
+        auto* words = studio.findChild<QLineEdit*>("soundText");
+        words->setText("explosión lejos");
+        Q_EMIT words->editingFinished();
+        QCOMPARE(studio.findChild<QComboBox*>("kind")->currentData().toString(), QString("explosion"));
+        QVERIFY(studio.findChild<QSlider*>("distance")->value() > 30);
+        studio.findChild<QPushButton*>("addSound")->click();
+        const bool added = std::any_of(graph().nodes().begin(), graph().nodes().end(), [](const auto& n) { return n.second.type == "foley"; });
+        QVERIFY(added);
         QVERIFY(settled());
     }
     void exportarEscribeElArchivo() {

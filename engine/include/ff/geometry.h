@@ -23,6 +23,11 @@ inline constexpr std::string_view closed = "closed";
 inline constexpr std::string_view rest = "rest";
 /// float por punto: distinto de 0 en los puntos sujetos de una tela o un cuerpo blando.
 inline constexpr std::string_view pin = "pin";
+/// Vec3 por punto: color pintado a mano sobre las caras, de 0 a 1 y ya
+/// multiplicado por `paintAmount`. Lo que se ve es material·(1 - cantidad) + pintura.
+inline constexpr std::string_view paint = "paint";
+/// float por punto: cuánto tapa la pintura al material, de 0 a 1.
+inline constexpr std::string_view paintAmount = "paint_amount";
 }  // namespace attr
 
 /// Geometría que viaja entre nodos: puntos, caras poligonales y sus atributos.

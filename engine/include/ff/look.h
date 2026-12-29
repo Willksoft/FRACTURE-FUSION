@@ -15,6 +15,14 @@ struct Material {
     int32_t texture = 0, roughTexture = 0;
     int32_t bumpTexture = 0;  ///< Lo claro sobresale.
     float bump = 0;           ///< Altura del relieve entre negro y blanco, en metros.
+    int32_t normalTexture = 0;  ///< Mapa de normales, con el verde hacia arriba.
+    float normalAmount = 1;     ///< 0: liso. 1: como en la imagen.
+
+    float skin = 0;           ///< Luz que entra y sale enrojecida, como en la piel. De 0 a 1.
+
+    float hair = 0;           ///< Brillo alargado de las hebras, que van de abajo arriba en la imagen. De 0 a 1.
+
+    bool usesImages() const { return texture || roughTexture || bumpTexture || normalTexture; }
 };
 
 /// Un tono distinto por pieza, entre 0 y 1, sin que coincidan las vecinas.
@@ -34,8 +42,8 @@ private:
         bool read(size_t row, Material& out) const;
         const std::vector<int32_t>* own;
         const std::vector<Vec3>* color;
-        const std::vector<float>*roughness, *metal, *emission, *glass, *bump;
-        const std::vector<int32_t>*texture, *roughTexture, *bumpTexture;
+        const std::vector<float>*roughness, *metal, *emission, *glass, *skin, *hair, *bump, *normalAmount;
+        const std::vector<int32_t>*texture, *roughTexture, *bumpTexture, *normalTexture;
     };
     Columns prims_, points_;
     const std::vector<int32_t>*piece_, *inside_;
@@ -55,6 +63,7 @@ struct SceneSettings {
     bool hasCamera = false;
     Vec3 camera = Vec3(5, 3, 8), target = Vec3(0, 1, 0);
     float fov = 35;      ///< Campo de visión vertical, en grados.
+    float roll = 0;      ///< Inclinación hacia un lado, en grados. Positiva: la cámara gira hacia su derecha.
     float aperture = 0;  ///< Radio de la lente en metros; más, más desenfoque.
     float sun = 3, sunHeight = 40, sunTurn = -50, sunSize = 2;  ///< Ángulos en grados.
     Vec3 sunColor = Vec3(1, 0.94f, 0.85f);
@@ -65,6 +74,10 @@ struct SceneSettings {
     float groundHeight = 0;
     Vec3 groundColor = Vec3(0.6f, 0.6f, 0.6f);
     float exposure = 0;  ///< Pasos de fotografía: +1 es el doble de luz.
+
+    int32_t environment = 0;    ///< Imagen de 360° (ff::textures) que rodea e ilumina la escena. 0: el cielo de color.
+    float environmentTurn = 0;  ///< En grados.
+    float fade = 1;             ///< 0: en negro. Para los fundidos.
 
     void store(Geometry& geometry) const;
     static SceneSettings of(const Geometry& geometry);

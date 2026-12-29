@@ -1,0 +1,7 @@
+# Git no debe tocar sus saltos de línea.
+*.ffia binary
+*.ffper binary
+*.abc binary
+*.vdb binary
+*.usdc binary
+*.usdz binary

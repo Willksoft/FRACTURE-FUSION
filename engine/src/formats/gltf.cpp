@@ -1,5 +1,6 @@
 // GLTF y GLB: el formato que entienden Blender, Unity, Unreal y los navegadores.
 #include "formats/formats.h"
+#include "formats/gltf_rig.h"
 
 #include "ff/files.h"
 #include "ff/image.h"
@@ -60,11 +61,12 @@ public:
         }
     }
 
-    Parts read() {
+    std::unique_ptr<GltfRig> read(Parts& out) {
         for (const Json& needed : list("extensionsRequired"))
             if (needed == "KHR_draco_mesh_compression" || needed == "EXT_meshopt_compression")
                 throw CookError("La malla está comprimida. Expórtala otra vez sin compresión");
         for (const Json& m : list("materials")) out_.materials.push_back(material(m));
+        readNodes();
         const Json& nodes = list("nodes");
         std::vector<size_t> roots;
         if (const Json& scenes = list("scenes"); !scenes.empty()) {
@@ -72,11 +74,16 @@ public:
             if (shown >= scenes.size()) throw CookError(kDamaged);
             if (scenes[shown].contains("nodes")) roots = scenes[shown].at("nodes").get<std::vector<size_t>>();
         } else {
-            for (size_t i = 0; i < nodes.size(); ++i) roots.push_back(i);
+            for (size_t i = 0; i < nodes.size(); ++i)
+                if (rig_->nodes[i].parent < 0) roots.push_back(i);
         }
-        for (size_t r : roots) visit(r, Eigen::Matrix4d::Identity(), 0);
-        if (out_.positions.empty()) throw CookError("El archivo no tiene ninguna malla");
-        return std::move(out_);
+        places_ = rig_->places(rig_->nodes);
+        visit(std::move(roots));
+        if (rig_->pointCount == 0) throw CookError("El archivo no tiene ninguna malla");
+        readAnimations();
+        out_.positions = rig_->rest();
+        out = std::move(out_);
+        return std::move(rig_);
     }
 
 private:
@@ -118,6 +125,35 @@ private:
         return std::string_view(buffers_[buffer]).substr(first, size);
     }
 
+    /// Bytes de `count` filas de `size` bytes, comprobando que están todas.
+    std::string_view rowsOf(const Json& from, size_t count, size_t size, size_t& stride) const {
+        std::string_view bytes = view(index(from, "bufferView", SIZE_MAX), stride);
+        const size_t offset = index(from, "byteOffset", 0);
+        if (stride == 0) stride = size;
+        if (offset > bytes.size()) throw CookError(kDamaged);
+        bytes.remove_prefix(offset);
+        if (count > 0 && (size > bytes.size() || (count - 1) > (bytes.size() - size) / stride)) throw CookError(kDamaged);
+        return bytes;
+    }
+    static size_t bytesPer(size_t type) {
+        const size_t one = type == 5120 || type == 5121 ? 1 : type == 5122 || type == 5123 ? 2 : type == 5125 || type == 5126 ? 4 : 0;
+        if (one == 0) throw CookError(kDamaged);
+        return one;
+    }
+    static void readRow(std::string_view bytes, size_t type, bool whole, size_t width, double* out) {
+        ByteReader in(bytes);
+        for (size_t k = 0; k < width; ++k) {
+            switch (type) {
+                case 5120: out[k] = in.read<int8_t>() / (whole ? 127. : 1.); break;
+                case 5121: out[k] = in.read<uint8_t>() / (whole ? 255. : 1.); break;
+                case 5122: out[k] = in.read<int16_t>() / (whole ? 32767. : 1.); break;
+                case 5123: out[k] = in.read<uint16_t>() / (whole ? 65535. : 1.); break;
+                case 5125: out[k] = in.read<uint32_t>(); break;
+                default: out[k] = in.read<float>();
+            }
+        }
+    }
+
     /// Valores de un accesor como números normales; `width` por fila.
     std::vector<double> values(size_t i, size_t width) const {
         const Json& accessors = list("accessors");
@@ -125,31 +161,28 @@ private:
         const Json& a = accessors[i];
         const size_t count = index(a, "count", 0), type = index(a, "componentType", 0);
         const std::string shape = a.at("type").get<std::string>();
-        if (shape != (width == 1 ? "SCALAR" : width == 2 ? "VEC2" : width == 3 ? "VEC3" : "VEC4")) throw CookError(kDamaged);
-        if (a.contains("sparse")) throw CookError("El archivo usa datos dispersos, que no se pueden leer");
-        const size_t one = type == 5120 || type == 5121 ? 1 : type == 5122 || type == 5123 ? 2 : type == 5125 || type == 5126 ? 4 : 0;
-        if (one == 0) throw CookError(kDamaged);
-        size_t stride = 0;
-        std::string_view bytes = view(index(a, "bufferView", SIZE_MAX), stride);
-        const size_t offset = index(a, "byteOffset", 0), size = one * width;
-        if (stride == 0) stride = size;
-        if (offset > bytes.size()) throw CookError(kDamaged);
-        bytes.remove_prefix(offset);
-        if (count > 0 && (size > bytes.size() || (count - 1) > (bytes.size() - size) / stride)) throw CookError(kDamaged);
+        const char* wanted = width == 1 ? "SCALAR" : width == 2 ? "VEC2" : width == 3 ? "VEC3" : width == 4 ? "VEC4" : "MAT4";
+        if (shape != wanted || count > kMostCorners) throw CookError(kDamaged);
         const bool whole = a.value("normalized", false);
-        std::vector<double> out;
-        out.reserve(count * width);
-        for (size_t row = 0; row < count; ++row) {
-            ByteReader in(bytes.substr(row * stride, size));
-            for (size_t k = 0; k < width; ++k) {
-                switch (type) {
-                    case 5120: out.push_back(in.read<int8_t>() / (whole ? 127. : 1.)); break;
-                    case 5121: out.push_back(in.read<uint8_t>() / (whole ? 255. : 1.)); break;
-                    case 5122: out.push_back(in.read<int16_t>() / (whole ? 32767. : 1.)); break;
-                    case 5123: out.push_back(in.read<uint16_t>() / (whole ? 65535. : 1.)); break;
-                    case 5125: out.push_back(in.read<uint32_t>()); break;
-                    default: out.push_back(in.read<float>());
-                }
+        const size_t size = bytesPer(type) * width;
+        std::vector<double> out(count * width, 0);
+        if (a.contains("bufferView")) {
+            size_t stride = 0;
+            const std::string_view bytes = rowsOf(a, count, size, stride);
+            for (size_t row = 0; row < count; ++row) readRow(bytes.substr(row * stride, size), type, whole, width, &out[row * width]);
+        }
+        if (const auto it = a.find("sparse"); it != a.end()) {
+            // Solo trae las filas que cambian, con su número.
+            const size_t changed = index(*it, "count", 0);
+            const Json &where = it->at("indices"), &what = it->at("values");
+            const size_t whereType = index(where, "componentType", 0), one = bytesPer(whereType);
+            size_t whereStride = 0, whatStride = 0;
+            const std::string_view rows = rowsOf(where, changed, one, whereStride), bytes = rowsOf(what, changed, size, whatStride);
+            for (size_t k = 0; k < changed; ++k) {
+                double row = 0;
+                readRow(rows.substr(k * whereStride, one), whereType, false, 1, &row);
+                if (!(row >= 0 && row < double(count))) throw CookError(kDamaged);
+                readRow(bytes.substr(k * whatStride, size), type, whole, width, &out[size_t(row) * width]);
             }
         }
         return out;
@@ -209,8 +242,12 @@ private:
             if (it->contains("KHR_materials_emissive_strength")) light *= real(it->at("KHR_materials_emissive_strength"), "emissiveStrength", 1);
             if (it->contains("KHR_materials_transmission")) m.glass = std::clamp(real(it->at("KHR_materials_transmission"), "transmissionFactor", 0), 0.f, 1.f);
         }
+        if (from.value("alphaMode", "OPAQUE") == "OPAQUE") m.texture = textures::addOpaque(m.texture);
         if (from.value("alphaMode", "OPAQUE") == "BLEND" && alpha < 1) m.glass = std::max(m.glass, std::clamp(1 - alpha, 0.f, 1.f));
-        if (from.contains("normalTexture")) warn(options_, "Los mapas de normales no se usan; para dar relieve, pon una imagen de relieve en un nodo «Material»");
+        if (const auto it = from.find("normalTexture"); it != from.end()) {
+            m.normalTexture = image(*it);
+            m.normalAmount = real(*it, "scale", 1);
+        }
         const float most = base.maxCoeff();
         if (light.maxCoeff() > 0) {
             m.emission = light.maxCoeff() / (most > 0.001f ? most : 1);
@@ -220,39 +257,139 @@ private:
         return m;
     }
 
-    void visit(size_t i, const Eigen::Matrix4d& parent, int depth) {
-        const Json& nodes = list("nodes");
-        // Cada objeto cuelga de un solo sitio. Si no, un archivo diminuto podría pedir millones de copias.
-        if (i >= nodes.size() || depth > 100 || !visited_.insert(i).second) throw CookError(kDamaged);
-        const Json& n = nodes[i];
-        Eigen::Matrix4d local = Eigen::Matrix4d::Identity();
-        if (n.contains("matrix")) {
-            for (int k = 0; k < 16; ++k) local(k % 4, k / 4) = n.at("matrix").at(size_t(k)).get<double>();
-        } else {
-            Eigen::Affine3d t = Eigen::Affine3d::Identity();
-            const auto vector = [&](const char* name, Vec3d other) {
-                if (n.contains(name))
-                    for (size_t k = 0; k < 3; ++k) other[Eigen::Index(k)] = n.at(name).at(k).get<double>();
-                return other;
-            };
-            t.translate(vector("translation", Vec3d::Zero()));
-            if (n.contains("rotation")) {
-                const Json& r = n.at("rotation");
-                const Eigen::Quaterniond q(r.at(3).get<double>(), r.at(0).get<double>(), r.at(1).get<double>(), r.at(2).get<double>());
-                if (q.norm() > 1e-9) t.rotate(q.normalized());
+    void readNodes() {
+        const Json& all = list("nodes");
+        rig_->nodes.resize(all.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            const Json& n = all[i];
+            GltfRig::Node& out = rig_->nodes[i];
+            if (n.contains("matrix")) {
+                out.fixed = true;
+                for (int k = 0; k < 16; ++k) out.matrix(k % 4, k / 4) = n.at("matrix").at(size_t(k)).get<double>();
             }
-            t.scale(vector("scale", Vec3d::Ones()));
-            local = t.matrix();
+            const auto vector = [&](const char* name, Vec3d& target) {
+                if (n.contains(name))
+                    for (size_t k = 0; k < 3; ++k) target[Eigen::Index(k)] = n.at(name).at(k).get<double>();
+            };
+            vector("translation", out.move);
+            vector("scale", out.scale);
+            if (n.contains("rotation"))
+                for (size_t k = 0; k < 4; ++k) out.turn.coeffs()[Eigen::Index(k)] = n.at("rotation").at(k).get<double>();
+            if (n.contains("weights")) out.weights = n.at("weights").get<std::vector<double>>();
+            if (!n.contains("children")) continue;
+            // Cada objeto cuelga de un solo sitio. Si no, un archivo diminuto podría pedir millones de copias.
+            for (const size_t child : n.at("children").get<std::vector<size_t>>()) {
+                if (child >= all.size() || rig_->nodes[child].parent >= 0) throw CookError(kDamaged);
+                rig_->nodes[child].parent = int64_t(i);
+                out.children.push_back(child);
+            }
         }
-        const Eigen::Matrix4d world = parent * local;
-        if (n.contains("mesh")) {
-            const Json& meshes = list("meshes");
-            const size_t mesh = index(n, "mesh", 0);
-            if (mesh >= meshes.size()) throw CookError(kDamaged);
-            for (const Json& p : meshes[mesh].at("primitives")) primitive(p, world);
+        rig_->sortNodes();
+        for (const Json& s : list("skins")) {
+            GltfRig::Skin skin;
+            skin.joints = s.at("joints").get<std::vector<size_t>>();
+            for (size_t j : skin.joints)
+                if (j >= all.size()) throw CookError(kDamaged);
+            skin.inverse.assign(skin.joints.size(), Eigen::Matrix4d::Identity());
+            if (s.contains("inverseBindMatrices")) {
+                const auto raw = values(index(s, "inverseBindMatrices", 0), 16);
+                if (raw.size() < 16 * skin.joints.size()) throw CookError(kDamaged);
+                for (size_t k = 0; k < 16 * skin.joints.size(); ++k) skin.inverse[k / 16](Eigen::Index(k % 4), Eigen::Index(k % 16 / 4)) = raw[k];
+            }
+            rig_->skins.push_back(std::move(skin));
         }
-        if (n.contains("children"))
-            for (size_t child : n.at("children").get<std::vector<size_t>>()) visit(child, world, depth + 1);
+    }
+
+    void readAnimations() {
+        for (const Json& a : list("animations")) {
+            std::vector<GltfRig::Channel> channels;
+            Rig::Clip clip{a.value("name", "Animación " + std::to_string(rig_->clips.size() + 1)), 0};
+            const Json& samplers = a.at("samplers");
+            for (const Json& c : a.at("channels")) {
+                using Path = GltfRig::Channel::Path;
+                using Mode = GltfRig::Channel::Mode;
+                const Json& target = c.at("target");
+                const std::string path = target.at("path").get<std::string>();
+                const size_t sampler = index(c, "sampler", SIZE_MAX);
+                if (!target.contains("node")) continue;
+                if (sampler >= samplers.size()) throw CookError(kDamaged);
+                GltfRig::Channel out;
+                out.node = index(target, "node", 0);
+                if (out.node >= rig_->nodes.size()) throw CookError(kDamaged);
+                if (path == "translation") out.path = Path::Move;
+                else if (path == "scale") out.path = Path::Scale;
+                else if (path == "rotation") out.path = Path::Turn;
+                else if (path == "weights") out.path = Path::Weights;
+                else continue;
+                const std::string mode = samplers[sampler].value("interpolation", "LINEAR");
+                out.mode = mode == "STEP" ? Mode::Step : mode == "CUBICSPLINE" ? Mode::Cubic : Mode::Linear;
+                out.times = values(index(samplers[sampler], "input", SIZE_MAX), 1);
+                if (out.times.empty()) continue;
+                out.values = values(index(samplers[sampler], "output", SIZE_MAX), out.path == Path::Weights ? 1 : out.path == Path::Turn ? 4 : 3);
+                const size_t blocks = out.times.size() * (out.mode == Mode::Cubic ? 3 : 1);
+                out.width = out.path == Path::Weights ? out.values.size() / blocks : out.path == Path::Turn ? 4 : 3;
+                if (out.width == 0 || out.values.size() < blocks * out.width) throw CookError(kDamaged);
+                if (std::isfinite(out.times.back())) clip.seconds = std::max(clip.seconds, out.times.back());
+                channels.push_back(std::move(out));
+            }
+            rig_->animations.push_back(std::move(channels));
+            rig_->clips.push_back(std::move(clip));
+        }
+    }
+
+    void visit(std::vector<size_t> roots) {
+        const Json& nodes = list("nodes");
+        const Json& meshes = list("meshes");
+        std::set<size_t> visited;
+        std::reverse(roots.begin(), roots.end());
+        while (!roots.empty()) {
+            const size_t i = roots.back();
+            roots.pop_back();
+            if (i >= nodes.size() || !visited.insert(i).second) throw CookError(kDamaged);
+            if (nodes[i].contains("mesh")) {
+                const size_t mesh = index(nodes[i], "mesh", 0);
+                if (mesh >= meshes.size()) throw CookError(kDamaged);
+                if (rig_->nodes[i].weights.empty() && meshes[mesh].contains("weights")) rig_->nodes[i].weights = meshes[mesh].at("weights").get<std::vector<double>>();
+                const size_t skin = index(nodes[i], "skin", SIZE_MAX);
+                if (skin != SIZE_MAX && (skin >= rig_->skins.size() || rig_->skins[skin].joints.empty())) throw CookError(kDamaged);
+                for (const Json& p : meshes[mesh].at("primitives")) primitive(p, i, skin == SIZE_MAX ? -1 : int64_t(skin));
+            }
+            const auto& children = rig_->nodes[i].children;
+            roots.insert(roots.end(), children.rbegin(), children.rend());
+        }
+    }
+
+    /// Huesos y pesos de cada punto. Los pesos de cada uno suman 1.
+    void readSkin(const Json& attributes, GltfRig::Piece& piece, size_t count) const {
+        std::vector<std::vector<double>> joints, weights;
+        for (int set = 0; set < 4; ++set) {
+            const std::string j = "JOINTS_" + std::to_string(set), w = "WEIGHTS_" + std::to_string(set);
+            if (!attributes.contains(j) || !attributes.contains(w)) break;
+            joints.push_back(values(index(attributes, j.c_str(), 0), 4));
+            weights.push_back(values(index(attributes, w.c_str(), 0), 4));
+            if (joints.back().size() < 4 * count || weights.back().size() < 4 * count) throw CookError(kDamaged);
+        }
+        if (joints.empty()) {
+            piece.skin = -1;
+            return;
+        }
+        const auto bones = double(rig_->skins[size_t(piece.skin)].joints.size());
+        piece.influences = 4 * joints.size();
+        for (size_t i = 0; i < count; ++i) {
+            const size_t first = piece.weights.size();
+            float sum = 0;
+            for (size_t k = 0; k < piece.influences; ++k) {
+                const double j = joints[k / 4][4 * i + k % 4];
+                const auto w = float(weights[k / 4][4 * i + k % 4]);
+                if (w > 0 && !(j < bones)) throw CookError(kDamaged);
+                piece.joints.push_back(w > 0 ? uint32_t(j) : 0);
+                piece.weights.push_back(w > 0 ? w : 0);
+                sum += piece.weights.back();
+            }
+            if (sum > 0)
+                for (size_t k = first; k < piece.weights.size(); ++k) piece.weights[k] /= sum;
+            else piece.weights[first] = 1;
+        }
     }
 
     /// Color de cada punto, en luz.
@@ -281,18 +418,35 @@ private:
         return it->second;
     }
 
-    void primitive(const Json& p, const Eigen::Matrix4d& world) {
+    void primitive(const Json& p, size_t node, int64_t skin) {
         const size_t mode = index(p, "mode", 4);
         if (mode != 0 && mode < 4) return;  // líneas
         const Json& attributes = p.at("attributes");
         if (!attributes.contains("POSITION")) return;
-        const auto positions = values(index(attributes, "POSITION", 0), 3);
-        const size_t count = positions.size() / 3, base = out_.positions.size();
+        const auto points = [&](size_t accessor) {
+            const auto raw = values(accessor, 3);
+            std::vector<Vec3> out(raw.size() / 3);
+            for (size_t i = 0; i < raw.size(); ++i) out[i / 3][Eigen::Index(i % 3)] = float(raw[i]);
+            return out;
+        };
+        GltfRig::Piece piece;
+        piece.node = node;
+        piece.skin = skin;
+        piece.points = points(index(attributes, "POSITION", 0));
+        const size_t count = piece.points.size(), base = piece.base = rig_->pointCount;
         if (base + count > kMostCorners) throw CookError("El archivo tiene demasiados puntos");
-        for (size_t i = 0; i < count; ++i) {
-            const Eigen::Vector4d q = world * Eigen::Vector4d(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2], 1);
-            out_.positions.push_back(q.head<3>().cast<float>());
-        }
+        if (skin >= 0) readSkin(attributes, piece, count);
+        if (const auto it = p.find("targets"); it != p.end())
+            for (const Json& target : *it) {
+                piece.shapes.push_back(target.contains("POSITION") ? points(index(target, "POSITION", 0)) : std::vector<Vec3>(count, Vec3::Zero()));
+                if (piece.shapes.back().size() != count) throw CookError(kDamaged);
+            }
+        // Una escala negativa da la vuelta a las caras.
+        const Eigen::Matrix4d world = piece.skin < 0 || count == 0 ? places_[node]
+            : Eigen::Matrix4d(places_[rig_->skins[size_t(skin)].joints[piece.joints[0]]] * rig_->skins[size_t(skin)].inverse[piece.joints[0]]);
+        const bool mirrored = world.topLeftCorner<3, 3>().determinant() < 0;
+        rig_->pointCount += count;
+        rig_->pieces.push_back(std::move(piece));
         if (mode == 0) return;
         std::vector<double> uvs, order;
         if (attributes.contains("TEXCOORD_0")) uvs = values(index(attributes, "TEXCOORD_0", 0), 2);
@@ -303,8 +457,6 @@ private:
         const std::vector<Vec3> tints = attributes.contains("COLOR_0") ? colors(index(attributes, "COLOR_0", 0)) : std::vector<Vec3>{};
         const size_t given = index(p, "material", SIZE_MAX);
         const int32_t material = given < list("materials").size() ? int32_t(given) : -1;
-        // Una escala negativa da la vuelta a las caras.
-        const bool mirrored = world.topLeftCorner<3, 3>().determinant() < 0;
         const auto face = [&](size_t a, size_t b, size_t c) {
             if (mirrored) std::swap(b, c);
             for (size_t k : {a, b, c}) {
@@ -336,14 +488,15 @@ private:
     const ImportOptions& options_;
     std::vector<std::string> buffers_;
     std::map<size_t, int32_t> images_;
-    std::set<size_t> visited_;
+    std::unique_ptr<GltfRig> rig_ = std::make_unique<GltfRig>();
+    std::vector<Eigen::Matrix4d> places_;  ///< De cada objeto, sin animar.
     std::map<std::tuple<int32_t, float, float, float>, int32_t> tinted_;
     Parts out_;
 };
 
 }  // namespace
 
-Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options) {
+std::unique_ptr<Rig> gltfRig(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options, Parts& parts) {
     std::string_view text = bytes, chunk;
     uint32_t magic = 0;
     if (bytes.size() >= 4) std::memcpy(&magic, bytes.data(), 4);
@@ -362,10 +515,16 @@ Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const 
     }
     try {
         const Json doc = Json::parse(text);
-        return GltfReader(doc, chunk, path.parent_path(), options).read();
+        return GltfReader(doc, chunk, path.parent_path(), options).read(parts);
     } catch (const Json::exception&) {
         throw CookError(kDamaged);
     }
+}
+
+Parts readGltf(std::string_view bytes, const std::filesystem::path& path, const ImportOptions& options) {
+    Parts parts;
+    gltfRig(bytes, path, options, parts);
+    return parts;
 }
 
 std::string writeGlb(const Geometry& g) {
@@ -420,7 +579,7 @@ std::string writeGlb(const Geometry& g) {
         std::vector<Material> kept;
         std::vector<int32_t> to;
         for (Material m : palette.materials) {
-            const bool simple = !m.texture && !m.roughTexture && !m.bumpTexture && m.emission <= 0;
+            const bool simple = !m.usesImages() && m.emission <= 0;
             tint.push_back(simple ? Vec3(toLinear(m.color).cwiseMin(1.f)) : Vec3(Vec3::Ones()));
             if (simple) m.color = Vec3::Ones();
             const auto next = int32_t(kept.size());
@@ -445,6 +604,10 @@ std::string writeGlb(const Geometry& g) {
         if (m.texture) p["baseColorTexture"] = image(m.texture);
         if (m.roughTexture) p["metallicRoughnessTexture"] = image(m.roughTexture, true);
         Json out = {{"pbrMetallicRoughness", std::move(p)}, {"doubleSided", true}};
+        if (m.normalTexture) {
+            out["normalTexture"] = image(m.normalTexture);
+            out["normalTexture"]["scale"] = m.normalAmount;
+        }
         if (m.emission > 0) {
             out["emissiveFactor"] = color(c);
             if (m.emission != 1) extension(out, "KHR_materials_emissive_strength", {{"emissiveStrength", m.emission}});
@@ -489,7 +652,7 @@ std::string writeGlb(const Geometry& g) {
             std::vector<uint32_t> order;
             std::unordered_map<Corner, uint32_t, CornerHash> known;
             const Material& m = palette.materials[size_t(material)];
-            const bool mapped = m.texture || m.roughTexture;
+            const bool mapped = m.texture || m.roughTexture || m.normalTexture;
             Bounds box;
             for (size_t t : tris)
                 for (int k = 0; k < 3; ++k) {

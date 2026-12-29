@@ -2,11 +2,13 @@
 
 #include "dialogs.h"
 #include "ff/files.h"
+#include "ff/look.h"
 #include "ff/project_io.h"
 #include "ff/script.h"
 #include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
+#include "studio_panel.h"
 #include "timeline_bar.h"
 #include "trust.h"
 #include "viewport.h"
@@ -26,6 +28,8 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -64,6 +68,7 @@ MainWindow::MainWindow() {
     nodeView_ = new NodeView(editor_, *scene_);
     properties_ = new PropertiesPanel(editor_);
     viewport_ = new Viewport;
+    viewport_->setPaint(&paint_);
     pictureView_ = new PictureView;
     views_ = new QStackedWidget;
     views_->addWidget(viewport_);
@@ -83,7 +88,18 @@ MainWindow::MainWindow() {
     leftLayout->addWidget(views_, 1);
     leftLayout->addWidget(timeline_);
     main->addWidget(left);
-    main->addWidget(lower);
+    studio_ = new StudioPanel(editor_);
+    studio_->frame = [this] { return timeline_->frame(); };
+    studio_->chosen = [this] {
+        const auto ids = scene_->selectedNodes();
+        return ids.size() == 1 ? ids[0] : kNoNode;
+    };
+    side_ = new QTabWidget;
+    side_->setDocumentMode(true);
+    side_->tabBar()->setDrawBase(false);
+    side_->addTab(lower, tr("Nodos"));
+    side_->addTab(studio_, tr("Estudio"));
+    main->addWidget(side_);
     main->setStretchFactor(0, 1);
     main->setSizes({920, 480});
     main->setChildrenCollapsible(false);
@@ -117,17 +133,41 @@ MainWindow::MainWindow() {
         updateTitle();
         timeline_->setTimeline(editor_.graph().timeline());
         showKeys();
+        showHandles();
         requestCook(std::exchange(cookNext_, false));
     });
     connect(&editor_, &Editor::failed, this, [this](const QString& m) { showProblem(tr("No se puede hacer el cambio"), m); });
     connect(scene_, &NodeScene::currentChanged, this, [this](int node) {
+        paint_.setNode(node);
         properties_->setNode(node);
         showReport();
         showKeys();
+        showHandles();
+        requestCook();  // la máscara solo se enseña mientras se pinta
     });
+    connect(pictureView_, &PictureView::handleMoved, this, &MainWindow::moveHandle);
+    connect(pictureView_, &PictureView::handleReleased, this, [this] { editor_.endStep(); });
+    connect(pictureView_, &PictureView::handleAdded, this, [this](QPointF p) {
+        editRoto(tr("Añadir un punto"), [&](Roto& r, int frame, bool animated) { r.insert(frame, animated, Vec2(float(p.x()), float(p.y()))); });
+    });
+    connect(pictureView_, &PictureView::handleRemoved, this, [this](int i) {
+        editRoto(tr("Quitar un punto"), [&](Roto& r, int, bool) { r.remove(size_t(i)); });
+    });
+    connect(studio_, &StudioPanel::filmReady, this, [this](const Graph& film) {
+        if (!confirmDiscard()) return;
+        editor_.reset(film, {});
+        through_->setChecked(true);
+    });
+    connect(studio_, &StudioPanel::frameWanted, this, [this](int frame) {
+        timeline_->setPlaying(false);
+        timeline_->setFrame(frame);
+        through_->setChecked(true);
+    });
+    connect(studio_, &StudioPanel::sceneChanged, this, [this] { frameNext_ = true; });
     timeline_->waiting = [this] { return cooking_.busy(); };
     connect(timeline_, &TimelineBar::frameChanged, this, [this](int frame) {
         properties_->setFrame(frame);
+        showHandles();
         requestCook();
     });
     connect(timeline_, &TimelineBar::timelineEdited, this, [this](const Timeline& t) {
@@ -151,6 +191,8 @@ MainWindow::MainWindow() {
     resize(1400, 900);
     newProject();
 }
+
+void MainWindow::showStudio(bool on) { side_->setCurrentIndex(on ? 1 : 0); }
 
 MainWindow::~MainWindow() {
     // Un campo de texto aplica lo escrito al perder el foco, y para eso el
@@ -237,9 +279,13 @@ void MainWindow::buildMenus() {
     QMenu* view = menuBar()->addMenu(tr("&Ver"));
     add(view, tr("&Encuadrar el objeto"), QKeySequence(Qt::CTRL | Qt::Key_F), [this] {
         if (views_->currentWidget() == pictureView_) pictureView_->fit();
-        else viewport_->frame();
+        else through_->setChecked(false), viewport_->frame();
     });
     add(view, tr("Encuadrar los &nodos"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { nodeView_->frameAll(); });
+    through_ = add(view, tr("Ver por la &cámara de la escena"), QKeySequence(Qt::Key_F6), [] {});
+    through_->setCheckable(true);
+    connect(through_, &QAction::toggled, viewport_, &Viewport::lookThrough);
+    connect(viewport_, &Viewport::leftCamera, through_, [this] { through_->setChecked(false); });
     view->addSeparator();
     const auto toggle = [&](const QString& label, const QKeySequence& key, bool on, auto fn) {
         add(view, label, key, fn)->setCheckable(true);
@@ -256,7 +302,9 @@ void MainWindow::buildMenus() {
     add(help, tr("&Controles"), QKeySequence(Qt::Key_F1), [this] {
         QMessageBox::information(this, tr("Controles"), tr(
             "<b>Vista 3D</b><br>Girar: arrastrar · Desplazar: botón central o Mayús + arrastrar<br>"
-            "Acercar: rueda · Encuadrar: F<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
+            "Acercar: rueda · Encuadrar: F<br>"
+            "Con un nodo «Pintar» seleccionado: arrastrar pinta, con Ctrl borra, y [ y ] cambian el tamaño. Desde el fondo o con Alt se gira la vista<br><br><b>Imagen</b><br>Mover: arrastrar · Acercar: rueda · Verla entera: Ctrl + F<br>"
+            "Puntos de «Recorte a mano» y «Seguir un punto»: arrastrarlos<br>Añadir o quitar un punto del recorte: doble clic<br><br><b>Nodos</b><br>Añadir: Tab o botón derecho<br>"
             "Conectar: arrastrar de un círculo a otro<br>Desconectar: soltar el cable en el vacío<br>"
             "Mostrar en la vista 3D: el ojo del nodo, doble clic o V<br>"
             "Desplazar: botón central · Acercar: rueda · Encuadrar: F"));
@@ -264,7 +312,7 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::requestCook(bool force) {
-    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, timeline_->frame(), force);
+    cooking_.request(editor_.graph(), editor_.graph().displayNode(), editor_.folder(), color_, timeline_->frame(), force, paint_.hiddenAttribute());
 }
 
 void MainWindow::showKeys() {
@@ -275,6 +323,66 @@ void MainWindow::showKeys() {
     timeline_->setKeys(std::move(frames));
 }
 
+void MainWindow::showHandles() {
+    PictureHandles handles;
+    const Node* node = editor_.graph().find(scene_->currentNode());
+    if (node && node->type == "image_roto") {
+        try {
+            const Roto roto = Roto::parse(std::get<std::string>(node->params.at("shape")));
+            const auto points = std::get<bool>(node->params.at("animate")) ? roto.at(timeline_->frame()) : roto.keys().front().points;
+            for (const Vec2& p : points) handles.points.emplace_back(p.x(), p.y());
+            for (const Vec2& p : rotoOutline(points, std::get<bool>(node->params.at("smooth")))) handles.outline.emplace_back(p.x(), p.y());
+            handles.editable = true;
+        } catch (const CookError&) {
+            // El propio nodo explica qué está mal escrito.
+        }
+    } else if (node && node->type == "image_track" && timeline_->frame() == 1) {
+        // Lo que se sigue se elige en el primer fotograma.
+        const auto add = [&](const char* name) {
+            const Vec3 p = std::get<Vec3>(node->params.at(name));
+            handles.points.emplace_back(p.x(), p.y());
+        };
+        add("point");
+        if (std::get<bool>(node->params.at("two"))) add("point2");
+    }
+    pictureView_->setHandles(std::move(handles));
+}
+
+void MainWindow::editRoto(const QString& label, const std::function<void(Roto&, int, bool)>& fn, const std::string& mergeKey) {
+    const NodeId id = scene_->currentNode();
+    const Node* node = editor_.graph().find(id);
+    if (!node || node->type != "image_roto") return;
+    try {
+        Roto roto = Roto::parse(std::get<std::string>(node->params.at("shape")));
+        fn(roto, timeline_->frame(), std::get<bool>(node->params.at("animate")));
+        editor_.edit(label, [&](Graph& g) { g.setParam(id, "shape", roto.text()); }, mergeKey);
+    } catch (const CookError&) {
+        return;  // mientras se dibujaba, el texto ha dejado de entenderse
+    }
+}
+
+void MainWindow::moveHandle(int index, QPointF point) {
+    const NodeId id = scene_->currentNode();
+    const Node* node = editor_.graph().find(id);
+    if (!node) return;
+    const std::string key = std::to_string(id) + ".handle" + std::to_string(index) + "@" + std::to_string(timeline_->frame());
+    if (node->type == "image_roto") {
+        editRoto(tr("Mover un punto"), [&](Roto& r, int frame, bool animated) {
+            auto points = animated ? r.at(frame) : r.keys().front().points;
+            if (size_t(index) >= points.size()) return;
+            points[size_t(index)] = Vec2(float(point.x()), float(point.y()));
+            r.set(frame, animated, std::move(points));
+        }, key);
+    } else if (node->type == "image_track") {
+        const char* name = index == 0 ? "point" : "point2";
+        const Vec3 place(float(std::clamp(point.x(), -0.5, 0.5)), float(std::clamp(point.y(), -0.5, 0.5)), 0);
+        editor_.edit(tr("Mover un punto"), [&](Graph& g) {
+            if (g.find(id)->keys.contains(name)) g.setKey(id, name, timeline_->frame(), place);
+            else g.setParam(id, name, place);
+        }, key);
+    }
+}
+
 void MainWindow::onCooked(const CookOutput& output) {
     if (busyLabel_->isVisible()) showBusy();
     scene_->setReports(output.result.reports);
@@ -283,11 +391,13 @@ void MainWindow::onCooked(const CookOutput& output) {
         views_->setCurrentWidget(pictureView_);
     } else {
         viewport_->setMesh(output.mesh);
+        if (output.mesh) viewport_->setSceneCamera(OrbitCamera::of(SceneSettings::of(*output.result.geometry)));
         // Mientras se corrige un error se sigue en la misma vista.
         if (output.mesh || output.node == kNoNode) views_->setCurrentWidget(viewport_);
         else pictureView_->clear();
     }
     geometry_ = output.mesh ? output.result.geometry : nullptr;
+    paint_.setGeometry(geometry_);
     timeline_->setSimulated(output.result.simulatedTo);
     // Un resultado que ya no es el último puede ser del proyecto anterior.
     if (frameNext_ && !cooking_.busy() && output.mesh && output.mesh->bounds.valid()) {
@@ -384,6 +494,9 @@ bool MainWindow::openFile(const std::filesystem::path& path, bool trusted) {
     project.graph.allowScripts(trusted);
     editor_.reset(std::move(project.graph), std::filesystem::absolute(path));
     scene_->select({editor_.graph().displayNode()});
+    // Una película se ve por sus cámaras.
+    const auto& nodes = editor_.graph().nodes();
+    through_->setChecked(std::any_of(nodes.begin(), nodes.end(), [](const auto& n) { return n.second.type == "film"; }));
     nodeView_->frameAll();
     if (!project.warnings.empty()) {
         QStringList lines;

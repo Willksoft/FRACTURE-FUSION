@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
     if (const QString extra = qEnvironmentVariable("FF_EXTENSIONS"); !extra.isEmpty())
         for (auto& p : ff::loadExtensions(ff::fromUtf8(extra.toStdString()))) problems.push_back(std::move(p));
     ff::MainWindow window;
+    window.showStudio(app.arguments().size() < 2);
     window.show();
     window.showExtensionProblems(problems);
     if (app.arguments().size() > 1) window.openFile(ff::fromUtf8(app.arguments().at(1).toStdString()));

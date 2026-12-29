@@ -131,9 +131,21 @@ struct Cooker::Run {
         info.key = keyOf(node, type, context(node.params, {}, 1), inputKeys);
     }
 
+    /// Fotograma en el que hace falta cada entrada, o 0 si no hace falta.
+    std::vector<int> inputFrames(const Node& node, int frame) const {
+        const NodeType& type = graph.typeOf(node);
+        if (!type.spans) return std::vector<int>(node.inputs.size(), frame);
+        std::vector<int> frames(node.inputs.size(), 0);
+        for (const InputSpan& s : type.spans(context(node.params, {}, frame), node.inputs.size()))
+            if (s.input < frames.size() && frame >= s.start && frame < s.start + s.length) frames[s.input] = std::max(1, s.first + frame - s.start);
+        return frames;
+    }
+
     std::vector<GeometryPtr> inputsAt(const Node& node, int frame) {
         std::vector<GeometryPtr> inputs;
-        for (NodeId input : node.inputs) inputs.push_back(input == kNoNode ? nullptr : evaluate(input, frame));
+        const auto frames = inputFrames(node, frame);
+        for (size_t i = 0; i < node.inputs.size(); ++i)
+            inputs.push_back(node.inputs[i] == kNoNode || frames[i] == 0 ? nullptr : evaluate(node.inputs[i], frames[i]));
         return inputs;
     }
 
@@ -168,7 +180,8 @@ struct Cooker::Run {
                 SimEntry& sim = simulate(node, type, info.key, frame);
                 CookContext c = context(params, std::move(inputs), frame);
                 geometry = std::make_shared<const Geometry>(sim.simulation->result(c));
-                warnings = sim.warnings;
+                if (!sim.warnings.empty()) c.warn(sim.warnings);
+                warnings = c.warnings();
             } else {
                 CookContext c = context(params, std::move(inputs), frame);
                 geometry = std::make_shared<const Geometry>(type.cook(c));
@@ -227,7 +240,26 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
     frame = std::max(frame, 1);
     Run run{*this, graph, baseDir, stop, result, {}};
     std::set<NodeId> failed;
-    for (NodeId id : graph.upstream(target)) {
+    const auto order = graph.upstream(target);
+    // De atrás hacia delante: qué nodos hacen falta y en qué fotograma.
+    std::map<NodeId, int> wanted{{target, frame}};
+    std::map<NodeId, std::vector<int>> asked;
+    std::map<NodeId, std::string> problems;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const auto want = wanted.find(*it);
+        if (want == wanted.end()) continue;
+        const Node& node = *graph.find(*it);
+        auto& frames = asked[*it];
+        try {
+            frames = run.inputFrames(node, want->second);
+        } catch (const std::exception& e) {
+            frames.assign(node.inputs.size(), 0);
+            problems[*it] = e.what();
+        }
+        for (size_t i = 0; i < frames.size(); ++i)
+            if (node.inputs[i] != kNoNode && frames[i] > 0) wanted.try_emplace(node.inputs[i], frames[i]);
+    }
+    for (NodeId id : order) {
         const Node& node = *graph.find(id);
         NodeReport& report = result.reports[id];
         const auto fail = [&](std::string message) {
@@ -237,7 +269,19 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
         };
         try {
             run.prepare(id);
-            if (std::any_of(node.inputs.begin(), node.inputs.end(), [&](NodeId n) { return failed.contains(n); })) {
+            const auto want = wanted.find(id);
+            if (want == wanted.end()) continue;  // es de otro plano
+            if (const auto problem = problems.find(id); problem != problems.end()) {
+                fail(problem->second);
+                continue;
+            }
+            const auto& frames = asked[id];
+            const auto blocked = [&] {
+                for (size_t i = 0; i < node.inputs.size(); ++i)
+                    if (frames[i] > 0 && failed.contains(node.inputs[i])) return true;
+                return false;
+            };
+            if (blocked()) {
                 report.state = NodeReport::State::Blocked;
                 report.message = "Falla un nodo anterior";
                 failed.insert(id);
@@ -247,14 +291,14 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
                 fail(std::move(missing));
                 continue;
             }
-            const auto geometry = run.evaluate(id, frame);
+            const auto geometry = run.evaluate(id, want->second);
             report.points = geometry->pointCount();
             report.prims = geometry->primCount();
             if (geometry->picture) {
                 report.width = geometry->picture->width;
                 report.height = geometry->picture->height;
             }
-            if (auto& w = run.infos[id].warnings[run.infos[id].timed ? frame : 0]; !w.empty()) {
+            if (auto& w = run.infos[id].warnings[run.infos[id].timed ? want->second : 0]; !w.empty()) {
                 report.state = NodeReport::State::Warning;
                 report.message = w;
             }
@@ -282,6 +326,52 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
         }
     trimSimulations();
     return result;
+}
+
+uint64_t Cooker::recipe(const Graph& graph, NodeId target, const std::filesystem::path& baseDir, int frame) {
+    const auto context = [&](const ParamMap& params, int at) { return CookContext(params, {}, baseDir, {}, {at, graph.timeline().fps}, graph.scriptsAllowed()); };
+    std::map<NodeId, uint64_t> whole;
+    // Lo que hay antes de una simulación cuenta entero: depende de todos los fotogramas anteriores.
+    const auto wholeOf = [&](NodeId target) {
+        for (NodeId id : graph.upstream(target))
+            if (!whole.contains(id)) {
+                const Node& node = *graph.find(id);
+                whole[id] = keyOf(node, graph.typeOf(node), context(node.params, 1), whole);
+            }
+        return whole.at(target);
+    };
+    std::map<std::pair<NodeId, int>, uint64_t> known;
+    const auto of = [&](const auto& self, NodeId id, int at) -> uint64_t {
+        if (const auto it = known.find({id, at}); it != known.end()) return it->second;
+        const Node& node = *graph.find(id);
+        const NodeType& type = graph.typeOf(node);
+        Hasher h;
+        if (type.simulate) {
+            h.add(wholeOf(id));
+            h.add(uint64_t(at));
+            h.add(uint64_t(graph.timeline().fps));
+            return known[{id, at}] = h.value();
+        }
+        const ParamMap params = paramsAt(node, at);
+        const CookContext c = context(params, at);
+        h.add(std::string_view(node.type));
+        for (const auto& [name, value] : params) {
+            h.add(std::string_view(name));
+            addValue(h, value);
+        }
+        if (type.externalKey) h.add(type.externalKey(c));
+        if (type.spans || (type.usesTime && type.usesTime(node.params))) {
+            h.add(uint64_t(at));
+            h.add(uint64_t(graph.timeline().fps));
+        }
+        std::vector<int> frames(node.inputs.size(), type.spans ? 0 : at);
+        if (type.spans)
+            for (const InputSpan& s : type.spans(c, node.inputs.size()))
+                if (s.input < frames.size() && at >= s.start && at < s.start + s.length) frames[s.input] = std::max(1, s.first + at - s.start);
+        for (size_t i = 0; i < frames.size(); ++i) h.add(node.inputs[i] == kNoNode || frames[i] == 0 ? uint64_t(0) : self(self, node.inputs[i], frames[i]));
+        return known[{id, at}] = h.value();
+    };
+    return of(of, target, std::max(frame, 1));
 }
 
 }  // namespace ff

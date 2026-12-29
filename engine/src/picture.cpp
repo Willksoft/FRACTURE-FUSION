@@ -1,5 +1,6 @@
 #include "ff/picture.h"
 
+#include "exr.h"
 #include "ff/files.h"
 #include "ff/mesh_io.h"
 
@@ -56,8 +57,15 @@ Image Picture::image() const {
     return out;
 }
 
+Image Picture::opaque() const {
+    Picture solid(width, height);
+    for (size_t i = 0; i < color.size(); ++i) solid.color[i] << color[i].head<3>(), 1.f;
+    return solid.image();
+}
+
 Picture loadPicture(const std::filesystem::path& path) {
     const std::string bytes = readFile(path);
+    if (bytes.starts_with("\x76\x2f\x31\x01")) return decodeExr(bytes, toUtf8(path));
     const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
     if (bytes.size() > size_t(std::numeric_limits<int>::max()) || !stbi_is_hdr_from_memory(data, int(bytes.size())))
         return Picture(decodeImage(bytes, toUtf8(path)));
@@ -80,24 +88,17 @@ void savePicture(const Picture& p, const std::filesystem::path& path) {
     if (p.color.empty()) throw std::runtime_error("La imagen está vacía");
     if (kind == ".png") encoded = encodePng(p.image());
     else if (kind == ".jpg" || kind == ".jpeg") {
-        Picture opaque = p;
-        for (Vec4& c : opaque.color) c.w() = 1;
-        const Image im = opaque.image();
-        if (!stbi_write_jpg_to_func(append, &encoded, im.width, im.height, 4, im.rgba.data(), 92)) encoded.clear();
+        encoded = encodeJpg(p.opaque(), 92);
     } else if (kind == ".hdr") {
         std::vector<float> rgb;
         rgb.reserve(p.color.size() * 3);
         for (const Vec4& c : p.color)
             for (int k = 0; k < 3; ++k) rgb.push_back(std::max(c[k], 0.f));
         if (!stbi_write_hdr_to_func(append, &encoded, p.width, p.height, 3, rgb.data())) encoded.clear();
-    } else throw std::runtime_error("Las imágenes se guardan en PNG, JPG o HDR: elige una de esas extensiones");
+    } else if (kind == ".exr") encoded = encodeExr(p);
+    else throw std::runtime_error("Las imágenes se guardan en PNG, JPG, HDR o EXR: elige una de esas extensiones");
     if (encoded.empty()) throw std::runtime_error("No se ha podido codificar la imagen");
     writeFileSafely(path, encoded);
-}
-
-void saveResult(const Geometry& result, const std::filesystem::path& path) {
-    if (result.picture) savePicture(*result.picture, path);
-    else saveMesh(result, path);
 }
 
 }  // namespace ff

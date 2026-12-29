@@ -1,0 +1,5 @@
+onnxruntime_c_api.h: cabecera de la API en C de ONNX Runtime 1.17.1, sin cambios.
+Origen: https://github.com/microsoft/onnxruntime (include/onnxruntime/core/session)
+Licencia: MIT, (c) Microsoft Corporation. El texto está en LICENSE.
+
+La biblioteca no va aquí: se descarga junto con la voz, y solo si la persona lo pide.

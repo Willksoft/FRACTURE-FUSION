@@ -1,5 +1,7 @@
 #include "ff/render/camera.h"
 
+#include "ff/look.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -13,10 +15,26 @@ struct Axes {
 Axes axesOf(const OrbitCamera& c) {
     const Vec3 forward(-std::sin(c.yaw) * std::cos(c.pitch), -std::sin(c.pitch), -std::cos(c.yaw) * std::cos(c.pitch));
     const Vec3 right(std::cos(c.yaw), 0, -std::sin(c.yaw));
-    return {forward, right, right.cross(forward)};
+    const Vec3 up = right.cross(forward);
+    const float a = std::cos(c.roll), b = std::sin(c.roll);
+    return {forward, right * a - up * b, right * b + up * a};
 }
 
 }  // namespace
+
+std::optional<OrbitCamera> OrbitCamera::of(const SceneSettings& scene) {
+    const Vec3 way = scene.target - scene.camera;
+    if (!scene.hasCamera || !(way.norm() > 1e-4f)) return std::nullopt;
+    OrbitCamera c;
+    c.target = scene.target;
+    c.distance = way.norm();
+    const Vec3 forward = way / c.distance;
+    c.pitch = std::asin(std::clamp(-forward.y(), -1.f, 1.f));
+    c.yaw = std::atan2(-forward.x(), -forward.z());
+    c.fov = scene.fov * float(kPi) / 180;
+    c.roll = scene.roll * float(kPi) / 180;
+    return c;
+}
 
 void OrbitCamera::orbit(float dYaw, float dPitch) {
     yaw = std::remainder(yaw + dYaw, float(2 * kPi));

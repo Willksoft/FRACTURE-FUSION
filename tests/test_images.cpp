@@ -3,6 +3,7 @@
 #include "ff/files.h"
 #include "ff/mesh_io.h"
 #include "ff/picture.h"
+#include "ff/sequence.h"
 
 #include <chrono>
 #include <thread>
@@ -85,6 +86,49 @@ TEST_CASE("Una imagen se guarda y se vuelve a leer igual") {
     CHECK_THROWS(savePicture(p, dir.path / "a.gif"));
     CHECK_THROWS(Picture(0, 5));
     CHECK_THROWS(Picture(100000, 100000));
+}
+
+TEST_CASE("EXR conserva la luz, la transparencia, la distancia y las normales") {
+    TempDir dir;
+    for (const int side : {5, 40}) {
+        Picture p(side, side + 3);
+        p.depth.assign(p.color.size(), std::numeric_limits<float>::infinity());
+        p.normal.assign(p.color.size(), Vec3::Zero());
+        for (size_t i = 0; i < p.color.size(); ++i) p.color[i] = Vec4(float(i) / 8, 0.25f, 0, 0.5f);
+        p.color[7] = Vec4(300, 0.125f, 2, 1);
+        p.depth[7] = 12.345f;
+        p.normal[7] = Vec3(0, -1, 0.5f);
+        savePicture(p, dir.path / "a.exr");
+        const Picture q = loadPicture(dir.path / "a.exr");
+        REQUIRE(q.width == p.width);
+        REQUIRE(q.height == p.height);
+        for (size_t i = 0; i < p.color.size(); ++i) CHECK((q.color[i] - p.color[i]).norm() <= 1e-3f * p.color[i].norm());
+        REQUIRE(q.depth.size() == p.depth.size());
+        CHECK(q.depth[7] == 12.345f);
+        CHECK(std::isinf(q.depth[8]));
+        REQUIRE(q.normal.size() == p.normal.size());
+        CHECK(q.normal[7] == p.normal[7]);
+    }
+    CHECK(loadImage(dir.path / "a.exr").rgba[7 * 4 + 3] == 255);  // sirve también de textura
+    // Sin capas de más si la imagen no las tiene.
+    savePicture(flat(20, 20, Vec4(1, 1, 1, 1)), dir.path / "b.exr");
+    CHECK(loadPicture(dir.path / "b.exr").depth.empty());
+
+    // Un archivo dañado da un error, no un fallo.
+    const std::string good = readFile(dir.path / "a.exr");
+    uint32_t random = 7;
+    for (int i = 0; i < 400; ++i) {
+        std::string bad = i % 4 ? good : good.substr(0, good.size() * size_t(i) / 400);
+        for (int k = 0; k < 3 && i % 4 && !bad.empty(); ++k) {
+            random = random * 1664525 + 1013904223;
+            bad[(random >> 8) % (k ? bad.size() : std::min<size_t>(bad.size(), 400))] = char(random >> 3);
+        }
+        dir.write("mal.exr", bad);
+        try {
+            loadPicture(dir.path / "mal.exr");
+        } catch (const std::runtime_error&) {
+        }
+    }
 }
 
 TEST_CASE("Exportar guarda una malla o una imagen, según lo que haya") {
