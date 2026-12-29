@@ -26,7 +26,7 @@ add_test(NAME render COMMAND ff_render_tests)
 
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DCLI=$<TARGET_FILE:ffusion-cli> -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples
-  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)
+  -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/datos -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli -P ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake)
 
 find_package(Python3 3.8 COMPONENTS Interpreter)
 if(Python3_FOUND)

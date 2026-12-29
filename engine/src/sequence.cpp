@@ -18,6 +18,7 @@ struct SequenceWriter::Parts {
     std::filesystem::path path;
     std::string kind;
     int first, last, fps;
+    Sound sound;
     std::filesystem::path scratch;  ///< AVI del que saldrá el MP4.
     std::optional<VideoWriter> video;
     std::unique_ptr<formats::UsdWriter> usd;
@@ -32,7 +33,7 @@ std::string extensionOf(const std::filesystem::path& path) {
     return e;
 }
 
-SequenceWriter::SequenceWriter(std::filesystem::path path, int first, int last, int fps) : parts_(new Parts{std::move(path), {}, first, last, fps, {}, {}, {}, {}}) {
+SequenceWriter::SequenceWriter(std::filesystem::path path, int first, int last, int fps) : parts_(new Parts{std::move(path), {}, first, last, fps, {}, {}, {}, {}, {}}) {
     parts_->kind = extensionOf(parts_->path);
     if (parts_->kind != "mp4") return;
     // Mejor saberlo antes de calcular la animación.
@@ -50,6 +51,11 @@ bool SequenceWriter::oneFile() const { return parts_->kind == "avi" || parts_->k
 
 std::filesystem::path SequenceWriter::file(int frame) const {
     return oneFile() || parts_->last <= parts_->first ? parts_->path : numberedFile(parts_->path, frame);
+}
+
+void SequenceWriter::sound(Sound sound) {
+    if (parts_->video) throw std::logic_error("El sonido se da antes que las imágenes");
+    parts_->sound = std::move(sound);
 }
 
 void SequenceWriter::add(const Geometry& result, int frame) {
@@ -71,7 +77,7 @@ void SequenceWriter::add(const Geometry& result, int frame) {
 void SequenceWriter::add(const Image& image, int frame) {
     Parts& p = *parts_;
     if (p.kind == "avi" || p.kind == "mp4") {
-        if (!p.video) p.video.emplace(p.kind == "mp4" ? p.scratch : p.path, image.width, image.height, p.fps);
+        if (!p.video) p.video.emplace(p.kind == "mp4" ? p.scratch : p.path, image.width, image.height, p.fps, std::move(p.sound));
         p.video->add(image);
     } else if (p.kind == "png" || p.kind.empty()) savePng(image, file(frame));
     else savePicture(Picture(image), file(frame));

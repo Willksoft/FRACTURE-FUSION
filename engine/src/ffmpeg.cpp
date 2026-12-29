@@ -121,7 +121,7 @@ void saveMp4(const std::filesystem::path& avi, const std::filesystem::path& mp4)
                               {"h264_mf", "-b:v", "12M"}, {"mpeg4", "-q:v", "2"}}) {
         std::vector<std::string> arguments{"-protocol_whitelist", "file", "-i", plain(avi), "-vf", "scale=trunc((iw+1)/2)*2:trunc((ih+1)/2)*2:out_range=tv", "-c:v"};
         arguments.insert(arguments.end(), codec.begin(), codec.end());
-        for (const char* a : {"-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"}) arguments.emplace_back(a);
+        for (const char* a : {"-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"}) arguments.emplace_back(a);
         arguments.push_back(plain(part.path));
         if (run(arguments, {}) && !part.empty()) return part.moveTo(mp4);
     }

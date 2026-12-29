@@ -8,6 +8,7 @@ namespace ff {
 
 class Geometry;
 struct Image;
+struct Sound;
 
 /// Guarda una animación fotograma a fotograma. En USDA, ABC, AVI y MP4 va toda en un
 /// archivo; en los demás formatos, cada fotograma en el suyo, con su número.
@@ -17,6 +18,10 @@ public:
     SequenceWriter(std::filesystem::path path, int first, int last, int fps);
     /// Sin finish(), los archivos únicos no se guardan.
     ~SequenceWriter();
+
+    /// Lo que se oye, desde el primer fotograma. Va antes que las imágenes. Solo lo
+    /// guardan AVI y MP4; en los demás formatos no hace nada.
+    void sound(Sound sound);
 
     /// Lo que entrega un nodo: su imagen, si la tiene, o su geometría. Los
     /// fotogramas van en orden. Lanza std::runtime_error.

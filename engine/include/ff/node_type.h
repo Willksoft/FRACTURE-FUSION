@@ -33,6 +33,7 @@ struct ParamSpec {
     bool inView = false; ///< Texto que se rellena dibujando en la vista. No se enseña.
     bool volume = false;  ///< En los archivos: es humo.
     bool image = false;  ///< En los archivos: es una imagen y no una malla.
+    bool sound = false;  ///< En los archivos: es un sonido.
 
     static ParamSpec boolean(std::string name, std::string label, bool value);
     static ParamSpec integer(std::string name, std::string label, int value, int softMin, int softMax);
@@ -46,6 +47,7 @@ struct ParamSpec {
     static ParamSpec drawn(std::string name, std::string label);
     static ParamSpec file(std::string name, std::string label, ParamType openOrSave);
     static ParamSpec imageFile(std::string name, std::string label);
+    static ParamSpec soundFile(std::string name, std::string label);
 
     ParamSpec&& limits(double min, double max) &&;
     ParamSpec&& tip(std::string text) &&;
@@ -155,14 +157,14 @@ struct InputSpan {
 
 /// Algo que suena.
 struct SoundCue {
-    std::filesystem::path file;
+    std::filesystem::path file{};
     double start = 0;    ///< Segundos desde el principio.
     double skip = 0;     ///< Segundos del archivo que se saltan.
     double seconds = 0;  ///< Cuánto suena; 0, hasta el final.
     double fadeIn = 0, fadeOut = 0;
     float volume = 1;
     bool loop = false;
-    std::string who, text;  ///< Si es una voz: quién habla y qué dice.
+    std::string who{}, text{};  ///< Si es una voz: quién habla y qué dice.
 };
 
 /// Definición de una clase de nodo.

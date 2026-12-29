@@ -18,7 +18,7 @@ bool ffmpegFound();
 /// std::runtime_error, también si se interrumpe.
 std::filesystem::path playableVideo(const std::filesystem::path& path, std::stop_token stop = {});
 
-/// Convierte un AVI en MP4. Lanza std::runtime_error.
+/// Convierte un AVI en MP4, con su sonido. Lanza std::runtime_error.
 void saveMp4(const std::filesystem::path& avi, const std::filesystem::path& mp4);
 
 }  // namespace ff

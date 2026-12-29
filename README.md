@@ -131,6 +131,17 @@ propia: una «Curva» por puntos es la cadena de huesos; «Girar hueso» y «Lle
 y «Mover con huesos» hace que la malla la siga. Una curva que empieza en el punto de otra se mueve con ella.
 *Archivo → Ejemplos → Baile* es un caso completo.
 
+## Voces y sonido
+
+El nodo «Voz» dice en español lo que se escribe y mueve los labios a la vez. Hay diez voces y se calculan en
+el procesador, sin internet; antes hay que descargarlas una vez (unos 115 MB). También sirve una grabación propia: si
+además se escribe lo que dice, los labios encajan mejor. «Sonido» añade música o efectos. Los vídeos salen
+con su banda sonora:
+
+```sh
+ffusion-cli render pelicula.ffp --frames 1-240 -o pelicula.mp4 --subtitles
+```
+
 ## Expresiones
 
 El nodo «Expresión» repite un código corto en cada punto o cara. `@` da acceso a sus valores:
@@ -197,7 +208,7 @@ C:\Qt\6.8.2\msvc2022_64\bin\windeployqt dist\fracture-fusion.exe
 
 Al configurar se descargan [Jolt Physics](https://github.com/jrouwe/JoltPhysics), para los cuerpos rígidos, y
 [Manifold](https://github.com/elalish/manifold), para combinar formas, [ufbx](https://github.com/ufbx/ufbx), para leer FBX, y
-[TinyEXR](https://github.com/syoyo/tinyexr), para las imágenes EXR. La letra de los textos es DejaVu Sans
+[TinyEXR](https://github.com/syoyo/tinyexr), para las imágenes EXR, y [miniaudio](https://github.com/mackron/miniaudio), para el sonido. La letra de los textos es DejaVu Sans
 ([licencia](engine/fonts/LICENSE-DejaVu.txt)).
 Cada pull request genera además un `.zip` para Windows en la pestaña *Actions*.
 
