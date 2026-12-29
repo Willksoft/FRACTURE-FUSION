@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <list>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace ff::people {
 namespace {
@@ -114,8 +117,8 @@ std::vector<Vec3> sculpted(const Library& library, const Looks& l) {
 
     // Rasgos propios. En los niños están menos marcados.
     const float marked = float(std::clamp(0.45 + (l.age - 5) * 0.035, 0.45, 1.0));
-    for (const std::string& name : library.traits) clay.trait(name, bell() * reach(name) * 1.5f * marked);
-    for (const std::string& name : library.heads) clay.add("head-" + name, std::max(0.f, unit() - 0.55f) * 0.9f * marked);
+    for (const std::string& name : library.traits) clay.trait(name, bell() * reach(name) * marked);
+    for (const std::string& name : library.heads) clay.add("head-" + name, std::max(0.f, unit() - 0.6f) * 0.8f * marked);
     for (const std::string& name : library.asymmetry) clay.trait(name, bell() * 0.35f);
     const float cup = bell() * 0.9f;
     if (l.female && l.age > 13) clay.add(std::string("cup-young-") + (cup < 0 ? "mincup" : "maxcup"), std::abs(cup) * float(std::min(1.0, (l.age - 13) / 5)) * (1 - age[3]));
@@ -154,7 +157,7 @@ std::vector<Vec3> fitted(const Part& part, const std::vector<Vec3>& body) {
 }
 
 /// Mete hacia dentro la piel que queda bajo la ropa, para que no asome al doblarse.
-std::vector<Vec3> tuckedIn(const Library& library, const std::vector<Vec3>& body, const std::vector<std::shared_ptr<const Part>>& clothes) {
+std::vector<Vec3> tuckedIn(const Library& library, const std::vector<Vec3>& body, const std::vector<std::shared_ptr<const Part>>& clothes, const std::vector<uint8_t>& neck) {
     std::vector<Vec3> normals(body.size(), Vec3::Zero());
     const Faces& faces = library.body;
     for (size_t f = 0; f + 1 < faces.starts.size(); ++f)
@@ -167,7 +170,7 @@ std::vector<Vec3> tuckedIn(const Library& library, const std::vector<Vec3>& body
     for (const auto& c : clothes)
         for (size_t i = 0; i < c->refs.size(); ++i)
             for (int j = 0; j < 3; ++j)
-                if (c->blend[i][j] > 0.15f) under[size_t(c->refs[i][size_t(j)])] = 1;
+                if (c->blend[i][j] > 0.15f && !neck[size_t(c->refs[i][size_t(j)])]) under[size_t(c->refs[i][size_t(j)])] = 1;
     std::vector<Vec3> out = body;
     for (size_t i = 0; i < body.size(); ++i)
         if (under[i] && normals[i].squaredNorm() > 0) out[i] -= normals[i].normalized() * 0.006f;
@@ -176,8 +179,8 @@ std::vector<Vec3> tuckedIn(const Library& library, const std::vector<Vec3>& body
 
 /// En una falda no hay dos perneras: reparte entre los dos lados los huesos que
 /// la mueven, para que la tela quede tendida de una pierna a la otra.
-Weights skirted(const Part& part, const std::vector<Vec3>& points, float hip, size_t bones) {
-    const size_t count = points.size();
+Weights skirted(const Library& library, const Part& part, const std::vector<Vec3>& points, float hip, bool jacket) {
+    const size_t count = points.size(), bones = library.bones.size();
     std::vector<std::vector<int32_t>> beside(count);
     for (size_t f = 0; f + 1 < part.faces.starts.size(); ++f) {
         const int32_t from = part.faces.starts[f], to = part.faces.starts[f + 1];
@@ -190,11 +193,29 @@ Weights skirted(const Part& part, const std::vector<Vec3>& points, float hip, si
     std::vector<float> now(count * bones, 0.f), next;
     for (size_t i = 0; i < count; ++i)
         for (int32_t k = part.weights.starts[i]; k < part.weights.starts[i + 1]; ++k) now[i * bones + part.weights.bones[size_t(k)]] = part.weights.amounts[size_t(k)];
-    for (int pass = 0; pass < 40; ++pass) {
+    const bool brief = part.image == "blusa";
+    // En la corta, de un costado al otro cada punto pasa poco a poco de seguir una pierna a seguir la otra.
+    for (size_t l = 0; brief && l < bones; ++l) {
+        const std::string& name = library.bones[l].name;
+        if (!name.ends_with(".L") || !(name.starts_with("upperleg") || name.starts_with("lowerleg") || name.starts_with("foot"))) continue;
+        const size_t r = size_t(library.bone(name.substr(0, name.size() - 1) + "R"));
+        for (size_t i = 0; i < count; ++i) {
+            const float both = now[i * bones + l] + now[i * bones + r], u = std::clamp(points[i].x() / 0.26f + 0.5f, 0.f, 1.f), left = u * u * (3 - 2 * u);
+            now[i * bones + l] = both * left;
+            now[i * bones + r] = both * (1 - left);
+        }
+    }
+    std::vector<uint8_t> loose(count, !jacket);  // de un traje, solo el faldón de la chaqueta
+    for (size_t f = 0; jacket && f + 1 < part.faces.starts.size(); ++f)
+        if (!part.group.empty() && part.group[f] == 1)
+            for (int32_t k = part.faces.starts[f]; k < part.faces.starts[f + 1]; ++k) loose[size_t(part.faces.corners[size_t(k)])] = 1;
+    // Las largas caen casi rectas: la rodilla y el pie apenas las doblan.
+    const int passes = jacket ? 25 : brief ? 8 : 45;
+    for (int pass = 0; pass < passes; ++pass) {
         next = now;
         parallelFor(count, 256, [&](size_t i) {
             const float amount = std::clamp((hip - points[i].y()) / 0.08f, 0.f, 1.f);
-            if (amount <= 0 || beside[i].empty()) return;
+            if (!loose[i] || amount <= 0 || beside[i].empty()) return;
             const float share = amount / float(beside[i].size());
             float* to = &next[i * bones];
             for (size_t b = 0; b < bones; ++b) to[b] *= 1 - amount;
@@ -215,6 +236,98 @@ Weights skirted(const Part& part, const std::vector<Vec3>& points, float hip, si
                 out.amounts.push_back(now[i * bones + b] / sum);
             }
         out.starts.push_back(int32_t(out.bones.size()));
+    }
+    return out;
+}
+
+/// Divide cada cara en cuatro y redondea lo añadido siguiendo la curva de la
+/// superficie, para que las siluetas no enseñen las aristas.
+struct Finer {
+    std::vector<Vec3> points;
+    Faces faces;
+    Weights weights;
+    std::vector<int32_t> from;  ///< Cara de la que sale cada una.
+};
+
+template <class Chosen>
+Finer finer(const std::vector<Vec3>& points, const Faces& faces, const Weights& weights, const Chosen& chosen) {
+    Finer out{points, {}, weights, {}};
+    std::vector<Vec3> normals(points.size(), Vec3::Zero());
+    for (size_t f = 0; f + 1 < faces.starts.size(); ++f)
+        for (int32_t k = faces.starts[f] + 1; k + 1 < faces.starts[f + 1]; ++k) {
+            const int32_t a = faces.corners[size_t(faces.starts[f])], b = faces.corners[size_t(k)], c = faces.corners[size_t(k) + 1];
+            const Vec3 n = (points[size_t(b)] - points[size_t(a)]).cross(points[size_t(c)] - points[size_t(a)]);
+            for (int32_t v : {a, b, c}) normals[size_t(v)] += n;
+        }
+    for (Vec3& n : normals) n = n.squaredNorm() > 0 ? Vec3(n.normalized()) : Vec3(Vec3::Zero());
+
+    // Punto nuevo en medio de otros, con sus pesos y un poco hacia fuera donde la superficie se curva.
+    const auto between = [&](std::span<const int32_t> of, bool curves) {
+        Vec3 flat = Vec3::Zero(), sum = Vec3::Zero();
+        for (int32_t v : of) flat += points[size_t(v)] / float(of.size()), sum += normals[size_t(v)] / float(of.size());
+        Vec3 curved = Vec3::Zero();
+        for (int32_t v : of) curved += normals[size_t(v)] * ((points[size_t(v)] - flat).dot(normals[size_t(v)]) / float(of.size()));
+        // En los pliegues cerrados, como los labios y los párpados, se queda como estaba.
+        const float open = curves ? std::clamp((sum.norm() - 0.6f) / 0.3f, 0.f, 1.f) : 0.f;
+        out.points.push_back(flat + curved * (0.75f * open));
+        std::vector<std::pair<uint8_t, float>> mixed;
+        for (int32_t v : of)
+            for (int32_t k = weights.starts[size_t(v)]; k < weights.starts[size_t(v) + 1]; ++k) {
+                const auto it = std::find_if(mixed.begin(), mixed.end(), [&](const auto& m) { return m.first == weights.bones[size_t(k)]; });
+                const float share = weights.amounts[size_t(k)] / float(of.size());
+                if (it == mixed.end()) mixed.emplace_back(weights.bones[size_t(k)], share);
+                else it->second += share;
+            }
+        for (const auto& [bone, amount] : mixed) out.weights.bones.push_back(bone), out.weights.amounts.push_back(amount);
+        out.weights.starts.push_back(int32_t(out.weights.bones.size()));
+        return int32_t(out.points.size()) - 1;
+    };
+    const auto keyOf = [](int32_t a, int32_t b) { return uint64_t(uint32_t(std::min(a, b))) << 32 | uint32_t(std::max(a, b)); };
+    // Los bordes con lo que no se divide se quedan rectos, para que no se abran rendijas.
+    std::unordered_set<uint64_t> straight;
+    for (size_t f = 0; f + 1 < faces.starts.size(); ++f) {
+        if (chosen(f)) continue;
+        const int32_t first = faces.starts[f], last = faces.starts[f + 1];
+        for (int32_t k = first; k < last; ++k) straight.insert(keyOf(faces.corners[size_t(k)], faces.corners[size_t(k + 1 < last ? k + 1 : first)]));
+    }
+    std::unordered_map<uint64_t, int32_t> middles;
+    out.faces.starts.assign(1, 0);
+    const auto corner = [&](int32_t point, const Vec2& uv) { out.faces.corners.push_back(point), out.faces.uvs.push_back(uv); };
+    const auto close = [&](size_t f) { out.faces.starts.push_back(int32_t(out.faces.corners.size())), out.from.push_back(int32_t(f)); };
+    for (size_t f = 0; f + 1 < faces.starts.size(); ++f) {
+        const size_t first = size_t(faces.starts[f]), n = size_t(faces.starts[f + 1]) - first;
+        const std::span<const int32_t> v(faces.corners.data() + first, n);
+        const std::span<const Vec2> uv(faces.uvs.data() + first, n);
+        if ((n != 3 && n != 4) || !chosen(f)) {
+            for (size_t k = 0; k < n; ++k) corner(v[k], uv[k]);
+            close(f);
+            continue;
+        }
+        std::array<int32_t, 4> side{};
+        std::array<Vec2, 4> sideUv;
+        for (size_t k = 0; k < n; ++k) {
+            const int32_t ends[2] = {v[k], v[(k + 1) % n]};
+            const uint64_t key = keyOf(ends[0], ends[1]);
+            const auto [it, added] = middles.try_emplace(key, 0);
+            if (added) it->second = between(ends, straight.empty() || !straight.contains(key));
+            side[k] = it->second;
+            sideUv[k] = (uv[k] + uv[(k + 1) % n]) / 2;
+        }
+        if (n == 3) {
+            for (size_t k = 0; k < 3; ++k) {
+                corner(v[k], uv[k]), corner(side[k], sideUv[k]), corner(side[(k + 2) % 3], sideUv[(k + 2) % 3]);
+                close(f);
+            }
+            for (size_t k = 0; k < 3; ++k) corner(side[k], sideUv[k]);
+            close(f);
+        } else {
+            const int32_t center = between(v, true);
+            const Vec2 centerUv = (uv[0] + uv[1] + uv[2] + uv[3]) / 4;
+            for (size_t k = 0; k < 4; ++k) {
+                corner(v[k], uv[k]), corner(side[k], sideUv[k]), corner(center, centerUv), corner(side[(k + 3) % 4], sideUv[(k + 3) % 4]);
+                close(f);
+            }
+        }
     }
     return out;
 }
@@ -292,9 +405,37 @@ std::shared_ptr<const Body> build(const Looks& l) {
     for (const char* name : l.female ? wears.woman : wears.man) clothes.push_back(library.part("wear_" + std::string(name)));
 
     Assembly all;
-    std::vector<uint8_t> hidden(library.base.size(), 0);
+    auto body = std::make_shared<Body>();
+    // El cuello se deja entero: por el borde de la ropa se ve hasta dentro.
+    std::vector<uint8_t> hidden(library.base.size(), 0), neck(library.base.size(), 0);
+    for (size_t i = 0; i < neck.size(); ++i) {
+        float of = 0;
+        for (int32_t k = library.weights.starts[i]; k < library.weights.starts[i + 1]; ++k)
+            if (library.bones[library.weights.bones[size_t(k)]].name.starts_with("neck")) of += library.weights.amounts[size_t(k)];
+        neck[i] = of > 0.25f;
+    }
     for (const auto& c : clothes)
-        for (int32_t v : c->hides) hidden[size_t(v)] = 1;
+        for (int32_t v : c->hides) hidden[size_t(v)] = !neck[size_t(v)];
+
+    const auto joint = [&](const char* name) {
+        Vec3 sum = Vec3::Zero();
+        const auto& of = library.bones[size_t(library.bone(name))].head;
+        for (int32_t v : of) sum += form[size_t(v)];
+        return Vec3(sum / float(of.size()));
+    };
+    // Las piernas que tapa una falda larga no hacen falta, y al andar podrían asomar.
+    if (l.outfit == "long_skirt" || l.outfit == "robe") {
+        const float high = joint("upperleg01.L").y(), low = joint("lowerleg01.L").y() * 0.4f + joint("foot.L").y() * 0.6f;
+        for (size_t i = 0; i < library.bodyPoints; ++i) {
+            if (form[i].y() > high || form[i].y() < low) continue;
+            float of = 0;
+            for (int32_t k = library.weights.starts[i]; k < library.weights.starts[i + 1]; ++k) {
+                const std::string& bone = library.bones[library.weights.bones[size_t(k)]].name;
+                if (bone.starts_with("upperleg") || bone.starts_with("lowerleg")) of += library.weights.amounts[size_t(k)];
+            }
+            if (of > 0.5f) hidden[i] = 1;
+        }
+    }
 
     // Piel.
     const std::string ancestry = l.ancestry != "mixed" ? l.ancestry : l.skin > 0.62 ? "african" : dice.unit() < 0.5 ? "asian" : "caucasian";
@@ -304,42 +445,71 @@ std::shared_ptr<const Body> build(const Looks& l) {
     skin.color = toDisplay(toLinear(tone).cwiseQuotient(toLinear(usual))).cwiseMin(1.f);
     skin.texture = image("piel_" + skinImage + ".jpg");
     skin.bumpTexture = skin.texture;
-    skin.bump = 0.0004f;
-    skin.roughness = 0.46f;
+    skin.bump = 0.0006f;
+    skin.roughness = 0.56f;
     skin.skin = 1;
     const int32_t skinLook = all.material(skin);
-    all.add(tuckedIn(library, form, clothes), library.body, library.weights, [&](size_t f) {
-        for (int32_t k = library.body.starts[f]; k < library.body.starts[f + 1]; ++k)
-            if (!hidden[size_t(library.body.corners[size_t(k)])]) return skinLook;
-        return -1;
-    });
+    {
+        // Se elige en el cuerpo sin forma: así la malla es la misma para todas las caras.
+        const float neckLine = library.base[size_t(library.bones[size_t(library.bone("neck01"))].head.front())].y();
+        const auto shown = [&](size_t f) {
+            for (int32_t k = library.body.starts[f]; k < library.body.starts[f + 1]; ++k)
+                if (!hidden[size_t(library.body.corners[size_t(k)])]) return true;
+            return false;
+        };
+        const Finer smooth = finer(tuckedIn(library, form, clothes, neck), library.body, library.weights,
+                                   [&](size_t f) { return library.base[size_t(library.body.corners[size_t(library.body.starts[f])])].y() > neckLine; });
+        all.add(smooth.points, smooth.faces, smooth.weights, [&](size_t f) { return shown(size_t(smooth.from[f])) ? skinLook : -1; });
+    }
+    const Vec3 ankles[2] = {joint("foot.L"), joint("foot.R")};
+    const bool trousers = l.outfit != "skirt" && l.outfit != "long_skirt" && l.outfit != "robe";
     const float hipLine = (form[size_t(library.bones[size_t(library.bone("upperleg01.L"))].head.front())]).y();
-    const auto put = [&](const Part& part, std::array<int32_t, 3> looks) {
-        const std::vector<Vec3> points = fitted(part, form);
+    const auto put = [&](const Part& part, std::array<int32_t, 3> looks, float back = 0) {
+        std::vector<Vec3> points = fitted(part, form);
+        for (Vec3& p : points) p.z() -= back;
+        if (trousers && part.image.starts_with("zapat")) {  // el calcetín, por dentro del pantalón
+            for (Vec3& p : points) {
+                const size_t side = p.x() > 0 ? 0 : 1;
+                const float amount = 0.42f * std::clamp((p.y() - ankles[side].y()) / 0.03f, 0.f, 1.f);
+                p.x() += (ankles[side].x() - p.x()) * amount;
+                p.z() += (ankles[side].z() - 0.005f - p.z()) * amount;
+            }
+        }
         const bool skirt = part.image == "blusa" || part.image == "falda" || part.image == "tunica";
-        all.add(points, part.faces, skirt ? skirted(part, points, hipLine, library.bones.size()) : part.weights, [&](size_t f) { return looks[part.group.empty() ? 0 : part.group[f]]; });
+        const int32_t first = int32_t(all.points.size());
+        const bool jacket = part.image == "traje" || part.image == "chaqueta";
+        const Weights own = skirt || jacket ? skirted(library, part, points, hipLine, jacket) : part.weights;
+        const auto look = [&](size_t f) { return looks[part.group.empty() ? 0 : part.group[f]]; };
+        // Los zapatos y lo que ya va muy fino se quedan como están.
+        if (part.image.starts_with("zapat") || part.faces.starts.size() > 4500) all.add(points, part.faces, own, look);
+        else {
+            const Finer smooth = finer(points, part.faces, own, [](size_t) { return true; });
+            all.add(smooth.points, smooth.faces, smooth.weights, [&](size_t f) { return look(size_t(smooth.from[f])); });
+        }
+        if (skirt) body->skirtFrom = first, body->skirtTo = int32_t(all.points.size());
     };
 
     // Ojos: el blanco, el iris hundido y encima la córnea transparente.
     Material white;
     white.texture = image("ojos.jpg");
     white.color = Vec3(0.93f, 0.92f, 0.92f);
-    white.roughness = 0.12f;
+    white.roughness = 0.05f;
     Material iris = white;
-    iris.color = l.eyes.cwiseMax(0.02f).cwiseMin(1.f);
+    iris.color = (l.eyes * 1.35f).cwiseMax(0.02f).cwiseMin(1.f);
     put(*library.part("eyes"), {all.material(white), all.material(iris), -1});
 
     Material teeth;
     teeth.texture = image("dientes.jpg");
     teeth.color = l.age > 60 ? Vec3(0.86f, 0.82f, 0.72f) : Vec3(0.95f, 0.93f, 0.88f);
     teeth.roughness = 0.22f;
-    put(*library.part("teeth"), {all.material(teeth), 0, 0});
+    put(*library.part("teeth"), {all.material(teeth), 0, 0}, 0.0025f);
     Material tongue;
     tongue.texture = image("lengua.jpg");
     tongue.color = Vec3(0.88f, 0.66f, 0.66f);
     tongue.roughness = 0.3f;
     tongue.skin = 0.6f;
-    put(*library.part("tongue"), {all.material(tongue), 0, 0});
+    // Va justa: un poco más adentro no asoma por la barbilla al sonreír.
+    put(*library.part("tongue"), {all.material(tongue), 0, 0}, 0.010f);
 
     // Pelo. Las imágenes van en gris: el color es el del material.
     const Vec3 hairColor = l.hairColor.cwiseMax(0.015f).cwiseMin(1.f);
@@ -375,7 +545,6 @@ std::shared_ptr<const Body> build(const Looks& l) {
         put(*part, {own, all.material(top), all.material(bottom)});
     }
 
-    auto body = std::make_shared<Body>();
     body->female = l.female;
     body->age = l.age;
     const auto middle = [&](const std::vector<int32_t>& of) {
@@ -408,7 +577,9 @@ std::shared_ptr<const Body> build(const Looks& l) {
     m.foreArm = (at("wrist.L") - at("lowerarm01.L")).norm();
     const Vec3 hip = at("upperleg01.L"), shoulder = at("upperarm01.L"), head = at("head"), ankle = at("foot.L");
     float chest = shoulder.z(), belly = hip.z(), chinLow = 1e9f;
-    for (const Vec3& p : all.points) {
+    for (size_t i = 0; i < all.points.size(); ++i) {
+        if (int32_t(i) >= body->skirtFrom && int32_t(i) < body->skirtTo) continue;  // la tela suelta no es cuerpo
+        const Vec3& p = all.points[i];
         if (p.y() < m.ankle * 0.9f && p.x() > 0) {
             m.heelBack = std::max(m.heelBack, ankle.z() - p.z());
             m.toe = std::max(m.toe, p.z() - ankle.z());
@@ -452,7 +623,7 @@ double usualHeight(bool female, double age) {
 
 const std::vector<std::pair<std::string, std::string>>& hairNames() {
     static const std::vector<std::pair<std::string, std::string>> list{
-        {"long", "Melena larga"}, {"midlength", "Media melena"}, {"bangs", "Media melena con flequillo"}, {"bob", "Corto a capas"}, {"ponytail", "Coleta"}, {"braid", "Trenza"},
+        {"long", "Melena larga"}, {"midlength", "Media melena"}, {"bangs", "Media melena con flequillo"}, {"bob", "Corto con flequillo largo"}, {"ponytail", "Coleta"}, {"braid", "Trenza"},
         {"short", "Corto natural"}, {"crew", "Corto rizado"}, {"side", "Corto peinado atrás"}, {"swept", "Corto con flequillo de lado"}, {"afro", "Afro"}, {"none", "Sin pelo"}};
     return list;
 }

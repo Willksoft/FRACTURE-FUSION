@@ -303,6 +303,14 @@ void Path::makeSteps() {
             float heading;
             root(middle, place, heading);
             s.ground = anklePlace(place, heading, s.foot, last || leg.speed <= 0 ? standing : walking);
+            // Nunca más lejos de lo que da la pierna, ni al posarse ni al despegar.
+            for (const double when : {std::min(s.land + pace * (2 - air) * quick, leg.to), s.land}) {
+                Vec3 body;
+                float ignored;
+                root(when, body, ignored);
+                const Vec3 out = s.ground - body;
+                if (const float most = 0.6f * gait_.leg, length = out.norm(); length > most) s.ground = body + out * (most / length);
+            }
             s.heading = heading + (s.foot == 0 ? 1.f : -1.f) * (last ? 0.14f : 0.07f);
             auto& mine = steps_[s.foot];
             s.stride = (s.ground - mine.back().ground).norm() / (2 * 0.68f * float(size));

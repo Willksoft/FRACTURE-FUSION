@@ -47,6 +47,7 @@ struct Body {
     std::vector<Vec3> heads, tails;  ///< Extremos de cada hueso.
     Weights weights;                 ///< Por punto de `rest`.
     Measures measures;
+    int32_t skirtFrom = 0, skirtTo = 0;  ///< Puntos de tela suelta, que las piernas empujan.
     bool female = true;
     double age = 30;
 };

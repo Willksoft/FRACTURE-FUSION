@@ -80,22 +80,22 @@ std::vector<Unit> faceOf(Deed mood) {
     switch (mood) {
         case Deed::Happy:
             return {{"MouthLeftPullUp", 0.75f}, {"MouthRightPullUp", 0.75f}, {"MouthLeftPullSide", 0.35f}, {"MouthRightPullSide", 0.35f}, {"LeftCheekUp", 0.6f}, {"RightCheekUp", 0.6f},
-                    {"LeftLowerLidUp", 0.35f}, {"RightLowerLidUp", 0.35f}, {"NasolabialDeepener", 0.3f}, {"UpperLipUp", 0.2f}, {"LeftOuterBrowUp", 0.15f}, {"RightOuterBrowUp", 0.15f}};
+                    {"LeftLowerLidUp", 0.35f}, {"RightLowerLidUp", 0.35f}, {"NasolabialDeepener", 0.3f}, {"UpperLipUp", 0.28f}, {"JawDrop", 0.06f}, {"LeftOuterBrowUp", 0.15f}, {"RightOuterBrowUp", 0.15f}};
         case Deed::Sad:
-            return {{"LeftInnerBrowUp", 0.85f}, {"RightInnerBrowUp", 0.85f}, {"MouthLeftPullDown", 0.6f}, {"MouthRightPullDown", 0.6f}, {"LeftUpperLidClosed", 0.22f}, {"RightUpperLidClosed", 0.22f},
+            return {{"LeftInnerBrowUp", 0.52f}, {"RightInnerBrowUp", 0.52f}, {"MouthLeftPullDown", 0.6f}, {"MouthRightPullDown", 0.6f}, {"LeftUpperLidClosed", 0.05f}, {"RightUpperLidClosed", 0.05f},
                     {"lowerLipUp", 0.25f}, {"NasolabialDeepener", 0.2f}};
         case Deed::Angry:
-            return {{"LeftBrowDown", 0.95f}, {"RightBrowDown", 0.95f}, {"NoseWrinkler", 0.35f}, {"LeftLowerLidUp", 0.4f}, {"RightLowerLidUp", 0.4f}, {"LeftUpperLidOpen", 0.25f}, {"RightUpperLidOpen", 0.25f},
+            return {{"LeftBrowDown", 0.7f}, {"RightBrowDown", 0.7f}, {"NoseWrinkler", 0.35f}, {"LeftLowerLidUp", 0.4f}, {"RightLowerLidUp", 0.4f}, {"LeftUpperLidOpen", 0.25f}, {"RightUpperLidOpen", 0.25f},
                     {"MouthLeftPullDown", 0.35f}, {"MouthRightPullDown", 0.35f}, {"lowerLipUp", 0.35f}, {"ChinForward", 0.2f}};
         case Deed::Afraid:
-            return {{"LeftInnerBrowUp", 0.8f}, {"RightInnerBrowUp", 0.8f}, {"LeftOuterBrowUp", 0.3f}, {"RightOuterBrowUp", 0.3f}, {"LeftUpperLidOpen", 0.8f}, {"RightUpperLidOpen", 0.8f},
+            return {{"LeftInnerBrowUp", 0.52f}, {"RightInnerBrowUp", 0.52f}, {"LeftOuterBrowUp", 0.35f}, {"RightOuterBrowUp", 0.35f}, {"LeftUpperLidOpen", 0.8f}, {"RightUpperLidOpen", 0.8f},
                     {"MouthLeftPullSide", 0.45f}, {"MouthRightPullSide", 0.45f}, {"MouthLeftPlatysma", 0.4f}, {"MouthRightPlatysma", 0.4f}, {"JawDrop", 0.12f}};
         case Deed::Surprised:
-            return {{"LeftInnerBrowUp", 0.9f}, {"RightInnerBrowUp", 0.9f}, {"LeftOuterBrowUp", 0.95f}, {"RightOuterBrowUp", 0.95f}, {"LeftUpperLidOpen", 0.8f}, {"RightUpperLidOpen", 0.8f}, {"JawDrop", 0.38f}};
+            return {{"LeftInnerBrowUp", 0.55f}, {"RightInnerBrowUp", 0.55f}, {"LeftOuterBrowUp", 0.75f}, {"RightOuterBrowUp", 0.75f}, {"LeftUpperLidOpen", 0.8f}, {"RightUpperLidOpen", 0.8f}, {"JawDrop", 0.38f}};
         case Deed::Serious:
             return {{"LeftBrowDown", 0.35f}, {"RightBrowDown", 0.35f}, {"LeftLowerLidUp", 0.15f}, {"RightLowerLidUp", 0.15f}, {"MouthLeftPullDown", 0.12f}, {"MouthRightPullDown", 0.12f}, {"lowerLipUp", 0.12f}};
         case Deed::Disgust:
-            return {{"NoseWrinkler", 0.9f}, {"UpperLipUp", 0.55f}, {"LeftBrowDown", 0.5f}, {"RightBrowDown", 0.5f}, {"NasolabialDeepener", 0.6f}, {"MouthLeftPullDown", 0.4f}, {"MouthRightPullDown", 0.4f},
+            return {{"NoseWrinkler", 0.9f}, {"UpperLipUp", 0.55f}, {"LeftBrowDown", 0.36f}, {"RightBrowDown", 0.36f}, {"NasolabialDeepener", 0.6f}, {"MouthLeftPullDown", 0.4f}, {"MouthRightPullDown", 0.4f},
                     {"LeftLowerLidUp", 0.4f}, {"RightLowerLidUp", 0.4f}, {"lowerLipUp", 0.25f}};
         default: return {};
     }
@@ -108,7 +108,7 @@ struct Bearing {
 Bearing bearingOf(Deed mood) {
     switch (mood) {
         case Deed::Happy: return {rad(-3), rad(2), rad(-2.5f), 0};
-        case Deed::Sad: return {rad(13), rad(3), rad(7), rad(-3)};
+        case Deed::Sad: return {rad(8), rad(3), rad(6), rad(-3)};
         case Deed::Angry: return {rad(5), 0, rad(3), rad(4)};
         case Deed::Afraid: return {rad(-2), 0, rad(-4), rad(9)};
         case Deed::Surprised: return {rad(-5), 0, rad(-4), rad(4)};
@@ -123,21 +123,22 @@ struct Arm {
     Vec3 wrist = Vec3(0.13f, -0.97f, 0.08f);
     Vec3 elbow = Vec3(0.35f, 0, -1);   ///< Hacia dónde apunta el codo.
     Vec3 fingers = Vec3(0, -1, 0.12f);
-    Vec3 palm = Vec3(-1, 0, -0.15f);   ///< Hacia dónde mira la palma.
-    float curl = 0.30f, index = 0.22f, thumb = 0.15f;  ///< Cuánto se cierran los dedos, en radianes por falange.
+    Vec3 palm = Vec3(-1, 0, -0.45f);   ///< Hacia dónde mira la palma.
+    float curl = 0.30f, index = 0.22f, thumb = 0.18f;  ///< Cuánto se cierran los dedos, en radianes por falange.
+    float tuck = 0.55f;                ///< Cuánto se arrima el pulgar a los demás dedos.
     float shrug = 0;                   ///< Hombro arriba, en radianes.
 };
 Arm mix(const Arm& a, const Arm& b, float t) {
     // Entre dos direcciones opuestas se pasa por delante, como hace una mano: por
     // el camino recto habría un momento sin dirección, y la mano daría un latigazo.
-    const auto turned = [t](const Vec3& from, const Vec3& to, const Vec3& through) {
+    const auto passing = [t](const Vec3& from, const Vec3& to, const Vec3& through) {
         const Vec3 u = from.normalized(), v = to.normalized();
         return Vec3(mix(u, v, t) + through * (2 * t * (1 - t) * (1 - u.dot(v))));
     };
     // La muñeca tampoco pasa por el hombro: rodea por delante.
     const Vec3 wrist = mix(a.wrist, b.wrist, t) + Vec3(0, 0, 0.8f * t * (1 - t) * (1 - a.wrist.normalized().dot(b.wrist.normalized())));
-    return {wrist, mix(a.elbow, b.elbow, t), turned(a.fingers, b.fingers, Vec3(0, 0, 1)), turned(a.palm, b.palm, Vec3(-1, 0, 0)),
-            mix(a.curl, b.curl, t), mix(a.index, b.index, t), mix(a.thumb, b.thumb, t), mix(a.shrug, b.shrug, t)};
+    return {wrist, mix(a.elbow, b.elbow, t), passing(a.fingers, b.fingers, Vec3(0, 0, 1)), passing(a.palm, b.palm, Vec3(-1, 0, 0)),
+            mix(a.curl, b.curl, t), mix(a.index, b.index, t), mix(a.thumb, b.thumb, t), mix(a.tuck, b.tuck, t), mix(a.shrug, b.shrug, t)};
 }
 
 /// Huesos en una postura. Los giros se dan en los ejes del cuerpo en reposo y se
@@ -153,7 +154,7 @@ public:
     const Vec3& rest(int b) const { return body_.heads[size_t(b)]; }
     Vec3 follow(int b, const Vec3& restPoint) const { return turn(b) * (restPoint - rest(b)) + place(b); }
 
-    void setRoot(const Mat3& turn, const Vec3& place) { rootTurn_ = turn, rootPlace_ = place; }
+    void setRoot(const Mat3& whole, const Vec3& where) { rootTurn_ = whole, rootPlace_ = where; }
     /// Pone el giro total de un hueso cuyo padre ya está colocado, y lo coloca.
     void aim(int b, const Mat3& whole) {
         const int parent = library_.bones[size_t(b)].parent;
@@ -171,7 +172,7 @@ public:
         if (!pinned_[size_t(b)]) place_[size_t(b)] = follow(parent, rest(b));
     }
     /// Lleva un hueso ya girado a un punto concreto.
-    void put(int b, const Vec3& place) { place_[size_t(b)] = place; pinned_[size_t(b)] = 1; }
+    void put(int b, const Vec3& where) { place_[size_t(b)] = where; pinned_[size_t(b)] = 1; }
     void settleAll() {
         for (size_t b = 0; b < local_.size(); ++b) settle(int(b));
     }
@@ -252,12 +253,12 @@ void speak(Face& face, const Mouth& m) {
     face.add("JawDrop", open);
     face.add("MouthLeftPullSide", 0.55f * a(Mouth::Wide) + 0.10f * a(Mouth::Open));
     face.add("MouthRightPullSide", 0.55f * a(Mouth::Wide) + 0.10f * a(Mouth::Open));
-    face.add("UpperLipUp", 0.16f * a(Mouth::Open) + 0.18f * a(Mouth::Wide) + 0.22f * a(Mouth::TeethLip));
+    face.add("UpperLipUp", 0.40f * a(Mouth::Open) + 0.45f * a(Mouth::Wide) + 0.22f * a(Mouth::TeethLip));
     face.add("lowerLipDown", (0.18f * a(Mouth::Open) + 0.25f * a(Mouth::Wide)) * (1 - shut));
     face.add("LipsKiss", 0.50f * a(Mouth::Round) + 0.95f * a(Mouth::Pucker));
     face.add("lowerLipForward", 0.25f * a(Mouth::Pucker) + 0.15f * a(Mouth::Round));
     face.add("lowerLipUp", 0.18f * a(Mouth::Closed) + 0.30f * a(Mouth::TeethLip));
-    face.add("lowerLipBackward", 0.25f * a(Mouth::Closed) + 0.85f * a(Mouth::TeethLip));
+    face.add("lowerLipBackward", 0.25f * a(Mouth::Closed) + 0.40f * a(Mouth::TeethLip));
     face.add("UpperLipBackward", 0.20f * a(Mouth::Closed));
     face.add("TonguePointUp", 0.8f * a(Mouth::Tongue));
     face.add("TongueUp", 0.35f * a(Mouth::Tongue));
@@ -351,11 +352,11 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
     const Vec3 restHip = (body_->heads[size_t(hips[0])] + body_->heads[size_t(hips[1])]) / 2;
     const Mat3 pelvisTurn = facing * aroundY(rad(-5.5f) * stride + rad(1.5f) * shift) * aroundZ(rad(-2.2f) * leaning * (1 - still) + rad(-1.6f) * shift) *
                             aroundX(rad(3) * s.run + rad(-7) * sit + s.bend * 0.5f);
-    float height = std::max(s.feet[0].ground.y(), s.feet[1].ground.y()) * 0 + s.root.y() + m.ankle + reach * 0.985f;
+    float height = s.root.y() + m.ankle + reach * 0.985f;
     for (int f = 0; f < 2; ++f) {
         const Vec3 hip = pelvis + pelvisTurn * (body_->heads[size_t(hips[f])] - restHip);
-        const float flat = Vec2(hip.x() - ankles[f].x(), hip.z() - ankles[f].z()).norm(), far = reach * 0.985f;
-        height = softMin(height, ankles[f].y() + std::sqrt(std::max(far * far - flat * flat, 0.f)) + 0.12f * s.feet[f].air - (hip.y() - pelvis.y()), 0.03f);
+        const float flat = Vec2(hip.x() - ankles[f].x(), hip.z() - ankles[f].z()).norm(), most = reach * 0.985f;
+        height = softMin(height, ankles[f].y() + std::sqrt(std::max(most * most - flat * flat, 0.f)) + 0.12f * s.feet[f].air - (hip.y() - pelvis.y()), 0.03f);
     }
     height -= 0.004f * tall * (1 - still) + s.run * (0.030f + 0.028f * std::cos(2 * kPiF * (s.beat - 0.32f))) * tall / 1.7f;
     if (sit > 0) {
@@ -422,8 +423,8 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
             const Vec3 d = facing.transpose() * (target - eyesAt);
             const float flat = std::max(Vec2(d.x(), d.z()).norm(), 0.05f);
             // Hacia los lados se acerca al tope poco a poco, y lo que está detrás no se puede mirar.
-            const float around = std::atan2(d.x(), d.z());
-            yaw = rad(85) * std::tanh(around / rad(85)) * (1 - ease((std::abs(around) - rad(115)) / rad(60)));
+            const float towards = std::atan2(d.x(), d.z());
+            yaw = rad(85) * std::tanh(towards / rad(85)) * (1 - ease((std::abs(towards) - rad(115)) / rad(60)));
             pitch = std::clamp(std::atan2(d.y(), flat), rad(-50), rad(40));
         }
         lookYaw = mix(lookYaw, yaw, in), lookPitch = mix(lookPitch, pitch, in);
@@ -478,10 +479,16 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
     for (int f = 0; f < 2; ++f) {
         const std::string end = f == 0 ? ".L" : ".R";
         const Vec3 hip = rig.place(hips[f]);
-        const Vec3 pole = aroundY(s.feet[f].heading) * Vec3((f == 0 ? 1.f : -1.f) * (0.05f + 0.10f * sit), 0, 1) * 0.5f + pelvisTurn.col(2) * 0.5f;
+        // La rodilla mira hacia donde va la cadera, algo vuelta hacia el pie. Con el seno
+        // no hay salto aunque el pie apunte al lado contrario en un cambio de sentido.
+        const Vec3 front = pelvisTurn.col(2);
+        const float toFoot = s.feet[f].heading - std::atan2(front.x(), front.z());
+        const Vec3 pole = aroundY(0.5f * std::sin(toFoot)) * (front + pelvisTurn.col(0) * ((f == 0 ? 1.f : -1.f) * (0.025f + 0.05f * sit)));
         const Vec3 restHead = body_->heads[size_t(hips[f])], restKnee = body_->heads[size_t(knees[f])], restAnkle = body_->heads[size_t(feet[f])];
         const Vec3 restHinge = Vec3::UnitZ().cross(restAnkle - restHead);
-        const Bent leg = bent(hip, ankles[f], m.thigh, m.shin, pole);
+        // Se dobla como una bisagra de lado a lado: así también vale con el pie muy atrás o muy adelante.
+        const Vec3 fold = (ankles[f] - hip).cross(Vec3::UnitY().cross(pole));
+        const Bent leg = bent(hip, ankles[f], m.thigh, m.shin, fold);
         rig.aim(hips[f], frame(leg.first, leg.hinge) * frame(restKnee - restHead, restHinge).transpose());
         rig.settle(rig.bone("upperleg02" + end));
         // Lo poco que falta para llegar lo pone la pierna, que se alarga unos milímetros.
@@ -557,7 +564,7 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     g.elbow = Vec3(0.6f, -1, -0.15f);
                     g.fingers = Vec3(0.05f + 0.34f * sway, 1, 0.05f);
                     g.palm = Vec3(-0.1f, 0.05f, 1);
-                    g.curl = 0.06f, g.index = 0.05f, g.thumb = -0.1f;
+                    g.curl = 0.06f, g.index = 0.05f, g.thumb = -0.05f, g.tuck = 0.1f;
                     break;
                 }
                 case Deed::Point: {
@@ -573,7 +580,7 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     g.elbow = Vec3(0.5f, -1, -0.3f);
                     g.fingers = d;
                     g.palm = Vec3(-0.45f, -1, 0);
-                    g.curl = 1.05f, g.index = 0.03f, g.thumb = 0.5f;
+                    g.curl = 1.4f, g.index = 0.03f, g.thumb = 0.55f, g.tuck = 0.6f;
                     break;
                 }
                 case Deed::Shrug:
@@ -582,7 +589,7 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     g.elbow = Vec3(0.35f, -1, -0.8f);
                     g.fingers = Vec3(0.65f, 0.12f, 1);
                     g.palm = Vec3(0.1f, 1, 0.1f);
-                    g.curl = 0.14f, g.index = 0.08f, g.thumb = -0.05f;
+                    g.curl = 0.14f, g.index = 0.08f, g.thumb = 0, g.tuck = 0.2f;
                     g.shrug += rad(15);
                     break;
                 case Deed::Think: {
@@ -593,7 +600,7 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                         g.elbow = Vec3(0.15f, -1, 0.1f);
                         g.fingers = Vec3(-0.35f, 1, -0.15f);
                         g.palm = Vec3(-0.35f, -0.1f, -1);
-                        g.curl = 0.85f, g.index = 0.45f, g.thumb = 0.0f;
+                        g.curl = 0.85f, g.index = 0.45f, g.thumb = 0, g.tuck = 0.1f;
                     } else {
                         g.wrist = Vec3(-0.44f, -0.62f, (m.bellyFront + 0.075f) / arm);
                         g.elbow = Vec3(0.8f, -0.6f, -0.5f);
@@ -619,7 +626,7 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
                     g.elbow = Vec3(0.45f, -1, -0.6f);
                     g.fingers = Vec3(-0.25f + 0.35f * beat(3, 0.9), 0.25f + 0.35f * beat(4, 1.2), 1);
                     g.palm = Vec3(-1, 0.55f + 0.6f * beat(5, 0.7), 0.1f);
-                    g.curl = 0.26f + 0.14f * beat(6, 0.9), g.index = 0.16f, g.thumb = 0;
+                    g.curl = 0.26f + 0.14f * beat(6, 0.9), g.index = 0.16f, g.thumb = 0, g.tuck = 0.25f;
                     break;
                 }
                 default: g = goal; break;  // brazos sueltos
@@ -669,10 +676,32 @@ std::vector<Vec3> Performance::at(double t, const Mouth& mouth) const {
         }
         const Vec3 thumbWay = body_->tails[size_t(rig.bone("finger1-3" + end))] - body_->heads[size_t(rig.bone("finger1-1" + end))];
         const Vec3 thumbAxis = thumbWay.cross(palmRest - across.normalized() * 0.8f).normalized();
-        for (int j = 0; j < 3; ++j) rig.local("finger1-" + std::to_string(j + 1) + end) = around(thumbAxis, goal.thumb * (j == 0 ? 0.6f : 1.f));
+        for (int j = 0; j < 3; ++j) rig.local("finger1-" + std::to_string(j + 1) + end) = Mat3((j == 0 ? around(thumbWay.cross(along).normalized(), goal.tuck) : Mat3(Mat3::Identity())) * around(thumbAxis, goal.thumb * (j == 0 ? 0.6f : 1.f)));
     }
     rig.settleAll();
-    return rig.mesh();
+    std::vector<Vec3> out = rig.mesh();
+    // Los muslos y las rodillas empujan la falda desde dentro.
+    if (body_->skirtTo > body_->skirtFrom) {
+        parallelFor(size_t(body_->skirtTo - body_->skirtFrom), 512, [&](size_t i) {
+            Vec3& p = out[size_t(body_->skirtFrom) + i];
+            const Vec3 before = p;
+            for (int f = 0; f < 2; ++f) {
+                const Vec3 joints[3] = {rig.place(hips[f]), rig.place(knees[f]), rig.place(feet[f])};
+                const float thick[3] = {m.lap * 1.03f, m.lap * 0.78f, m.lap * 0.45f};
+                for (int k = 0; k < 2; ++k) {
+                    const Vec3 bone = joints[k + 1] - joints[k];
+                    const float at = std::clamp((p - joints[k]).dot(bone) / bone.squaredNorm(), 0.f, 1.f);
+                    const Vec3 off = p - (joints[k] + bone * at);
+                    const float away = off.norm(), needed = mix(thick[k], thick[k + 1], at) + 0.012f;
+                    if (away < needed && away > 1e-5f) p += off * ((needed - away) / away);
+                }
+            }
+            // La cinturilla se queda en su sitio.
+            const float below = body_->heads[0].y() - body_->rest.positions()[size_t(body_->skirtFrom) + i].y();
+            p = mix(before, p, std::clamp(below / (0.06f * tall) - 0.6f, 0.f, 1.f));
+        });
+    }
+    return out;
 }
 
 }  // namespace ff::people

@@ -1,0 +1,34 @@
+Personas de esta carpeta
+========================
+
+Todo lo que hay aquí sale de recursos de la comunidad de MakeHuman publicados como
+CC0 1.0 (dominio público): se pueden usar, cambiar y vender, también en películas
+comerciales, sin pedir permiso ni citar a nadie. Los nombramos porque lo merecen.
+https://creativecommons.org/publicdomain/zero/1.0/deed.es
+
+El programa MakeHuman tiene otra licencia (AGPL). De él no se ha copiado ni traducido
+código: solo se han leído sus recursos con tools/preparar_personas.py, que comprueba
+que cada archivo diga que es CC0 y se detiene si no.
+
+datos.ffper, piel_*.jpg, ojos.jpg, dientes.jpg, lengua.jpg, cejas*.png, pestanas*.png
+    Cuerpo, formas, esqueleto, gestos de la cara y pieles de MakeHuman 1.3.
+    Manuel Bastioni, Joel Palmius, Jonas Hauquier, Data Collection AB y otros, 2001-2020.
+    https://github.com/makehumancommunity/makehuman, versión a8bc2d54, y el paquete
+    «makehuman_system_assets».
+
+pelo_{short,crew,side,swept,afro,long,ponytail,braid,bob}.png
+ropa_{vaqueros_f,camiseta_f,blusa,deporte,camiseta_m,camisa,chaqueta,mono}*.jpg
+ropa_{zapatillas,zapatos_marron,zapatos_negro}*.jpg
+    Paquete «makehuman_system_assets», de los mismos autores.
+
+pelo_{midlength,bangs}.png, ropa_{jersey,camiseta_metida,falda,traje}*.jpg
+    Margaret Toigo. Paquetes «hair01», «shirts01», «skirts01» y «suits01».
+
+ropa_tunica*.jpg
+    donitz. Paquete «suits02».
+
+Los paquetes son de https://files.makehumancommunity.org/asset_packs/
+
+Cambios: se han quitado las piezas auxiliares, se han reducido las imágenes, y las de
+pelo y ropa se han pasado a gris para poder elegir el color. Las formas se guardan
+como diferencias comprimidas.
