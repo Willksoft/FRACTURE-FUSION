@@ -203,7 +203,15 @@ TEST_CASE("cuerpo blando: muchos objetos no gastan memoria de más", "[soft]") {
 TEST_CASE("tela: con mucho grosor y malla fina sigue siendo rápida", "[soft]") {
     Stage s;
     const NodeId ball = s.add("sphere", {{"radius", 0.5}, {"rings", 300}, {"segments", 300}, {"center", Vec3(0, 2, 0)}});
-    const auto start = std::chrono::steady_clock::now();
-    s.at(s.add("cloth", {{"thickness", 0.1}, {"substeps", 5}}, {ball}), 3);
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+    s.at(ball, 1);
+    const auto seconds = [&](double thickness) {
+        const NodeId cloth = s.add("cloth", {{"thickness", thickness}, {"substeps", 5}}, {ball});
+        const auto start = std::chrono::steady_clock::now();
+        s.at(cloth, 3);
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+    // Se compara con una tela fina en el mismo equipo, que puede ir más o menos cargado.
+    // Si cada punto mirase a todos los que tiene a menos del grosor, tardaría muchísimo más.
+    const double thin = seconds(0.002);
+    CHECK(seconds(0.1) < 6 * thin);
 }
