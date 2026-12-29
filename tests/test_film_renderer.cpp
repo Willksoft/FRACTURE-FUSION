@@ -208,6 +208,40 @@ TEST_CASE("película: lo que se mueve deja estela y no deja fantasmas", "[film]"
     CHECK(gap(crisp, rest, 0, 24) < 3);
 }
 
+TEST_CASE("película: lo que se va no queda impreso en un fondo algo desenfocado", "[film]") {
+    // Enfocada más cerca: tanto quien pasa como la pared salen un poco borrosos.
+    const auto at = [](float x) {
+        SceneSettings s = studio();
+        s.camera = Vec3(0, 1, 5), s.target = Vec3(0, 1, 3);
+        s.aperture = 0.04f;
+        Geometry g = unitCube(Vec3(x, 1, 0.3f));
+        Material skin;
+        skin.color = Vec3(0.7f, 0.5f, 0.4f);
+        setMaterial(g, skin, "all");
+        Geometry wall = Geometry::fromPolygons({Vec3(-10, -10, -2), Vec3(10, -10, -2), Vec3(10, 10, -2), Vec3(-10, 10, -2)}, {0, 4}, {0, 1, 2, 3});
+        Material cloth;
+        cloth.color = Vec3(0.02f, 0.03f, 0.04f);
+        setMaterial(wall, cloth, "all");
+        g.append(wall);
+        s.store(g);
+        return std::make_shared<Geometry>(std::move(g));
+    };
+    const auto last = [&](float from, float step) {
+        FilmOptions o = small();
+        o.shutter = 0;
+        FilmRenderer film(o);
+        Image im;
+        for (int i = 0; i < 16; ++i) im = film.frame(at(from + float(std::max(i - 5, 0)) * step), {});
+        return im;
+    };
+    const Image passed = last(-0.65f, 0.1f), never = last(0.35f, 0);
+    int worst = 0;
+    for (int y = 8; y < 46; ++y)
+        for (int x = 10; x < 40; ++x) worst = std::max(worst, std::abs(int(passed.pixel(x, y)[0]) - int(never.pixel(x, y)[0])));
+    INFO("Diferencia mayor: " << worst);
+    CHECK(worst < 12);
+}
+
 TEST_CASE("película: si cambia la luz, se nota enseguida", "[film]") {
     SceneSettings dark = studio();
     dark.sun = 0;

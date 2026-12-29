@@ -60,6 +60,7 @@ struct Layers {
     std::vector<Vec3> albedo, normal;
     std::vector<float> depth;   ///< Metros; infinito en el cielo.
     std::vector<float> count;   ///< Muestras que hay detrás de `light`.
+    std::vector<float> blur;    ///< Radio del desenfoque, en píxeles de estas capas.
     std::vector<uint8_t> soft;  ///< Desenfocado: también se promedian el color y la forma.
 
     void resize(int w, int h) {
@@ -70,6 +71,7 @@ struct Layers {
         depth.assign(n, kInfinite);
         count.assign(n, 0);
         soft.assign(n, 0);
+        blur.assign(n, 0);
     }
     size_t index(int x, int y) const { return size_t(y) * size_t(width) + size_t(x); }
 };
@@ -132,7 +134,7 @@ struct FilmRenderer::Impl {
     }
 
     /// Luz acumulada en ese lugar de la imagen anterior. Devuelve lo fiable que es, de 0 a 1.
-    float recall(const Vec2& at, float depth, const Vec3& normal, bool soft, Vec3& light, Vec3& clean, float& count, Vec3& albedo, Vec3& shape) const {
+    float recall(const Vec2& at, float depth, const Vec3& normal, Vec3& light, Vec3& clean, float& count, Vec3& albedo, Vec3& shape) const {
         const float x = at.x() / float(recipe.step) - 0.5f, y = at.y() / float(recipe.step) - 0.5f;
         if (!(x > -1 && y > -1 && x < float(past.width) && y < float(past.height))) return 0;
         const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
@@ -147,10 +149,8 @@ struct FilmRenderer::Impl {
                 const float w = (i ? a : 1 - a) * (j ? b : 1 - b);
                 const size_t k = past.index(u, v);
                 if (w < 0.002f || past.count[k] <= 0) continue;
-                if (!soft || !past.soft[k]) {
-                    if (std::isinf(depth) != std::isinf(past.depth[k])) continue;
-                    if (!std::isinf(depth) && (std::abs(past.depth[k] - depth) > 0.03f * depth * float(recipe.step) || past.normal[k].dot(normal) < 0.6f * past.normal[k].norm())) continue;
-                }
+                if (std::isinf(depth) != std::isinf(past.depth[k])) continue;
+                if (!std::isinf(depth) && (std::abs(past.depth[k] - depth) > 0.03f * depth * float(recipe.step) || past.normal[k].dot(normal) < 0.6f * past.normal[k].norm())) continue;
                 light += past.light[k] * w;
                 total += w;
                 clean += shown[k] * w;
@@ -231,11 +231,12 @@ struct FilmRenderer::Impl {
                     look.spread = &zero;
                     const Vec3 center = t.trace(middle, dice, seen, look, &first);
                     const float depth = first.found ? seen.depth : kInfinite;
-                    bool soft = false;
+                    float blur = 0;
                     if (lens) {
                         const float z = first.found ? (first.point - t.eye).dot(t.forward) : 1e6f;
-                        soft = t.scene.aperture * std::abs(1 - t.focus / std::max(z, 1e-4f)) / (t.focus * pixel) > 0.4f;
+                        blur = t.scene.aperture * std::abs(1 - t.focus / std::max(z, 1e-4f)) / (t.focus * pixel);
                     }
+                    const bool soft = blur > 0.4f;
                     Vec2 from(cx, cy);
                     float sure = 0;
                     if (number > 0) {
@@ -247,7 +248,7 @@ struct FilmRenderer::Impl {
                             to = was - old.eye;
                             expected = to.norm();
                         }
-                        if (old.place(to, from)) sure = recall(from, expected, seen.normal, soft, kept[i], clean[i], keptCount[i], keptAlbedo[i], keptNormal[i]);
+                        if (old.place(to, from)) sure = recall(from, expected, seen.normal, kept[i], clean[i], keptCount[i], keptAlbedo[i], keptNormal[i]);
                         else from = Vec2(cx, cy);
                     }
                     flow[i] = Vec2(cx, cy) - from;
@@ -311,6 +312,7 @@ struct FilmRenderer::Impl {
                     now.light[i] = step > 1 ? Vec3(light / float(samples)) : Vec3((light / float(seenTimes)).cwiseQuotient(now.albedo[i].cwiseMax(0.01f)));
                     now.depth[i] = depth;
                     now.soft[i] = soft;
+                    now.blur[i] = blur / float(step);
                     now.count[i] = float(samples);
                     // El cielo no tiene grano: se queda como está, salvo si antes asomaba ahí algo desenfocado.
                     trust[i] = empty == samples && !(soft && sure > 0 && keptNormal[i].squaredNorm() > 1e-4f) ? -1.f : sure;
@@ -330,6 +332,7 @@ struct FilmRenderer::Impl {
         cache->refresh(192);
 
         // ---- Promedio con lo anterior, salvo donde la luz ha cambiado
+        if (number > 0) forgetUncovered(now, trust);
         const std::vector<float> change = number > 0 ? changes(now, kept, keptCount, trust) : std::vector<float>();
         const std::vector<float> busy = nearMotion(alive, w, h);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, now.light.size(), 4096), [&](const tbb::blocked_range<size_t>& range) {
@@ -460,6 +463,28 @@ struct FilmRenderer::Impl {
         });
         for (size_t i = 0; i < forget.size(); ++i)
             if (forget[i]) now.count[i] = 0;
+    }
+
+    /// Lo que acaba de quedar a la vista tenía delante otra cosa, y su color llegaba, borroso,
+    /// a los píxeles de alrededor: lo que se recuerda de ellos tampoco vale.
+    void forgetUncovered(const Layers& now, std::vector<float>& trust) const {
+        const int w = now.width, h = now.height;
+        const size_t across = size_t(w) + 1;
+        std::vector<int> marks(across * (size_t(h) + 1), 0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const size_t i = now.index(x, y);
+                if (trust[i] != 0) continue;
+                const int r = 1 + int(std::ceil(std::min(std::max(now.blur[i], past.blur[i]), 0.1f * float(h))));
+                const size_t x0 = size_t(std::max(x - r, 0)), x1 = size_t(std::min(x + r + 1, w)), y0 = size_t(std::max(y - r, 0)), y1 = size_t(std::min(y + r + 1, h));
+                ++marks[y0 * across + x0], --marks[y0 * across + x1], --marks[y1 * across + x0], ++marks[y1 * across + x1];
+            }
+        for (size_t y = 0; y <= size_t(h); ++y)
+            for (size_t x = 1; x < across; ++x) marks[y * across + x] += marks[y * across + x - 1];
+        for (size_t k = across; k < marks.size(); ++k) marks[k] += marks[k - across];
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (float& sure = trust[now.index(x, y)]; sure > 0 && marks[size_t(y) * across + size_t(x)] > 0) sure = 0;
     }
 
     static float part(float v) { return v - std::floor(v); }
