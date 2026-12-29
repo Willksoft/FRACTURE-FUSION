@@ -2,23 +2,17 @@
 
 #include "ff/files.h"
 #include "parallel.h"
+#include "program_folder.h"
 
 #include <Eigen/Dense>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <stdexcept>
-
-#ifdef _WIN32
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
 
 namespace ff::ai {
 namespace {
@@ -174,21 +168,6 @@ Tensor each(Tensor t, F&& f) {
         for (size_t i = 0; i < t.area(); ++i) p[i] = f(p[i], c);
     });
     return t;
-}
-
-std::filesystem::path programFolder() {
-    std::error_code error;
-#ifdef _WIN32
-    std::wstring name(32768, L'\0');
-    name.resize(GetModuleFileNameW(nullptr, name.data(), DWORD(name.size())));
-    return std::filesystem::path(name).parent_path();
-#elif defined(__APPLE__)
-    char name[4096];
-    uint32_t size = sizeof name;
-    return _NSGetExecutablePath(name, &size) == 0 ? std::filesystem::canonical(name, error).parent_path() : std::filesystem::path();
-#else
-    return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
-#endif
 }
 
 }  // namespace
@@ -361,16 +340,8 @@ std::shared_ptr<const Net> Net::shared(const std::string& name) {
     static std::map<std::string, std::shared_ptr<const Net>> loaded;
     const std::lock_guard lock(mutex);
     if (const auto it = loaded.find(name); it != loaded.end()) return it->second;
-    const auto here = programFolder();
-    std::vector<std::filesystem::path> folders{here / "ia", here / "../share/fracture-fusion/ia", fromUtf8(FF_SOURCE_AI)};
-#ifndef _WIN32
-    if (const char* chosen = std::getenv("FF_IA")) folders.insert(folders.begin(), chosen);
-#endif
-    for (const auto& folder : folders) {
-        std::error_code error;
-        const auto file = folder / (name + ".ffia");
-        if (std::filesystem::exists(file, error)) return loaded[name] = std::make_shared<const Net>(readFile(file));
-    }
+    const std::string file = name + ".ffia";
+    if (const auto folder = findDataFolder("ia", file); !folder.empty()) return loaded[name] = std::make_shared<const Net>(readFile(folder / file));
     throw std::runtime_error("Falta el modelo de IA «" + name + ".ffia». Tiene que estar en la carpeta «ia», junto al programa");
 }
 

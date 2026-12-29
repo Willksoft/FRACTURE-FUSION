@@ -217,6 +217,25 @@ propia: una «Curva» por puntos es la cadena de huesos; «Girar hueso» y «Lle
 y «Mover con huesos» hace que la malla la siga. Una curva que empieza en el punto de otra se mueve con ella.
 *Archivo → Ejemplos → Baile* es un caso completo.
 
+### Personas que actúan
+
+«Persona» da una persona vestida sin modelar nada: se elige sexo, edad, peso, altura, ascendencia, peinado y
+ropa, y cada número de «Cara» es alguien distinto. Lo que hace se escribe, un renglón por orden, con el segundo
+en que ocurre:
+
+```
+0 de pie
+1 anda 1,5 0 3
+4 mira 0 1,6 5
+4,5 saluda
+6 alegre 0,8
+7 sentado
+```
+
+Anda y corre pisando de verdad, respira y parpadea sola, y si le conectas una «Voz» mueve los labios con ella.
+Los cuerpos, la ropa y el pelo son de la comunidad de MakeHuman, en dominio público:
+[`personas/LICENCIAS.txt`](personas/LICENCIAS.txt).
+
 ## Expresiones
 
 El nodo «Expresión» repite un código corto en cada punto o cara. `@` da acceso a sus valores:
@@ -300,7 +319,7 @@ con `FF_REQUIRE_VULKAN=1` fallan en lugar de omitirse. `FF_REQUIRE_PYTHON=1` hac
 | `cli/` | Línea de comandos. |
 | `tests/` | Pruebas. |
 | `extensions/`, `python/` | Ejemplo de nodo en Python y módulo `ffusion`. |
-| `ia/`, `tools/` | Modelos de IA y el programa que los convierte. |
+| `ia/`, `personas/`, `tools/` | Modelos de IA, cuerpos y ropa, y los programas que los preparan. |
 | `docs/superpowers/` | Diseño y plan. |
 
 ### Añadir un nodo
