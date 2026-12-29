@@ -47,6 +47,11 @@ void addStretched(std::vector<Vec3>& to, int width, int height, const Plane& sma
 
 }  // namespace
 
+Vec3 onScreen(const Vec3& light) {
+    const auto one = [](float v) { return v <= 0.0031308f ? 12.92f * std::max(v, 0.f) : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f; };
+    return {one(light.x()), one(light.y()), one(light.z())};
+}
+
 Vec3 filmTone(const Vec3& light) {
     // Los tres colores se acercan un poco antes de la curva y se separan después: un rojo
     // muy fuerte acaba en rosa y en blanco, no en un rojo plano.

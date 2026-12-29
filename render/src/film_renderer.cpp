@@ -24,15 +24,16 @@ struct Recipe {
     int samples;     ///< Muestras de cada uno por fotograma.
     int fresh;       ///< Veces más en lo que se ve por primera vez.
     int bounces;
-    int edges;       ///< Rayos por píxel para los bordes y las imágenes, si la luz se comparte.
-    float remember;  ///< Fotogramas que se promedian.
+    int edges;       ///< Rayos por píxel para los bordes y las imágenes.
+    float remember;  ///< Fotogramas que se promedian donde todo está quieto.
+    float follow;    ///< Los mismos cerca de lo que se mueve, donde cambian las sombras.
 };
 
 Recipe recipeOf(FilmQuality q) {
     switch (q) {
-        case FilmQuality::Draft: return {2, 2, 4, 5, 3, 14};
-        case FilmQuality::Cinema: return {1, 12, 3, 8, 0, 14};
-        default: return {1, 3, 4, 6, 0, 16};
+        case FilmQuality::Draft: return {2, 2, 4, 5, 3, 14, 5};
+        case FilmQuality::Cinema: return {1, 12, 3, 8, 0, 10, 3};
+        default: return {1, 3, 4, 6, 12, 12, 4};
     }
 }
 
@@ -207,6 +208,7 @@ struct FilmRenderer::Impl {
         std::vector<float> keptCount(now.light.size(), 0), trust = keptCount;
         std::vector<Vec2> motion(size_t(width) * size_t(height), Vec2::Zero());
         std::vector<Vec2> flow(now.light.size(), Vec2::Zero());
+        std::vector<uint8_t> alive(now.light.size(), 0);  // se mueve por sí mismo, no solo por la cámara
         tbb::enumerable_thread_specific<std::pair<double, double>> work;
         const bool lens = t.scene.aperture > 0;
         const uint32_t start = number * uint32_t(recipe.samples);
@@ -224,7 +226,7 @@ struct FilmRenderer::Impl {
                     const Ray middle = t.straightRay(cx, cy);
                     TraceOptions look = rule;
                     look.only = lens;
-                    look.cut = part(float(Dice(i, 7)()));
+                    look.cut = cutOf(i, 0);
                     const Spread zero(i, start);
                     look.spread = &zero;
                     const Vec3 center = t.trace(middle, dice, seen, look, &first);
@@ -232,7 +234,7 @@ struct FilmRenderer::Impl {
                     bool soft = false;
                     if (lens) {
                         const float z = first.found ? (first.point - t.eye).dot(t.forward) : 1e6f;
-                        soft = t.scene.aperture * std::abs(1 - t.focus / std::max(z, 1e-4f)) / (t.focus * pixel) > 0.6f;
+                        soft = t.scene.aperture * std::abs(1 - t.focus / std::max(z, 1e-4f)) / (t.focus * pixel) > 0.4f;
                     }
                     Vec2 from(cx, cy);
                     float sure = 0;
@@ -240,7 +242,9 @@ struct FilmRenderer::Impl {
                         Vec3 to = middle.direction;
                         float expected = kInfinite;
                         if (first.found) {
-                            to = (same && first.triangle >= 0 ? pastTriangle(t, first, places) : pastPoint(t, first, false, speed)) - old.eye;
+                            const Vec3 was = same && first.triangle >= 0 ? pastTriangle(t, first, places) : pastPoint(t, first, false, speed);
+                            alive[i] = (was - first.point).norm() > 0.1f * float(step) * pixel * depth;
+                            to = was - old.eye;
                             expected = to.norm();
                         }
                         if (old.place(to, from)) sure = recall(from, expected, seen.normal, soft, kept[i], clean[i], keptCount[i], keptAlbedo[i], keptNormal[i]);
@@ -256,35 +260,65 @@ struct FilmRenderer::Impl {
                     const int samples = recipe.samples * (nothing ? recipe.fresh : 1);
                     Vec3 light = Vec3::Zero(), albedo = Vec3::Zero(), normal = Vec3::Zero();
                     int empty = 0;
+                    Vec3 solid = Vec3::Zero(), paint = Vec3::Zero();  // sin las muestras que dan al cielo
+                    bool uneven = false;
                     const auto count = [&](const Vec3& c, const PixelSample& one) {
                         const Vec3 real = c.allFinite() ? c : Vec3(Vec3::Zero());
                         light += step > 1 ? Vec3(real.cwiseQuotient(one.albedo.cwiseMax(0.01f))) : real;
                         albedo += one.albedo;
                         if (one.normal.allFinite()) normal += one.normal;
-                        empty += one.alpha == 0;
+                        if (one.alpha > 0) solid += real, paint += one.albedo;
+                        else ++empty;
+                        // Un borde o un dibujo fino, según el centro del píxel.
+                        uneven = uneven || (one.alpha > 0) != first.found || one.normal.dot(seen.normal) < 0.5f * seen.normal.squaredNorm() ||
+                                 std::abs(one.depth - seen.depth) > 0.05f * seen.depth || (one.albedo - seen.albedo).cwiseAbs().maxCoeff() > 0.25f;
                     };
                     if (!lens) count(center, seen);
                     for (int s = lens ? 0 : 1; s < samples; ++s) {
                         Dice die(i ^ (seed << 32), uint64_t(number) * 64 + 2 + uint64_t(s));
                         const Spread spread(i, start + uint32_t(s));
-                        rule.spread = nullptr;
                         TraceOptions r = rule;
                         r.spread = &spread;
-                        // Los mismos sitios en todos los fotogramas: lo que está quieto no tiembla.
-                        const float ox = offset(s, 0.7548776662f), oy = offset(s, 0.5698402910f);
-                        r.cut = part(0.6180339887f * float(s) + float(Dice(i, 7)()));
+                        // Los mismos sitios en todos los fotogramas: lo que está quieto no tiembla. En lo
+                        // desenfocado cambian, porque ahí se promedia todo.
+                        const int place = soft ? int(number % 64) * recipe.samples + s : s;
+                        const float ox = offset(place, 0.7548776662f), oy = offset(place, 0.5698402910f);
+                        r.cut = cutOf(i, place);
                         PixelSample one;
-                        const Vec3 c = t.trace(t.cameraRay((float(x) + ox) * float(step), (float(y) + oy) * float(step), die), die, one, r);
+                        const float px = (float(x) + ox) * float(step), py = (float(y) + oy) * float(step);
+                        const Vec3 c = t.trace(soft ? t.cameraRay(px, py, die) : t.straightRay(px, py), die, one, r);
                         count(c, one);
                     }
                     spent += samples;
-                    now.albedo[i] = albedo / float(samples);
-                    now.normal[i] = normal / float(samples);
-                    now.light[i] = step > 1 ? Vec3(light / float(samples)) : Vec3((light / float(samples)).cwiseQuotient(now.albedo[i].cwiseMax(0.01f)));
+                    int seenTimes = samples;
+                    if (step == 1 && uneven && !soft && empty < samples) {
+                        // Los bordes necesitan más rayos que la luz; estos son baratos, porque no rebotan.
+                        const Vec3 lit = solid.cwiseQuotient(paint.cwiseMax(0.01f));
+                        for (; seenTimes < recipe.edges; ++seenTimes) {
+                            Dice die(i, 0x700 + uint64_t(seenTimes));
+                            TraceOptions r = rule;
+                            r.only = true;
+                            r.cut = cutOf(i, seenTimes);
+                            PixelSample one;
+                            const Vec3 own = t.trace(t.straightRay(float(x) + offset(seenTimes, 0.7548776662f), float(y) + offset(seenTimes, 0.5698402910f)), die, one, r);
+                            light += one.alpha > 0 ? Vec3(one.albedo.cwiseProduct(lit)) : own;
+                            albedo += one.albedo;
+                            normal += one.normal;
+                        }
+                    }
+                    now.albedo[i] = albedo / float(seenTimes);
+                    now.normal[i] = normal / float(seenTimes);
+                    now.light[i] = step > 1 ? Vec3(light / float(samples)) : Vec3((light / float(seenTimes)).cwiseQuotient(now.albedo[i].cwiseMax(0.01f)));
                     now.depth[i] = depth;
                     now.soft[i] = soft;
                     now.count[i] = float(samples);
-                    trust[i] = empty == samples ? -1.f : sure;  // el cielo no tiene grano: se queda como está
+                    // El cielo no tiene grano: se queda como está, salvo si antes asomaba ahí algo desenfocado.
+                    trust[i] = empty == samples && !(soft && sure > 0 && keptNormal[i].squaredNorm() > 1e-4f) ? -1.f : sure;
+                    if (trust[i] < 0 && soft && sure > 0) {
+                        const float had = std::min(keptCount[i], recipe.remember * float(recipe.samples));
+                        now.light[i] = (now.light[i] * now.count[i] + kept[i] * had) / (now.count[i] + had);
+                        now.count[i] += had;
+                    }
                 }
             }
         });
@@ -297,10 +331,11 @@ struct FilmRenderer::Impl {
 
         // ---- Promedio con lo anterior, salvo donde la luz ha cambiado
         const std::vector<float> change = number > 0 ? changes(now, kept, keptCount, trust) : std::vector<float>();
-        const float most = recipe.remember * float(recipe.samples);
+        const std::vector<float> busy = nearMotion(alive, w, h);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, now.light.size(), 4096), [&](const tbb::blocked_range<size_t>& range) {
             for (size_t i = range.begin(); i < range.end(); ++i) {
                 if (!(trust[i] > 0)) continue;
+                const float most = std::lerp(recipe.remember, recipe.follow, busy[i]) * float(recipe.samples);
                 const float changed = change[i], had = std::min(keptCount[i], most) * (1 - changed) * std::min(trust[i] * 1.5f, 1.f), total = had + now.count[i];
                 now.light[i] = (now.light[i] * now.count[i] + kept[i] * had) / total;
                 if (now.soft[i]) {
@@ -348,9 +383,9 @@ struct FilmRenderer::Impl {
                         low = low.cwiseMin(c);
                         high = high.cwiseMax(c);
                     }
-                const Vec3 past = clean[i].cwiseMax(low * 0.85f).cwiseMin(high * 1.15f);
+                const Vec3 past = clean[i].cwiseMax(low * 0.95f).cwiseMin(high * 1.05f);
                 // Al moverse, mezclar tantas veces emborronaría: ahí la vista tampoco nota el temblor.
-                light[i] = mix(light[i], past, 0.8f * std::min(trust[i], 1.f) * std::exp(-flow[i].norm() / float(step)));
+                light[i] = mix(light[i], past, std::lerp(0.8f, 0.6f, busy[i]) * std::min(trust[i], 1.f) * std::exp(-flow[i].norm() / float(step)));
             }
         });
         stats.clean = lap();
@@ -372,12 +407,13 @@ struct FilmRenderer::Impl {
         tbb::parallel_for(0, height, [&](int y) {
             for (int x = 0; x < width; ++x) {
                 const size_t i = size_t(y) * size_t(width) + size_t(x);
-                const Vec3 c = toDisplay(filmTone(color[i] * cornerFall(x, y, width, height, options.vignette)) * fade) * 255;
+                const Vec3 c = onScreen(filmTone(color[i] * cornerFall(x, y, width, height, options.vignette)) * fade) * 255;
                 // Un poco de tramado para que los degradados suaves no salgan a franjas.
                 const float dither = Dice(i, 11)() - 0.5f;
                 for (int k = 0; k < 3; ++k) out.rgba[4 * i + size_t(k)] = uint8_t(std::clamp(int(std::lround(c[k] + dither * 0.9f)), 0, 255));
             }
         });
+        forgetOutlines(now, flow);
         past = std::move(now);
         shown = std::move(light);
         old = view;
@@ -387,7 +423,48 @@ struct FilmRenderer::Impl {
         return out;
     }
 
+    /// Cuánto le toca a cada lugar lo que se mueve: 1 encima y 0 a partir de un octavo de la altura.
+    static std::vector<float> nearMotion(const std::vector<uint8_t>& alive, int w, int h) {
+        constexpr int kSide = 4;
+        const int across = (w + kSide - 1) / kSide, down = (h + kSide - 1) / kSide;
+        std::vector<float> zone(size_t(across) * size_t(down), 0);
+        const auto at = [&](int x, int y) -> float& { return zone[size_t(y) * size_t(across) + size_t(x)]; };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (alive[size_t(y) * size_t(w) + size_t(x)]) at(x / kSide, y / kSide) = 1;
+        const float less = 8.f * kSide / float(h);
+        for (int y = 0; y < down; ++y) {
+            for (int x = 1; x < across; ++x) at(x, y) = std::max(at(x, y), at(x - 1, y) - less);
+            for (int x = across - 2; x >= 0; --x) at(x, y) = std::max(at(x, y), at(x + 1, y) - less);
+        }
+        for (int y = 1; y < down; ++y)
+            for (int x = 0; x < across; ++x) at(x, y) = std::max(at(x, y), at(x, y - 1) - less);
+        for (int y = down - 2; y >= 0; --y)
+            for (int x = 0; x < across; ++x) at(x, y) = std::max(at(x, y), at(x, y + 1) - less);
+        std::vector<float> out(alive.size());
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) out[size_t(y) * size_t(w) + size_t(x)] = std::min(1.f, 1.5f * at(x / kSide, y / kSide));
+        return out;
+    }
+
+    /// En el contorno de lo que se mueve, un píxel mezcla la luz de lo que se va y de lo
+    /// que queda. Si se aprovechara después, dejaría un rastro.
+    void forgetOutlines(Layers& now, const std::vector<Vec2>& flow) const {
+        std::vector<uint8_t> forget(now.count.size(), 0);
+        tbb::parallel_for(0, now.height, [&](int y) {
+            for (int x = 0; x < now.width; ++x) {
+                const size_t i = now.index(x, y);
+                for (int v = std::max(y - 1, 0); v <= std::min(y + 1, now.height - 1); ++v)
+                    for (int u = std::max(x - 1, 0); u <= std::min(x + 1, now.width - 1); ++u) forget[i] |= (flow[now.index(u, v)] - flow[i]).squaredNorm() > 0.1f;
+            }
+        });
+        for (size_t i = 0; i < forget.size(); ++i)
+            if (forget[i]) now.count[i] = 0;
+    }
+
     static float part(float v) { return v - std::floor(v); }
+    /// Qué se ve de lo que está a medio recortar: siempre lo mismo en cada píxel.
+    static float cutOf(size_t pixel, int s) { return part(0.6180339887f * float(s) + Dice(pixel, 7)()); }
     /// Lugar de la muestra `s` dentro del píxel. La primera, en el centro. En los cuadros
     /// grandes, cerca de él: los bordes se ponen después.
     float offset(int s, float ratio) const {
@@ -436,7 +513,7 @@ struct FilmRenderer::Impl {
                     }
                 if (n < 12) continue;
                 const double mean = sum / n, noise = std::sqrt(std::max(squares / n - mean * mean, 1e-12) / n), relative = std::abs(mean) / (level / n + std::abs(mean) + 1e-6);
-                zone[size_t(zy) * size_t(across) + size_t(zx)] = smooth(float(std::abs(mean) / noise), 3.5f, 8.f) * smooth(float(relative), 0.04f, 0.2f);
+                zone[size_t(zy) * size_t(across) + size_t(zx)] = smooth(float(std::abs(mean) / noise), 3.f, 6.f) * smooth(float(relative), 0.03f, 0.15f);
             }
         });
         std::vector<float> out(now.light.size(), 0);

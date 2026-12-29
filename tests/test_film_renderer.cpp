@@ -192,17 +192,14 @@ TEST_CASE("película: lo que se mueve deja estela y no deja fantasmas", "[film]"
         return im;
     };
     const Image crisp = run(0), blurred = run(0.5f);
-    // Píxeles a medias entre la caja y el fondo en una fila que la cruza.
+    // El mayor salto entre dos píxeles vecinos de una fila que cruza la caja.
     const auto edge = [](const Image& im) {
-        int n = 0;
-        for (int x = 1; x < im.width; ++x) {
-            const int step = std::abs(im.pixel(x, 27)[1] - im.pixel(x - 1, 27)[1]);
-            n += step > 40;
-        }
-        return n;
+        int most = 0;
+        for (int x = 1; x < im.width; ++x) most = std::max(most, std::abs(im.pixel(x, 27)[1] - im.pixel(x - 1, 27)[1]));
+        return most;
     };
-    CHECK(edge(crisp) >= 2);
-    CHECK(edge(blurred) < edge(crisp));
+    CHECK(edge(crisp) > 60);
+    CHECK(edge(blurred) < edge(crisp) * 0.75);
     // Donde ya no está la caja, el fondo es como si nunca hubiera pasado.
     FilmRenderer still(small());
     Image rest;
