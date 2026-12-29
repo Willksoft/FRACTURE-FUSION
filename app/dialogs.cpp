@@ -24,6 +24,8 @@ QString importFilter() {
 
 QString volumeFilter() { return QObject::tr("Humo VDB (*.vdb);;Todos los archivos (*)"); }
 
+QString soundFilter() { return QObject::tr("Sonido (*.wav *.mp3 *.flac *.ogg);;Todos los archivos (*)"); }
+
 QString exportFilter() {
     return QObject::tr("OBJ, para casi cualquier programa (*.obj);;GLB, con las texturas dentro (*.glb);;"
                        "STL, para impresión 3D (*.stl);;PLY, con colores (*.ply);;USD, para programas de cine, con la animación en un solo archivo (*.usda);;Alembic, animación ya calculada para otros programas (*.abc);;VDB, para humo y fuego (*.vdb)");

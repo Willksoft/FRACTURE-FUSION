@@ -14,6 +14,7 @@ QString withSuffix(QWidget* parent, const QString& file, const QString& suffix);
 /// Tipos de archivo que se ofrecen al elegir una malla o una imagen.
 QString importFilter();
 QString volumeFilter();
+QString soundFilter();
 QString exportFilter();
 QString imageFilter();
 QString imageExportFilter();

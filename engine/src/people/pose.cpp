@@ -49,7 +49,13 @@ Vec3 beside(const Vec3& main, const Vec3& side, const Vec3& other) {
     return across + (c - a * a.dot(c)) * (1.2f * lost * lost * lost);
 }
 /// Menor giro que lleva una dirección a otra.
-Mat3 swing(const Vec3& from, const Vec3& to) { return Eigen::Quaternionf::FromTwoVectors(from, to).toRotationMatrix(); }
+Mat3 swing(const Vec3& from, const Vec3& to) {
+    const Vec3 a = from.normalized(), b = to.normalized(), side = a.cross(b);
+    const float w = 1 + a.dot(b);
+    // Media vuelta: vale cualquier eje que sea perpendicular.
+    if (w < 1e-5f) return Eigen::AngleAxisf(float(kPi), a.unitOrthogonal()).toRotationMatrix();
+    return Eigen::Quaternionf(w, side.x(), side.y(), side.z()).normalized().toRotationMatrix();
+}
 /// Ángulo que gira `m` alrededor de un eje, sin contar lo demás.
 float twist(const Mat3& m, const Vec3& axis) {
     const Eigen::Quaternionf q(m);

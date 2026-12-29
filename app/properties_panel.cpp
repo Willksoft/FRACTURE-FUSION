@@ -292,7 +292,7 @@ QWidget* PropertiesPanel::makeControl(const ParamSpec& spec) {
     connect(browse, &QPushButton::clicked, this, [this, p, edit] {
         const QString file = p->type == ParamType::FileSave ? askExportFile(this, text(p->label), edit->text(), p->image)
                                                             : QFileDialog::getOpenFileName(this, text(p->label), edit->text(),
-                                                                                           p->image ? imageFilter() : p->volume ? volumeFilter() : importFilter());
+                                                                                           p->image ? imageFilter() : p->volume ? volumeFilter() : p->sound ? soundFilter() : importFilter());
         if (file.isEmpty()) return;
         change(*p, file.toStdString());
         editor_.endStep();
