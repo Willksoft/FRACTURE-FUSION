@@ -34,6 +34,39 @@ Cutout quiet(const Cutout& c) {
     return out;
 }
 
+/// ¿El dibujo es parecido en el centro y hacia los lados, como en un jarrón pintado? Una etiqueta o una
+/// cara solo están en el centro.
+bool evenPattern(const Cutout& c) {
+    constexpr int kBands = 24;
+    double apart = 0, contrast[2] = {};
+    int used = 0;
+    for (int band = 0; band < kBands; ++band) {
+        std::array<std::array<double, 4>, 2> sum{};  // tono a, tono b, luz y luz al cuadrado
+        std::array<double, 2> count{};
+        for (int y = c.height * band / kBands; y < c.height * (band + 1) / kBands; ++y) {
+            int from = c.width, to = -1;
+            for (int x = 0; x < c.width; ++x)
+                if (c.inside[c.distance.index(x, y)]) from = std::min(from, x), to = x;
+            for (int x = from; x <= to; ++x) {
+                const float s = std::abs(2 * float(x - from) / float(std::max(to - from, 1)) - 1);
+                if (s > 0.8f || (s > 0.35f && s < 0.45f)) continue;
+                const size_t k = s > 0.4f;
+                const Vec3 lab = toLab(c.color[c.distance.index(x, y)]);
+                sum[k][0] += double(lab.y()), sum[k][1] += double(lab.z()), sum[k][2] += double(lab.x()), sum[k][3] += double(lab.x()) * double(lab.x());
+                ++count[k];
+            }
+        }
+        if (count[0] < 8 || count[1] < 8) continue;
+        const auto mean = [&](size_t k, size_t what) { return sum[k][what] / count[k]; };
+        apart += std::hypot(mean(0, 0) - mean(1, 0), mean(0, 1) - mean(1, 1), 0.4 * (mean(0, 2) - mean(1, 2)));
+        for (size_t k = 0; k < 2; ++k) contrast[k] += std::sqrt(std::max(mean(k, 3) - mean(k, 2) * mean(k, 2), 0.0));
+        ++used;
+    }
+    if (used == 0) return false;
+    const double ratio = (contrast[0] / used + 2) / (contrast[1] / used + 2);
+    return apart / used < 6 && ratio > 0.55 && ratio < 1.8;
+}
+
 struct Chart {
     Ortho camera;
     Seen seen;
@@ -48,7 +81,7 @@ float ramp(float from, float to, float x) {
 
 }  // namespace
 
-void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_token stop) {
+void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_token stop, bool turned) {
     const Bounds box = mesh.bounds();
     const Vec3 size = box.size().cwiseMax(1e-6f);
     const TriMesh tri = triangulate(mesh);
@@ -156,7 +189,21 @@ void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_to
         const float front = c.seen.depth[size_t(j) * size_t(c.camera.width) + size_t(i)], gap = front - p.dot(c.camera.toward), slack = 0.02f * size.maxCoeff();
         return front < -1e30f ? 1.f : 1 - ramp(slack, 2 * slack, gap);
     };
+    const bool around = turned && !views.side && !views.back && evenPattern(views.front);
     const auto colorAt = [&](const Vec3& p, const Vec3& n) {
+        if (around) {
+            // Hasta 60 grados se ve bien en la foto. Los otros 240 repiten eso de un lado a otro, tres veces y
+            // en espejo, para que no haya costura.
+            const float x = p.x() - middle.x(), z = p.z() - middle.z(), turn = std::atan2(x, z) * 180 / kPi;
+            float seen_ = turn;
+            if (std::abs(turn) > 60) {
+                const float along = (turn > 0 ? turn - 60 : turn + 300) / 80;  // de 0 a 3
+                const int lap = std::min(int(along), 2);
+                const float in = along - float(lap);
+                seen_ = lap % 2 ? 120 * in - 60 : 60 - 120 * in;
+            }
+            return look(views.front, 0.5f + std::hypot(x, z) * std::sin(seen_ * kPi / 180) / size.x(), (box.max.y() - p.y()) / size.y(), 0);
+        }
         const float u = (p.x() - middle.x()) / size.x() + 0.5f, v = (box.max.y() - p.y()) / size.y(), w = (p.z() - middle.z()) / size.z() + 0.5f;
         const float grazing = 1 - std::abs(n.z());
         const float inward = views.side ? 0.f : 0.035f * grazing * grazing;

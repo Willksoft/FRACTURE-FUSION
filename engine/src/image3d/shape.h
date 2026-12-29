@@ -35,6 +35,7 @@ struct ShapeInfo {
 Geometry shapeFrom(const Views& views, const ShapeOptions& options, std::stop_token stop, const std::function<void(std::string)>& warn, ShapeInfo* info = nullptr);
 
 /// Pone las fotos sobre la malla de shapeFrom(), en una sola imagen con las uniones fundidas.
-void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_token stop);
+/// `turned`: es un objeto torneado, y un dibujo parejo se puede envolver a su alrededor.
+void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_token stop, bool turned = false);
 
 }  // namespace ff::image3d

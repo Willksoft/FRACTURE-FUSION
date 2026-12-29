@@ -27,8 +27,9 @@ Geometry imageTo3d(CookContext& c) {
         s.thickness = float(c.getFloat("thickness"));
         s.roundness = float(c.getFloat("roundness"));
         s.detail = c.getInt("detail");
-        Geometry g = shapeFrom(views, s, c.stopToken(), warn);
-        paintFrom(g, views, float(c.getFloat("roughness")), c.stopToken());
+        ShapeInfo info;
+        Geometry g = shapeFrom(views, s, c.stopToken(), warn, &info);
+        paintFrom(g, views, float(c.getFloat("roughness")), c.stopToken(), info.turned);
         c.checkCancelled();
         const Vec3 at = c.getVec3("position");
         const Eigen::Matrix3f turn = Eigen::AngleAxisf(float(c.getFloat("turn") * kPi / 180), Vec3::UnitY()).toRotationMatrix();

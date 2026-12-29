@@ -147,6 +147,7 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
                 if (length < 4) continue;
                 // Los trocitos de una cuesta (el pico de una jarra) no son finales, aunque cada uno lo parezca.
                 if (slope[d.index(sx, sy)] && length < across / 10) continue;
+                if (std::abs(run.back() - run.front()) * 5 > 2 * length) continue;  // ni los de una curva a 45 grados
                 // Los dos extremos tienen que ser esquinas: en un círculo la curva dobla poco a poco.
                 const int corner = std::max(3, int(0.13f * float(length)));
                 const auto turns = [&](int i, int j, int side) {
