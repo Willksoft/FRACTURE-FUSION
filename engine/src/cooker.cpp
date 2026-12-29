@@ -131,9 +131,21 @@ struct Cooker::Run {
         info.key = keyOf(node, type, context(node.params, {}, 1), inputKeys);
     }
 
+    /// Fotograma en el que hace falta cada entrada, o 0 si no hace falta.
+    std::vector<int> inputFrames(const Node& node, int frame) const {
+        const NodeType& type = graph.typeOf(node);
+        if (!type.spans) return std::vector<int>(node.inputs.size(), frame);
+        std::vector<int> frames(node.inputs.size(), 0);
+        for (const InputSpan& s : type.spans(context(node.params, {}, frame), node.inputs.size()))
+            if (s.input < frames.size() && frame >= s.start && frame < s.start + s.length) frames[s.input] = std::max(1, s.first + frame - s.start);
+        return frames;
+    }
+
     std::vector<GeometryPtr> inputsAt(const Node& node, int frame) {
         std::vector<GeometryPtr> inputs;
-        for (NodeId input : node.inputs) inputs.push_back(input == kNoNode ? nullptr : evaluate(input, frame));
+        const auto frames = inputFrames(node, frame);
+        for (size_t i = 0; i < node.inputs.size(); ++i)
+            inputs.push_back(node.inputs[i] == kNoNode || frames[i] == 0 ? nullptr : evaluate(node.inputs[i], frames[i]));
         return inputs;
     }
 
@@ -228,7 +240,26 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
     frame = std::max(frame, 1);
     Run run{*this, graph, baseDir, stop, result, {}};
     std::set<NodeId> failed;
-    for (NodeId id : graph.upstream(target)) {
+    const auto order = graph.upstream(target);
+    // De atrás hacia delante: qué nodos hacen falta y en qué fotograma.
+    std::map<NodeId, int> wanted{{target, frame}};
+    std::map<NodeId, std::vector<int>> asked;
+    std::map<NodeId, std::string> problems;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const auto want = wanted.find(*it);
+        if (want == wanted.end()) continue;
+        const Node& node = *graph.find(*it);
+        auto& frames = asked[*it];
+        try {
+            frames = run.inputFrames(node, want->second);
+        } catch (const std::exception& e) {
+            frames.assign(node.inputs.size(), 0);
+            problems[*it] = e.what();
+        }
+        for (size_t i = 0; i < frames.size(); ++i)
+            if (node.inputs[i] != kNoNode && frames[i] > 0) wanted.try_emplace(node.inputs[i], frames[i]);
+    }
+    for (NodeId id : order) {
         const Node& node = *graph.find(id);
         NodeReport& report = result.reports[id];
         const auto fail = [&](std::string message) {
@@ -238,7 +269,19 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
         };
         try {
             run.prepare(id);
-            if (std::any_of(node.inputs.begin(), node.inputs.end(), [&](NodeId n) { return failed.contains(n); })) {
+            const auto want = wanted.find(id);
+            if (want == wanted.end()) continue;  // es de otro plano
+            if (const auto problem = problems.find(id); problem != problems.end()) {
+                fail(problem->second);
+                continue;
+            }
+            const auto& frames = asked[id];
+            const auto blocked = [&] {
+                for (size_t i = 0; i < node.inputs.size(); ++i)
+                    if (frames[i] > 0 && failed.contains(node.inputs[i])) return true;
+                return false;
+            };
+            if (blocked()) {
                 report.state = NodeReport::State::Blocked;
                 report.message = "Falla un nodo anterior";
                 failed.insert(id);
@@ -248,14 +291,14 @@ CookResult Cooker::cook(const Graph& graph, NodeId target, const std::filesystem
                 fail(std::move(missing));
                 continue;
             }
-            const auto geometry = run.evaluate(id, frame);
+            const auto geometry = run.evaluate(id, want->second);
             report.points = geometry->pointCount();
             report.prims = geometry->primCount();
             if (geometry->picture) {
                 report.width = geometry->picture->width;
                 report.height = geometry->picture->height;
             }
-            if (auto& w = run.infos[id].warnings[run.infos[id].timed ? frame : 0]; !w.empty()) {
+            if (auto& w = run.infos[id].warnings[run.infos[id].timed ? want->second : 0]; !w.empty()) {
                 report.state = NodeReport::State::Warning;
                 report.message = w;
             }

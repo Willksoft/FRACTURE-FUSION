@@ -42,6 +42,10 @@ void registerAlembic(Registry& registry);
 void registerAi(Registry& registry);
 void registerPaint(Registry& registry);
 void registerCameraTrack(Registry& registry);
+void registerFilm(Registry& registry);
+void registerHuman(Registry& registry);
+void registerVoice(Registry& registry);
+void registerLibrary(Registry& registry);
 void registerExpression(Registry& registry);
 
 /// Fecha y tamaño de los archivos de esos parámetros: si cambian, hay que volver a leerlos.
@@ -76,6 +80,7 @@ inline constexpr const char* destroy = "Destruir";
 inline constexpr const char* simulate = "Simular";
 inline constexpr const char* look = "Aspecto";
 inline constexpr const char* compose = "Composición";
+inline constexpr const char* cinema = "Cine";
 inline constexpr const char* extend = "Extensiones";
 inline constexpr const char* organize = "Organizar";
 inline constexpr const char* files = "Archivos";

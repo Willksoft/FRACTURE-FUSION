@@ -40,6 +40,10 @@ Registry& shared() {
         nodes::registerAlembic(r);
         nodes::registerAi(r);
         nodes::registerCameraTrack(r);
+        nodes::registerFilm(r);
+        nodes::registerHuman(r);
+        nodes::registerVoice(r);
+        nodes::registerLibrary(r);
         return r;
     }();
     return registry;

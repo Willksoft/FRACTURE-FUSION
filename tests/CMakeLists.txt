@@ -4,7 +4,8 @@ file(GLOB FF_ENGINE_TESTS CONFIGURE_DEPENDS
   test_geometry.cpp test_graph.cpp test_cooker.cpp test_nodes.cpp
   test_obj.cpp test_fracture.cpp test_document.cpp test_animation.cpp test_simulation.cpp test_particles.cpp test_fluids.cpp test_python.cpp
   test_expression.cpp test_modeling.cpp test_growth.cpp test_soft.cpp test_textures.cpp test_formats.cpp test_images.cpp test_characters.cpp test_roto_track.cpp test_sequences.cpp
-  test_paint.cpp test_volumes.cpp test_alembic.cpp test_ai.cpp test_usd_read.cpp test_camera_track.cpp)
+  test_paint.cpp test_volumes.cpp test_alembic.cpp test_ai.cpp test_usd_read.cpp test_camera_track.cpp
+  test_film.cpp test_human.cpp test_sound.cpp test_library.cpp test_screenplay.cpp test_assistant.cpp)
 add_executable(ff_engine_tests ${FF_ENGINE_TESTS})
 target_link_libraries(ff_engine_tests PRIVATE ff_engine TBB::tbb Catch2::Catch2WithMain)
 # Los cálculos de fluidos se prueban también por dentro.

@@ -10,7 +10,7 @@ namespace {
 
 constexpr std::string_view kOwn = "material", kRoughness = "roughness", kMetal = "metal", kEmission = "emission", kGlass = "glass",
                            kTexture = "texture", kRoughTexture = "rough_texture", kBumpTexture = "bump_texture", kBump = "bump",
-                           kNormalTexture = "normal_texture", kNormalAmount = "normal_amount";
+                           kNormalTexture = "normal_texture", kNormalAmount = "normal_amount", kSkin = "skin";
 
 /// Un valor imposible, como la división por cero de un código, cuenta como el mínimo.
 float valueOr(const std::vector<float>* column, size_t row, float other, float most = 1) {
@@ -25,7 +25,7 @@ double pieceSpread(int32_t piece) { return std::fmod(piece * 0.6180339887498949 
 
 Materials::Columns::Columns(const AttributeTable& t)
     : own(t.find<int32_t>(kOwn)), color(t.find<Vec3>(attr::color)), roughness(t.find<float>(kRoughness)),
-      metal(t.find<float>(kMetal)), emission(t.find<float>(kEmission)), glass(t.find<float>(kGlass)), bump(t.find<float>(kBump)), normalAmount(t.find<float>(kNormalAmount)),
+      metal(t.find<float>(kMetal)), emission(t.find<float>(kEmission)), glass(t.find<float>(kGlass)), skin(t.find<float>(kSkin)), bump(t.find<float>(kBump)), normalAmount(t.find<float>(kNormalAmount)),
       texture(t.find<int32_t>(kTexture)), roughTexture(t.find<int32_t>(kRoughTexture)), bumpTexture(t.find<int32_t>(kBumpTexture)),
       normalTexture(t.find<int32_t>(kNormalTexture)) {}
 
@@ -36,6 +36,7 @@ bool Materials::Columns::read(size_t row, Material& out) const {
     out.metal = valueOr(metal, row, 0);
     out.emission = valueOr(emission, row, 0, 1e5f);
     out.glass = valueOr(glass, row, 0);
+    out.skin = valueOr(skin, row, 0);
     out.texture = texture ? (*texture)[row] : 0;
     out.roughTexture = roughTexture ? (*roughTexture)[row] : 0;
     out.bumpTexture = bumpTexture ? (*bumpTexture)[row] : 0;
@@ -105,6 +106,7 @@ void writeMaterials(AttributeTable& table, const Chosen& chosen) {
     column(kBump, &Material::bump);
     column(kNormalTexture, &Material::normalTexture);
     column(kNormalAmount, &Material::normalAmount);
+    column(kSkin, &Material::skin);
 }
 
 }  // namespace
@@ -138,6 +140,7 @@ void eachValue(Settings& s, const Fn& fn) {
     fn("scene_sun", s.sun), fn("scene_sun_height", s.sunHeight), fn("scene_sun_turn", s.sunTurn), fn("scene_sun_size", s.sunSize);
     fn("scene_sun_color", s.sunColor), fn("scene_sky", s.sky), fn("scene_sky_color", s.skyColor);
     fn("scene_ground_height", s.groundHeight), fn("scene_ground_color", s.groundColor), fn("scene_exposure", s.exposure);
+    fn("scene_environment", s.environment), fn("scene_environment_turn", s.environmentTurn), fn("scene_fade", s.fade);
 }
 
 }  // namespace

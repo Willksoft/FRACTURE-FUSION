@@ -18,6 +18,8 @@ struct Material {
     int32_t normalTexture = 0;  ///< Mapa de normales, con el verde hacia arriba.
     float normalAmount = 1;     ///< 0: liso. 1: como en la imagen.
 
+    float skin = 0;           ///< Luz que entra y sale enrojecida, como en la piel. De 0 a 1.
+
     bool usesImages() const { return texture || roughTexture || bumpTexture || normalTexture; }
 };
 
@@ -38,7 +40,7 @@ private:
         bool read(size_t row, Material& out) const;
         const std::vector<int32_t>* own;
         const std::vector<Vec3>* color;
-        const std::vector<float>*roughness, *metal, *emission, *glass, *bump, *normalAmount;
+        const std::vector<float>*roughness, *metal, *emission, *glass, *skin, *bump, *normalAmount;
         const std::vector<int32_t>*texture, *roughTexture, *bumpTexture, *normalTexture;
     };
     Columns prims_, points_;
@@ -70,6 +72,10 @@ struct SceneSettings {
     float groundHeight = 0;
     Vec3 groundColor = Vec3(0.6f, 0.6f, 0.6f);
     float exposure = 0;  ///< Pasos de fotografía: +1 es el doble de luz.
+
+    int32_t environment = 0;    ///< Imagen de 360° (ff::textures) que rodea e ilumina la escena. 0: el cielo de color.
+    float environmentTurn = 0;  ///< En grados.
+    float fade = 1;             ///< 0: en negro. Para los fundidos.
 
     void store(Geometry& geometry) const;
     static SceneSettings of(const Geometry& geometry);

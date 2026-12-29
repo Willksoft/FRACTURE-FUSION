@@ -13,6 +13,7 @@ QColor categoryColor(const std::string& category) {
     if (category == "Simular") return {0x3f, 0xc6, 0xc0};
     if (category == "Aspecto") return {0xf2, 0x6d, 0x9b};
     if (category == "Composición") return {0xb5, 0xd6, 0x5c};
+    if (category == "Cine") return {0xf2, 0x6d, 0x6d};
     if (category == "Extensiones") return {0xe8, 0xc5, 0x47};
     if (category == "Archivos") return good;
     return {0x8f, 0x96, 0xa3};
