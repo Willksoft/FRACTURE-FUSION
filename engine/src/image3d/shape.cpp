@@ -121,7 +121,7 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
                     if (edge(i, s)) return s;
             return -1;
         };
-        std::vector<uint8_t> done(d.v.size(), 0);
+        std::vector<uint8_t> done(d.v.size(), 0), slope(d.v.size(), 0);
         for (int i0 = 0; i0 < across; ++i0)
             for (int j0 = 0; j0 < along; ++j0) {
                 const auto [sx, sy] = point(i0, j0);
@@ -132,7 +132,11 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
                     if (j < 0) break;
                     // Se acaba donde la pendiente pasa de un tercio.
                     const int back = std::min<int>(int(run.size()), 8);
-                    if (back >= 6 && std::abs(j - run[run.size() - size_t(back)]) * 3 > back) break;
+                    if (const int rise = std::abs(j - run[run.size() - size_t(back)]); back >= 6 && rise * 3 > back) {
+                        if (rise < 2 * back)
+                            if (const auto [x, y] = point(i, j); in(x, y)) slope[d.index(x, y)] = 1;
+                        break;
+                    }
                     run.push_back(j);
                 }
                 const int length = int(run.size());
@@ -141,6 +145,8 @@ std::array<std::vector<uint8_t>, 4> flatEnds(const Plane& d) {
                     done[d.index(x, y)] = 1;
                 }
                 if (length < 4) continue;
+                // Los trocitos de una cuesta (el pico de una jarra) no son finales, aunque cada uno lo parezca.
+                if (slope[d.index(sx, sy)] && length < across / 10) continue;
                 // Los dos extremos tienen que ser esquinas: en un círculo la curva dobla poco a poco.
                 const int corner = std::max(3, int(0.13f * float(length)));
                 const auto turns = [&](int i, int j, int side) {
@@ -617,7 +623,7 @@ private:
         for (const int way : {1, -1})
             for (int q = z + way; q >= 0 && q < side_.width; q += way, ++length)
                 if (const int other = side_.start[side_.index(q, y)]; other < 0 || std::abs(other - from) > window_ / 3) break;
-        return length > std::max(high, side_.extent / 10);
+        return length > std::max(high, side_.extent * 3 / 10);
     }
 
     int tall_ = 0, window_ = 0;

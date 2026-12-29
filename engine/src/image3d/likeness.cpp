@@ -74,9 +74,12 @@ Vec3 heat(float t) {
 }
 
 Image sheetOf(const Canvas& c, const Plane& difference, const Report& r, float gain) {
-    // Cuatro cuadros en fila y un renglón arriba con lo que es cada uno.
+    // Cuatro cuadros con lo que es cada uno encima: en fila o, si el objeto es ancho, de dos en dos.
     const int gap = 8, header = std::max(22, c.height / 16), footer = header, pane = c.width;
-    const int width = 4 * pane + 5 * gap, height = c.height + header + footer;
+    const int columns = c.width > 1.4f * float(c.height) ? 2 : 4, lines = 4 / columns;
+    const int width = columns * pane + (columns + 1) * gap, height = lines * (c.height + header) + footer;
+    const auto left = [&](int k) { return gap + k % columns * (pane + gap); };
+    const auto top = [&](int k) { return k / columns * (c.height + header); };
     std::vector<Vec3> out(size_t(width) * size_t(height), Vec3::Constant(0.11f));
     const auto reference = outlineOf(c.reference, c.width, c.height), model = outlineOf(c.model, c.width, c.height);
     const auto near_ = [&](const std::vector<uint8_t>& line, int x, int y) {
@@ -98,7 +101,7 @@ Image sheetOf(const Canvas& c, const Plane& difference, const Report& r, float g
             else if (c.reference[i]) d = Vec3(1, 0.25f, 0.25f);
             else if (c.model[i]) d = Vec3(0.3f, 1, 0.35f);
             const std::array<Vec3, 4> panes{a, b, both, d};
-            for (int k = 0; k < 4; ++k) out[size_t(y + header) * size_t(width) + size_t(gap + k * (pane + gap) + x)] = panes[size_t(k)];
+            for (int k = 0; k < 4; ++k) out[size_t(top(k) + header + y) * size_t(width) + size_t(left(k) + x)] = panes[size_t(k)];
         }
     const auto write = [&](const std::string& text, const Vec2& at, float size, float align, const Vec3& color) {
         const auto cover = drawText(text, width, height, at, size, align);
@@ -106,7 +109,7 @@ Image sheetOf(const Canvas& c, const Plane& difference, const Report& r, float g
     };
     const std::array<const char*, 4> titles{"Imagen", "Modelo", "Rojo: imagen. Verde: modelo", "Diferencia de color"};
     const float letter = std::min(0.62f * float(header), float(pane) / 14);
-    for (int k = 0; k < 4; ++k) write(titles[size_t(k)], Vec2(float(gap + k * (pane + gap)) + float(pane) / 2, float(header) / 2), letter, 0.5f, Vec3::Constant(0.92f));
+    for (int k = 0; k < 4; ++k) write(titles[size_t(k)], Vec2(float(left(k)) + float(pane) / 2, float(top(k)) + float(header) / 2), letter, 0.5f, Vec3::Constant(0.92f));
     write("Silueta " + decimal(r.silhouette, 3) + "   borde " + decimal(r.edge, 2) + " %   color " + decimal(r.color, 1), Vec2(float(width) / 2, float(height - footer / 2)), letter, 0.5f, Vec3::Constant(0.92f));
     Image image;
     image.width = width, image.height = height;

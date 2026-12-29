@@ -169,6 +169,8 @@ void paintFrom(Geometry& mesh, const Views& views, float roughness, std::stop_to
         else f = ramp(-0.35f, 0.3f, n.z()), b = 1 - f;
         f *= visible(4, p), b *= visible(5, p);
         if (f > 0) add(look(views.front, u, v, inward), f);
+        // Sin foto de atrás, el tono lo da la de lado: enseña el canto de esa espalda, y no la cara de delante.
+        if (b > 0 && !views.back && views.side) add(look(*views.side, 1 - w, v, 0.02f), 0.75f * b), b *= 0.25f;
         if (b > 0) add(look(back, 1 - u, v, inward), b);
         if (views.side) {
             if (const float s = frontal(std::abs(n.x())) * visible(n.x() > 0 ? 0 : 1, p); s > 0) add(look(*views.side, 1 - w, v, 0), s);

@@ -17,6 +17,7 @@ Cada renglón: lo que se nota → por qué pasa → cómo se arregla. Se lee ant
 - `ajusta` deja una medida rara en el fondo → solo se le dio la vista de frente → añade la de lado.
 - Dos patas que deberían ser iguales salen distintas → se escribieron con medidas distintas desde el principio → escríbelas con el mismo número, o usa `espejo`: lo que empieza igual se mueve junto.
 - Parece de juguete → cantos vivos, todo del mismo grosor y un solo color → `redondo` de 3 a 8 mm en muebles, grosores distintos y dos o tres materiales.
+- Una mesa ajustada se queda en 0,94 → faltaban las escuadras entre las patas y el tablero, y `compara` lo decía: «Falta forma en…» justo en las esquinas → una caja inclinada en cada una y otro `ajusta`: 0,98.
 - Las juntas quedan toscas → se dejó un hueco de verdad entre las piezas → una junta es una línea de 1 a 2 mm, o va en el dibujo de la textura.
 
 ## De una foto
@@ -28,6 +29,7 @@ Cada renglón: lo que se nota → por qué pasa → cómo se arregla. Se lee ant
 
 ## Color y material
 
+- «madera oscura» sale gris → «claro» y «oscuro» cambian el color escrito, y sin color parten del gris → di el color: `madera marrón oscura`.
 - Negro o gris sin vida en la sombra → color demasiado oscuro → casi nada es negro del todo: sube un poco y dale algo de brillo.
 - El oro parece mostaza → demasiado saturado → `latón` o un tono más claro y más gris; el reflejo pone el resto.
 - Parece plastilina → todo con el mismo brillo → cambia `rugoso` de una pieza a otra.
