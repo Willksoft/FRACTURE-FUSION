@@ -43,6 +43,8 @@ Registry& shared() {
         nodes::registerFilm(r);
         nodes::registerSets(r);
         nodes::registerObject(r);
+        nodes::registerOutdoors(r);
+        nodes::registerFoley(r);
         nodes::registerHuman(r);
         nodes::registerVoice(r);
         nodes::registerLibrary(r);

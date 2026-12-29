@@ -7,6 +7,7 @@
 #include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
+#include "studio_panel.h"
 #include "timeline_bar.h"
 #include "trust.h"
 #include "viewport.h"
@@ -26,6 +27,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -84,7 +86,11 @@ MainWindow::MainWindow() {
     leftLayout->addWidget(views_, 1);
     leftLayout->addWidget(timeline_);
     main->addWidget(left);
-    main->addWidget(lower);
+    studio_ = new StudioPanel(editor_);
+    side_ = new QTabWidget;
+    side_->addTab(lower, tr("Nodos"));
+    side_->addTab(studio_, tr("Estudio"));
+    main->addWidget(side_);
     main->setStretchFactor(0, 1);
     main->setSizes({920, 480});
     main->setChildrenCollapsible(false);
@@ -138,6 +144,15 @@ MainWindow::MainWindow() {
     connect(pictureView_, &PictureView::handleRemoved, this, [this](int i) {
         editRoto(tr("Quitar un punto"), [&](Roto& r, int, bool) { r.remove(size_t(i)); });
     });
+    connect(studio_, &StudioPanel::filmReady, this, [this](const Graph& film) {
+        if (!confirmDiscard()) return;
+        editor_.reset(film, {});
+    });
+    connect(studio_, &StudioPanel::frameWanted, this, [this](int frame) {
+        timeline_->setPlaying(false);
+        timeline_->setFrame(frame);
+    });
+    connect(studio_, &StudioPanel::sceneChanged, this, [this] { frameNext_ = true; });
     timeline_->waiting = [this] { return cooking_.busy(); };
     connect(timeline_, &TimelineBar::frameChanged, this, [this](int frame) {
         properties_->setFrame(frame);
@@ -165,6 +180,8 @@ MainWindow::MainWindow() {
     resize(1400, 900);
     newProject();
 }
+
+void MainWindow::showStudio(bool on) { side_->setCurrentIndex(on ? 1 : 0); }
 
 MainWindow::~MainWindow() {
     // Un campo de texto aplica lo escrito al perder el foco, y para eso el

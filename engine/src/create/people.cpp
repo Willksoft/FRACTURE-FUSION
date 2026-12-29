@@ -76,8 +76,8 @@ Person person(std::string_view name, std::string_view description) {
     p.seed = int(luck % 9973) + 1;
 
     const std::string first = words::plain(name.substr(0, name.find(' ')));
-    const bool man = hasAny(t, {"hombre", "chico", "nino", "senor", "abuelo", "anciano", "padre", "hijo", "joven alto", "varon", "bebe varon", "rey", "medico", "policia hombre", "el"});
-    const bool woman = hasAny(t, {"mujer", "chica", "nina", "senora", "abuela", "anciana", "madre", "hija", "reina", "medica", "doctora", "ella"});
+    const bool man = hasAny(t, {"hombre", "chico", "nino", "senor", "abuelo", "anciano", "padre", "hijo", "joven alto", "varon", "bebe varon", "rey", "medico", "policia hombre"});
+    const bool woman = hasAny(t, {"mujer", "chica", "nina", "senora", "abuela", "anciana", "madre", "hija", "reina", "medica", "doctora"});
     if (man != woman) p.sex = man ? "male" : "female";
     else {
         // Sin más datos, por la terminación del nombre del personaje. Se cambia escribiendo «hombre» o «mujer».
@@ -101,8 +101,7 @@ Person person(std::string_view name, std::string_view description) {
     for (size_t i = 0; i < list.size(); ++i)
         if (const auto n = words::number(list[i].substr(0, list[i].find_first_not_of("0123456789"))); n && *n >= 1 && *n <= 110) {
             const bool years = i + 1 < list.size() && list[i + 1].starts_with("ano");
-            const bool alone = phrases(t).size() > 1 && std::any_of(phrases(t).begin(), phrases(t).end(), [&](const std::string&) { return false; });
-            bool whole = alone;
+            bool whole = false;
             for (const std::string& f : phrases(t)) whole |= words::trimmed(f) == words::trimmed(list[i].substr(0, list[i].find_first_not_of("0123456789")));
             if (years || whole) p.age = std::clamp(*n, 5.0, 90.0);
         }

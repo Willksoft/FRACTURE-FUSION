@@ -92,4 +92,15 @@ std::filesystem::path numberedFile(const std::filesystem::path& path, int frame)
     return path.parent_path() / fromUtf8(toUtf8(path.stem()) + "_" + number + toUtf8(path.extension()));
 }
 
+std::string base64(std::string_view data) {
+    static constexpr char kSigns[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(data.size() * 4 / 3 + 4);
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const uint32_t v = uint32_t(uint8_t(data[i])) << 16 | (i + 1 < data.size() ? uint32_t(uint8_t(data[i + 1])) << 8 : 0) | (i + 2 < data.size() ? uint32_t(uint8_t(data[i + 2])) : 0);
+        out += kSigns[v >> 18], out += kSigns[v >> 12 & 63], out += i + 1 < data.size() ? kSigns[v >> 6 & 63] : '=', out += i + 2 < data.size() ? kSigns[v & 63] : '=';
+    }
+    return out;
+}
+
 }  // namespace ff

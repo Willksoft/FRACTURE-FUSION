@@ -11,6 +11,7 @@
 
 class QLabel;
 class QStackedWidget;
+class QTabWidget;
 
 namespace ff {
 
@@ -18,6 +19,7 @@ namespace ff {
 QString extensionFolder();
 
 class PropertiesPanel;
+class StudioPanel;
 class RenderWindow;
 class TimelineBar;
 class PictureView;
@@ -44,6 +46,9 @@ public:
     Viewport& viewport() { return *viewport_; }
     TimelineBar& timeline() { return *timeline_; }
     RenderWindow& renderWindow() { return *render_; }
+    StudioPanel& studio() { return *studio_; }
+    /// Enseña el panel para hacer películas sin tocar los nodos.
+    void showStudio(bool on = true);
     PaintTool& paint() { return paint_; }
     CookController& cooking() { return cooking_; }
 
@@ -86,6 +91,8 @@ private:
     Viewport* viewport_;
     PictureView* pictureView_;  ///< Ocupa el lugar de la vista 3D cuando el resultado es una imagen.
     QStackedWidget* views_;
+    StudioPanel* studio_;
+    QTabWidget* side_;
     TimelineBar* timeline_;
     RenderWindow* render_;
     std::shared_ptr<const Geometry> geometry_;  ///< Lo último que se ha calculado, para el render final.

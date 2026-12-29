@@ -45,6 +45,8 @@ void registerCameraTrack(Registry& registry);
 void registerFilm(Registry& registry);
 void registerSets(Registry& registry);
 void registerObject(Registry& registry);
+void registerOutdoors(Registry& registry);
+void registerFoley(Registry& registry);
 void registerHuman(Registry& registry);
 void registerVoice(Registry& registry);
 void registerLibrary(Registry& registry);

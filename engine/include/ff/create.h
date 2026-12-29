@@ -35,6 +35,8 @@ struct Object {
 
 /// Un objeto conocido: «taza roja», «mesa de madera oscura grande». Nada si no se conoce.
 std::optional<Object> object(std::string_view description);
+/// Un sonido descrito: «lluvia», «pasos», «música triste», o un archivo. Nada si no se conoce.
+std::optional<Object> sound(std::string_view description, bool music = false);
 /// Nombres de los que se conocen.
 std::vector<std::string> objects();
 
@@ -42,5 +44,7 @@ std::vector<std::string> objects();
 /// azul» y añade los nodos al grafo, unidos a la escena que se ve. Devuelve lo añadido;
 /// vacío si no se entiende nada.
 std::vector<NodeId> add(Graph& graph, std::string_view request);
+/// Añade un objeto de piezas o un efecto de sonido ya hecho, colocado como los demás.
+NodeId add(Graph& graph, const Object& object);
 
 }  // namespace ff::create

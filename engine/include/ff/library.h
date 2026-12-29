@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ff/math.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -40,5 +42,26 @@ struct Response {
     std::string body;
 };
 Response ask(const Request& request, std::stop_token stop = {});
+
+// ---- Luces, materiales y muebles de Poly Haven (polyhaven.com), de dominio público (CC0)
+
+/// Algo de la lista que va dentro del programa, para elegir sin internet.
+struct Asset {
+    std::string kind;   ///< "luz", "material" o "mueble".
+    std::string id;     ///< Identificador de Poly Haven.
+    std::string name;   ///< En español.
+    std::string words;  ///< Para buscar, sin tildes.
+    Vec3 size;          ///< En metros: ancho, alto y fondo de un mueble; lados de la foto de un material; 0 en las luces.
+    int64_t bytes = 0;  ///< Lo que ocupa la descarga, más o menos.
+};
+const std::vector<Asset>& catalog();
+
+/// Descarga una luz, un material o un mueble, esté o no en catalog(). Comprueba el
+/// tamaño y el resumen MD5 que da Poly Haven. Solo se llama si la persona lo pide.
+/// `progress` recibe de 0 a 1. Lanza std::runtime_error; si falla, no deja nada a medias.
+void install(const std::string& kind, const std::string& id, const std::function<void(double)>& progress = {}, std::stop_token stop = {});
+/// Archivo principal ya descargado: la imagen de la luz, la malla del mueble o el
+/// color del material. Vacío si no está.
+std::filesystem::path installed(const std::string& kind, const std::string& id);
 
 }  // namespace ff::library

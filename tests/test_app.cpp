@@ -5,6 +5,7 @@
 #include "picture_view.h"
 #include "properties_panel.h"
 #include "render_window.h"
+#include "studio_panel.h"
 #include "timeline_bar.h"
 #include "viewport.h"
 
@@ -736,6 +737,54 @@ private Q_SLOTS:
         QVERIFY(graph().findByName("ladrillo"));
         const QString path = QString::fromStdString(std::get<std::string>(graph().findByName("ladrillo")->params.at("texture")));
         QVERIFY2(QFileInfo(path).isAbsolute() && QFileInfo::exists(path), qPrintable(path));
+        QVERIFY(settled());
+    }
+    void delGuionSaleLaPelicula() {
+        clear();
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        studio.findChild<QPlainTextEdit*>("script")->setPlainText("PERSONAJES\nAna: mujer\n\nINT. COCINA - DÍA\n\nAna entra.\n\nANA\nHola.\n");
+        QTest::mouseClick(studio.findChild<QPushButton*>("film"), Qt::LeftButton);
+        QVERIFY(studio.busy());
+        QVERIFY(ended.wait(20000));
+        QVERIFY2(graph().findByName("Ana"), qPrintable(studio.message()));
+        auto* shots = studio.findChild<QListWidget*>("shots");
+        QVERIFY(shots->count() > 1);
+        shots->setCurrentRow(1);
+        QVERIFY(window->timeline().frame() > 1);
+        QVERIFY(settled());
+    }
+    void seCreaConUnaFrase() {
+        clear();
+        StudioPanel& studio = window->studio();
+        QSignalSpy ended(&studio, &StudioPanel::ended);
+        auto* request = studio.findChild<QPlainTextEdit*>("request");
+        request->setPlainText("una taza roja y una silla");
+        QTest::mouseClick(studio.findChild<QPushButton*>("create"), Qt::LeftButton);
+        QVERIFY(ended.wait(20000));
+        const size_t made = graph().nodes().size();
+        QVERIFY2(made >= 2, qPrintable(studio.message()));
+        window->editor().undo();
+        QCOMPARE(graph().nodes().size(), size_t(0));
+
+        // Si se toca la escena mientras tanto, no se pisa.
+        QTest::mouseClick(studio.findChild<QPushButton*>("create"), Qt::LeftButton);
+        window->editor().edit("nodo", [](Graph& g) { g.addNode("box"); });
+        QVERIFY(ended.wait(20000));
+        QCOMPARE(graph().nodes().size(), size_t(1));
+        QVERIFY(settled());
+    }
+    void unSonidoSeDescribeYSeAnade() {
+        clear();
+        StudioPanel& studio = window->studio();
+        auto* words = studio.findChild<QLineEdit*>("soundText");
+        words->setText("explosión lejos");
+        Q_EMIT words->editingFinished();
+        QCOMPARE(studio.findChild<QComboBox*>("kind")->currentData().toString(), QString("explosion"));
+        QVERIFY(studio.findChild<QSlider*>("distance")->value() > 30);
+        studio.findChild<QPushButton*>("addSound")->click();
+        const bool added = std::any_of(graph().nodes().begin(), graph().nodes().end(), [](const auto& n) { return n.second.type == "foley"; });
+        QVERIFY(added);
         QVERIFY(settled());
     }
     void exportarEscribeElArchivo() {

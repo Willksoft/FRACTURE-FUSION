@@ -121,3 +121,35 @@ if("$ENV{FF_REQUIRE_VULKAN}")
     message(FATAL_ERROR "La imagen parece vacía")
   endif()
 endif()
+
+# Estudio: guion, creación al momento, sonidos y servidor para ayudantes de IA.
+run(ok guion -o carta.ffp --planos)
+expect("${out}" "Guardado")
+run(ok crea "una mujer mayor con abrigo rojo y una taza azul" -o mesa.ffp)
+run(error crea "un zxcvb" -o nada.ffp)
+run(ok sonido "trueno lejano" -o trueno.wav)
+run(error sonido "zxcvb" -o nada.wav)
+file(WRITE ${WORK}/pide.txt [=[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"modelar","arguments":{"proyecto":"copa.ffp","nombre":"Trofeo","piezas":"cilindro 0 0 0 0.05 0.02 madera\ncono 0 0.02 0 0.04 0.2 oro"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cambiar","arguments":{"proyecto":"copa.ffp","cambios":[{"accion":"poner","nodo":"Trofeo","dato":"turn","valor":30}]}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ver_imagen","arguments":{"proyecto":"copa.ffp","ancho":64,"alto":64,"muestras":1}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"crear","arguments":{"proyecto":"../fuera.ffp","frase":"una taza"}}}
+{"jsonrpc":"2.0","id":7,"method":"no/existe"}
+esto no es json
+]=])
+execute_process(COMMAND ${CLI} mcp ${WORK} INPUT_FILE ${WORK}/pide.txt RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "El servidor MCP ha fallado: ${code}\n${err}")
+endif()
+expect("${out}" "\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\"")
+expect("${out}" "Creado: Trofeo")
+expect("${out}" "\"id\":4,\"result\":{\"content\":.{\"type\":\"text\"")
+expect("${out}" "image/png")
+expect("${out}" "fuera de la carpeta")
+expect("${out}" "-32601")
+expect("${out}" "-32700")
+if(EXISTS ${WORK}/../fuera.ffp)
+  message(FATAL_ERROR "El servidor MCP ha escrito fuera de su carpeta")
+endif()

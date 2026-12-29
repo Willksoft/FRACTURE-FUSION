@@ -70,6 +70,61 @@ ffusion-cli render examples/hoguera.ffp --frames 1-96 --final -o hoguera.png
 ffusion-cli render examples/composicion.ffp -o composicion.png
 ```
 
+## Hacer una película
+
+El programa se abre en el panel **Estudio**. En *Guion* se escribe la historia y *Hacer la película*
+prepara los decorados, las personas, las voces, los sonidos, las cámaras y los cortes. El resultado
+son nodos normales: en la pestaña *Nodos* se puede cambiar todo.
+
+```text
+PERSONAJES
+Ana: mujer de 32 años, pelo largo castaño, jersey rojo
+Luis: hombre de 60 años, pelo gris corto, camisa azul, voz grave
+
+INT. SALÓN - ATARDECER
+
+Ana está sentada en el sofá. Luis entra por la puerta.
+
+ANA
+(sorprendida)
+¿Papá? No te esperaba hasta mañana.
+
+PRIMER PLANO DE LUIS
+MÚSICA: triste
+FUNDIDO A NEGRO.
+```
+
+| En el guion | Lo que entiende |
+|---|---|
+| Lugares | `INT.` salón, cocina, dormitorio, oficina, biblioteca, bar, sótano, pasillo; `EXT.` calle, parque, playa, desierto |
+| Momento | Día, atardecer o noche |
+| Acciones | Entrar, salir, sentarse, levantarse, caminar, correr, acercarse, alejarse, mirar, saludar, señalar, asentir, negar, pensar... |
+| Emociones | Alegre, triste, enfadado, asustado, sorprendido, serio |
+| Planos | `PLANO GENERAL`, `PLANO MEDIO DE ANA`, `PRIMER PLANO DE ANA`. Si no se indican, los elige |
+| Sonido | `MÚSICA:` y `SONIDO:` con una descripción o un archivo |
+
+En *Crear* se añaden personas, muebles y objetos con una frase: «una mujer mayor con abrigo rojo que
+diga «Buenas noches» y una taza azul». En *Sonido* hay más de 40 efectos de cine y músicas hechos desde cero,
+con intensidad, tamaño, material, distancia, reverberación y variaciones, que se guardan en WAV de
+48 kHz y 24 bits, de uno en uno o cientos a la vez.
+
+La **IA es opcional**: escribe guiones, modela lo que no está en la lista y cambia la escena cuando se
+le pide («que sea de noche»). Puede funcionar dentro del equipo, sin cuenta ni internet, tras una
+descarga de 3 GB (Qwen3-VL 4B con llama.cpp); con Ollama u otro servicio compatible; o con Claude y una clave propia,
+que nunca se guarda en el proyecto. Con un servicio de internet, se le envían la petición y la
+descripción de la escena.
+
+```sh
+ffusion-cli idea "una nieta descubre que su abuelo fue astronauta" -o guion.txt
+ffusion-cli guion guion.txt -o pelicula.ffp
+ffusion-cli cambia "que sea de noche" --proyecto pelicula.ffp
+ffusion-cli crea "un robot y una mesa de madera" -o escena.ffp
+ffusion-cli sonido "explosión enorme lejos" --variaciones 20 -o explosion.wav
+```
+
+`ffusion-cli mcp CARPETA` es un servidor MCP: con él, Claude y otros ayudantes hacen películas, modelan,
+miran el resultado y lo corrigen. Solo toca archivos de esa carpeta.
+
 ## Texturas
 
 «Material» lleva las imágenes y «Proyectar textura» decide cómo se colocan. Se proyectan antes de

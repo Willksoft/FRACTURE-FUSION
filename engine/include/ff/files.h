@@ -47,4 +47,7 @@ private:
 /// el nombre tiene almohadillas, el número va en su lugar: «f####.png».
 std::filesystem::path numberedFile(const std::filesystem::path& path, int frame);
 
+/// Para meter datos binarios en un texto JSON.
+std::string base64(std::string_view data);
+
 }  // namespace ff

@@ -1,6 +1,7 @@
 #include "dialogs.h"
 
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QFileInfo>
 #include <QMessageBox>
 
@@ -48,6 +49,12 @@ QString askExportFile(QWidget* parent, const QString& title, const QString& star
         if (suffixOf(f) == QFileInfo(start).suffix().toLower()) chosen = f;
     const QString file = QFileDialog::getSaveFileName(parent, title, start, filters, &chosen);
     return withSuffix(parent, file, suffixOf(chosen));
+}
+
+QString askText(QWidget* parent, const QString& title, const QString& question) {
+    bool accepted = false;
+    const QString text = QInputDialog::getMultiLineText(parent, title, question, {}, &accepted).trimmed();
+    return accepted ? text : QString();
 }
 
 }  // namespace ff

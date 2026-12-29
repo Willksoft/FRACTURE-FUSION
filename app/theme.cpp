@@ -62,6 +62,11 @@ void apply(QApplication& app) {
         QListWidget::item { padding: 5px 8px; border-radius: 4px; }
         QListWidget::item:selected { background: #454953; color: #ffffff; }
         QScrollArea { border: none; }
+        QTabWidget::pane { border: none; }
+        QTabBar { background: #1a1b1e; }
+        QTabBar::tab { background: #1a1b1e; color: #9a9faa; padding: 7px 14px; border: none; border-bottom: 2px solid transparent; }
+        QTabBar::tab:hover { color: #e4e6ea; }
+        QTabBar::tab:selected { color: #e4e6ea; border-bottom-color: #ff8a3d; }
         QScrollBar:vertical { background: transparent; width: 10px; }
         QScrollBar::handle:vertical { background: #454953; border-radius: 4px; min-height: 24px; margin: 1px; }
         QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
