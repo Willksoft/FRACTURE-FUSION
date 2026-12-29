@@ -36,6 +36,7 @@ Limitaciones actuales:
 - El esqueleto de un archivo no se puede retocar, solo reproducir.
 - El USD se guarda como texto: una animación larga con mucho detalle ocupa cientos de MB. En Alembic ocupa mucho menos.
 - De un VDB lee humo y fuego, no superficies.
+- Del USD no se leen clips, MaterialX ni superficies de subdivisión, y los materiales animados quedan fijos. Si la malla cambia de caras durante la animación, se usa la del primer fotograma.
 - El relieve por altura no se guarda en GLB ni en USD; los mapas de normales, sí.
 - El vídeo se guarda sin sonido, y el AVI, hasta 2 GB.
 - La IA de profundidad sabe qué está delante de qué, pero no cuántos metros hay, y el relieve solo tiene lo que se ve en la foto.
